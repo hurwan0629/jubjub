@@ -3,12 +3,12 @@ import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'rea
 
 import { ApiError } from '@/api/client';
 import type { LatLng, Park, ParkArea, ParkBounds, PatrolPoint, PatrolSlot } from '@/api/types';
-import { AddTimeSheet, Icon, MapHint, ParkMap, PointList, PointNameSheet, ScheduleList, Text } from '@/components';
+import { Icon, MapHint, ParkMap, PointList, PointNameSheet, ScheduleList, Text } from '@/components';
 import type { ParkMapMarker } from '@/components';
 import { useParkSearch } from '@/hooks/useParks';
 import { icons } from '@/icons';
 import { colors, layout, radius, softShadow, space, typography } from '@/theme';
-import { isTooFar, lapMinutes, loopPath, nextPatrolTime, REPEAT_LABEL } from '@/utils/route';
+import { isTooFar, lapMinutes, loopPath, nextPatrolTime } from '@/utils/route';
 
 const MAP_HEIGHT = 290;
 const InfoBar = MapHint;
@@ -555,22 +555,10 @@ export function StepOrder({
 
 /* ---------- 6. 순찰 시간표 ---------- */
 export function StepSchedule({ slots, onChange }: { slots: PatrolSlot[]; onChange: (s: PatrolSlot[]) => void }) {
-  const [adding, setAdding] = useState(false);
   return (
-    <>
-      <ScrollView contentContainerStyle={[s.padTight, { paddingTop: space[16], paddingBottom: space[24] }]}>
-        <ScheduleList slots={slots} onChange={onChange} onAddPress={() => setAdding(true)} />
-      </ScrollView>
-      <AddTimeSheet
-        visible={adding}
-        onCancel={() => setAdding(false)}
-        onSubmit={({ time, repeat }) => {
-          const slot = { id: `s${Date.now()}`, time, repeat, on: true, label: `${REPEAT_LABEL[repeat]} 순찰` };
-          onChange([...slots, slot].sort((a, b) => a.time.localeCompare(b.time)));
-          setAdding(false);
-        }}
-      />
-    </>
+    <ScrollView contentContainerStyle={[s.padTight, { paddingTop: space[16], paddingBottom: space[24] }]}>
+      <ScheduleList slots={slots} onChange={onChange} />
+    </ScrollView>
   );
 }
 
