@@ -41,7 +41,6 @@ function toParticle(name: string) {
 
 function batteryText(robot: HomeRobotStatus) {
   if (robot.battery != null) return `배터리 ${robot.battery}%`;
-  if (robot.batteryVoltage != null) return `배터리 ${robot.batteryVoltage.toFixed(1)}V`;
   return '배터리 수신 대기';
 }
 
@@ -383,14 +382,12 @@ function RobotCard({
         <View style={s.info}>
           <View style={s.gap3}>
             <Text variant="10-regular" color="textSub">
-              {robot.battery == null && robot.batteryVoltage != null ? '배터리 전압' : '배터리'}
+              배터리
             </Text>
             <View style={s.valueUnit}>
-              <Text variant="22-bold">
-                {robot.battery ?? (robot.batteryVoltage != null ? robot.batteryVoltage.toFixed(1) : '—')}
-              </Text>
+              <Text variant="22-bold">{robot.battery ?? '—'}</Text>
               <Text variant="11-regular" color="textSub">
-                {robot.battery != null ? '%' : robot.batteryVoltage != null ? 'V' : ''}
+                {robot.battery != null ? '%' : ''}
               </Text>
             </View>
           </View>
