@@ -12,10 +12,6 @@ export const mockRouteConfig: RouteConfig = {
     { id: 'p2', name: '공연장 앞', position: S.stage },
     { id: 'p3', name: '벤치 쉼터', position: S.bench },
   ],
-  schedule: [
-    { id: 's1', time: '10:00', label: '매일 순찰', on: true, repeat: 'daily' },
-    { id: 's2', time: '13:00', label: '점심 시간 순찰', on: true, repeat: 'daily' },
-    { id: 's3', time: '17:00', label: '저녁 시간 순찰', on: true, repeat: 'daily' },
-    { id: 's4', time: '21:10', label: '야간 점검', on: true, repeat: 'daily' },
-  ],
+  // 순찰 시간표는 비워 두고 사용자가 처음부터 추가해요
+  schedule: [],
 };

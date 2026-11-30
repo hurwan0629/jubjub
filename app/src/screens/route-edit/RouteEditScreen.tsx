@@ -7,7 +7,6 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { saveRouteConfig } from '@/api/route';
 import type { LatLng, PatrolPoint, RouteConfig } from '@/api/types';
 import {
-  AddTimeSheet,
   Button,
   FilterChip,
   Header,
@@ -26,7 +25,7 @@ import { useStations } from '@/hooks/useStations';
 import { icons } from '@/icons';
 import type { RootParams } from '@/navigation';
 import { colors, layout, radius, softShadow, space } from '@/theme';
-import { isTooFar, lapMinutes, loopPath, moveItem, nextPatrolTime, REPEAT_LABEL } from '@/utils/route';
+import { isTooFar, lapMinutes, loopPath, moveItem, nextPatrolTime } from '@/utils/route';
 
 type Props = NativeStackScreenProps<RootParams, 'RouteEdit'>;
 type Tab = 'route' | 'schedule';
@@ -81,7 +80,6 @@ function RouteEditor({
   const [tab, setTab] = useState<Tab>('route');
   const [draft, setDraft] = useState<RouteConfig>(initial);
   const [pending, setPending] = useState<LatLng | null>(null);
-  const [addingTime, setAddingTime] = useState(false);
   // 공원 밖(outside) · 기존 지점에서 1km 넘게 떨어진 곳(tooFar)을 꾹 눌렀을 때 경고
   const [blocked, setBlocked] = useState<'outside' | 'tooFar' | null>(null);
   const [saving, setSaving] = useState(false);
@@ -225,11 +223,7 @@ function RouteEditor({
         </ScrollView>
       ) : (
         <ScrollView contentContainerStyle={[s.scroll, s.padded, s.scheduleTop]}>
-          <ScheduleList
-            slots={draft.schedule}
-            onChange={(schedule) => setDraft((d) => ({ ...d, schedule }))}
-            onAddPress={() => setAddingTime(true)}
-          />
+          <ScheduleList slots={draft.schedule} onChange={(schedule) => setDraft((d) => ({ ...d, schedule }))} />
         </ScrollView>
       )}
 
@@ -271,15 +265,6 @@ function RouteEditor({
         onSubmit={(name) => {
           if (pending) setPoints([...draft.points, { id: `p${Date.now()}`, name, position: pending }]);
           setPending(null);
-        }}
-      />
-      <AddTimeSheet
-        visible={addingTime}
-        onCancel={() => setAddingTime(false)}
-        onSubmit={({ time, repeat }) => {
-          const slot = { id: `s${Date.now()}`, time, repeat, on: true, label: `${REPEAT_LABEL[repeat]} 순찰` };
-          setDraft((d) => ({ ...d, schedule: [...d.schedule, slot].sort((a, b) => a.time.localeCompare(b.time)) }));
-          setAddingTime(false);
         }}
       />
     </View>
