@@ -35,7 +35,7 @@ export type RobotStatus = {
   updatedAt: string; // ISO 시각
 };
 
-/** 홈에서 선택한 로봇의 상태. 전압만 받은 경우 배터리 비율은 비워 둬요. */
+/** 홈에서 선택한 로봇의 상태. battery는 받은 전압을 퍼센트로 바꾼 값이에요 (utils/battery). 전압을 못 받았으면 null이에요. */
 export type HomeRobotStatus = Omit<RobotStatus, 'battery'> & {
   id: string;
   battery: number | null;

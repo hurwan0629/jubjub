@@ -285,14 +285,14 @@ function HomeContent({ navigation, robots, robotError, reloadRobots, nextSetup, 
           <View style={s.robotInfo}>
             <View style={s.gap3}>
               <Text variant="10-regular" color="card">
-                {robot.battery == null && robot.batteryVoltage != null ? '배터리 전압' : '배터리'}
+                배터리
               </Text>
               <View style={s.valueUnit}>
                 <Text variant="22-bold" color="card">
-                  {robot.battery ?? (robot.batteryVoltage != null ? robot.batteryVoltage.toFixed(1) : '—')}
+                  {robot.battery ?? '—'}
                 </Text>
                 <Text variant="11-regular" color="card">
-                  {robot.battery != null ? '%' : robot.batteryVoltage != null ? 'V' : ''}
+                  {robot.battery != null ? '%' : ''}
                 </Text>
               </View>
             </View>
