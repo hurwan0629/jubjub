@@ -3084,6 +3084,11 @@ textarea {
 .rl-release .rl-option-who {
   width: auto;
 }
+/* 배정 해제: 관리자 목록 위에 따로 두고 구분선으로 나눠요 */
+.rl-release-box {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
 .rl-option-park {
   flex: 1;
   font-size: 14px;

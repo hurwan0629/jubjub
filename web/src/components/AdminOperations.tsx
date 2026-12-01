@@ -8,6 +8,7 @@ import { IssueConfirmDialog, RegisterDialog, TokenDialog } from './RobotDialogs'
 import { RobotRequests } from './RobotRequests';
 import { SelectMenu } from './SelectMenu';
 import { RobotTokenButton } from './RobotTokenButton';
+import { batteryPercent } from '../utils/battery';
 
 function useRemote<T>(load: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []) {
   const [data, setData] = useState<T>();
@@ -240,7 +241,7 @@ const STATUS_LABEL: Record<api.AdminRobot['status'], string> = {
   offline: '오프라인',
   error: '오류',
 };
-/** 배터리 전압이 이 값보다 낮으면 노란색으로 보여줘요 (서버에 기준값이 생기면 맞춰 바꿔요) */
+/** 배터리 전압이 이 값보다 낮으면(약 47%) 노란색으로 보여줘요 (서버에 기준값이 생기면 맞춰 바꿔요) */
 const LOW_VOLTAGE = 11;
 
 function clock(d: Date) {
@@ -461,7 +462,7 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
                             height="19"
                             alt=""
                           />
-                          {r.batteryVoltage} V
+                          {batteryPercent(r.batteryVoltage)}%
                         </span>
                       )}
                     </td>
@@ -545,11 +546,23 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
                 <strong>{target.name}</strong>
                 <small>
                   S/N {target.serialNo}
-                  {target.batteryVoltage != null ? ` · 배터리 ${target.batteryVoltage} V` : ''}
+                  {target.batteryVoltage != null ? ` · 배터리 ${batteryPercent(target.batteryVoltage)}%` : ''}
                   {` · ${STATUS_LABEL[target.status]}`}
                 </small>
               </span>
             </div>
+            {/* 배정 해제는 관리자 목록과 따로, 목록 위에 고정해요 (목록이 길어 스크롤해도 늘 보여요) */}
+            {target.parkId ? (
+              <div className="rl-release-box">
+                <label className={`rl-option rl-release ${!parkId ? 'on' : ''}`}>
+                  <input type="radio" name="park" checked={!parkId} disabled={busy} onChange={() => setParkId('')} />
+                  <span className="rl-option-who">
+                    <strong>배정 해제</strong>
+                    <small>로봇을 회수해 배정 전으로 돌려요</small>
+                  </span>
+                </label>
+              </div>
+            ) : null}
             <div className="rl-field">
               <span className="rq-label">하위 관리자</span>
               <label className="rl-search rl-search-wide">
@@ -590,15 +603,6 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
                   </label>
                 ))}
               {parks.data?.length === 0 && <p className="rq-hint">승인된 관리자가 없어요.</p>}
-              {target.parkId ? (
-                <label className={`rl-option rl-release ${!parkId ? 'on' : ''}`}>
-                  <input type="radio" name="park" checked={!parkId} disabled={busy} onChange={() => setParkId('')} />
-                  <span className="rl-option-who">
-                    <strong>배정 해제</strong>
-                    <small>로봇을 회수해 배정 전으로 돌려요</small>
-                  </span>
-                </label>
-              ) : null}
             </div>
             {chosen ? (
               <div className="rq-info">

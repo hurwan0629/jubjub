@@ -1,5 +1,6 @@
 // W-01 홈 (Figma Page 4 · 286:711)
 import type { AdminRobot, Registration, RegistrationStatus } from '../api/admin';
+import { batteryPercent } from '../utils/battery';
 
 type RobotStatus = AdminRobot['status'];
 
@@ -204,9 +205,9 @@ export function AdminHome({
                   <small>{parkName(r)}</small>
                 </span>
                 <span className={`badge robot-${r.status}`}>{ROBOT_STATUS[r.status].label}</span>
-                <span className="home-robot-battery" title="배터리 전압">
+                <span className="home-robot-battery" title="배터리 잔량">
                   <img src="/icons/battery.svg" width="17.28" height="17.28" alt="" />
-                  {r.batteryVoltage == null ? '—' : `${r.batteryVoltage.toFixed(1)}V`}
+                  {r.batteryVoltage == null ? '—' : `${batteryPercent(r.batteryVoltage)}%`}
                 </span>
               </li>
             ))}
