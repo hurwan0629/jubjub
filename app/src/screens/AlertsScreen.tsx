@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { AppNotification, NotificationType } from '@/api/types';
 import { AlertCard, FilterChip, Header, Icon, Text } from '@/components';
 import { useNotifications } from '@/hooks/useNotifications';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { icons } from '@/icons';
 import type { RootParams, TabParams } from '@/navigation';
 import { colors, space } from '@/theme';
@@ -55,7 +56,8 @@ type Props = CompositeScreenProps<BottomTabScreenProps<TabParams, 'Alerts'>, Nat
 
 export function AlertsScreen({ navigation }: Props) {
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['key']>('all');
-  const { data: list = [], loading, reload } = useNotifications(filter === 'all' ? undefined : filter);
+  const { data: list = [], loading, reload, refresh } = useNotifications(filter === 'all' ? undefined : filter);
+  const refreshControl = usePullRefresh(refresh);
   const [readError, setReadError] = useState<string>();
   // 알림 상세에서 확인 · 조치 완료를 누르면 읽음으로 바뀌어요. 돌아오면 목록을 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
@@ -80,7 +82,7 @@ export function AlertsScreen({ navigation }: Props) {
         </ScrollView>
       </View>
 
-      <ScrollView contentContainerStyle={s.content}>
+      <ScrollView contentContainerStyle={s.content} refreshControl={refreshControl}>
         {pinned.length > 0 ? (
           <>
             <View style={s.pinnedLabel}>

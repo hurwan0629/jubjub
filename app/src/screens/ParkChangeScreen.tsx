@@ -10,6 +10,7 @@ import type { Park, ParkChange } from '@/api/types';
 import { Button, Header, Text, TextField } from '@/components';
 import { useProfile } from '@/hooks/useAccount';
 import { useManagedPark, useParkChanges } from '@/hooks/useParkChange';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import type { RootParams } from '@/navigation';
 import { colors, radius, space } from '@/theme';
 
@@ -23,9 +24,10 @@ const STATUS: Record<ParkChange['status'], string> = {
 };
 
 export function ParkChangeScreen({ navigation }: NativeStackScreenProps<RootParams, 'ParkChange'>) {
-  const { data: current, reload: reloadPark, error: parkError } = useManagedPark();
-  const { reload: reloadProfile } = useProfile();
-  const { data: changes, reload, loading, error } = useParkChanges();
+  const { data: current, reload: reloadPark, refresh: refreshPark, error: parkError } = useManagedPark();
+  const { reload: reloadProfile, refresh: refreshProfile } = useProfile();
+  const { data: changes, reload, refresh, loading, error } = useParkChanges();
+  const refreshControl = usePullRefresh(() => Promise.all([refresh(), refreshPark(), refreshProfile()]));
   const [park, setPark] = useState<Park | null>(null);
   const [reason, setReason] = useState('');
   const [picking, setPicking] = useState(false);
@@ -82,7 +84,11 @@ export function ParkChangeScreen({ navigation }: NativeStackScreenProps<RootPara
           </View>
         </>
       ) : (
-        <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          contentContainerStyle={s.content}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={refreshControl}
+        >
           <Text variant="18-bold">현재 공원 · {current?.name ?? '불러오는 중이에요'}</Text>
           <Text color="textSub">
             총관리자가 승인할 때까지 현재 공원과 순찰 설정을 유지해요. 승인되면 새 공원의 경로를 다시 설정해 주세요.

@@ -8,6 +8,7 @@ import Svg, { Circle } from 'react-native-svg';
 import type { MaterialKey, PeriodReport } from '@/api/reports';
 import { BottomSheet, Button, Card, FilterChip, Header, Icon, StatRow, Text } from '@/components';
 import { usePeriodReport } from '@/hooks/usePeriodReport';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { icons } from '@/icons';
 import type { TabParams } from '@/navigation';
 import { colors, radius, space } from '@/theme';
@@ -133,7 +134,8 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const [custom, setCustom] = useState<[Date, Date]>([addDays(today, -6), today]);
   const [picking, setPicking] = useState(false);
   const range = rangeOf(period, anchor, custom);
-  const { data: report, error, loading, reload } = usePeriodReport(range[0], range[1]);
+  const { data: report, error, loading, reload, refresh } = usePeriodReport(range[0], range[1]);
+  const refreshControl = usePullRefresh(refresh);
 
   /** ‹ › : 오늘은 하루, 이번 주는 한 주, 이번 달은 한 달씩 움직여요 */
   const shift = (dir: -1 | 1) => {
@@ -158,7 +160,11 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title="보고" onBack={() => navigation.navigate('Home')} />
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+      >
         {/* 기간 선택 */}
         <View style={s.chips}>
           {PERIODS.map((p) => (

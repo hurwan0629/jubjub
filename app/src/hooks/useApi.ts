@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DependencyList } from 'react';
 
 type ApiState<T> = {
@@ -8,7 +8,8 @@ type ApiState<T> = {
 };
 
 /**
- * api 함수를 불러서 { data, error, loading, reload } 로 돌려주는 공통 훅.
+ * api 함수를 불러서 { data, error, loading, reload, refresh } 로 돌려주는 공통 훅.
+ * reload는 다시 부르기만 하고, refresh는 다 불러올 때까지 기다릴 수 있어요 (당겨서 새로고침).
  * 화면은 이 훅을 감싼 useRobotStatus 같은 훅을 써요. (화면에서 api를 직접 부르지 않기)
  *
  * @param fetcher api 함수를 부르는 함수. 예) () => getNotifications(type)
@@ -19,14 +20,19 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: DependencyList, optio
   const { refreshMs } = options;
   const [state, setState] = useState<ApiState<T>>({ data: undefined, error: undefined, loading: true });
   const [reloadKey, setReloadKey] = useState(0);
+  // refresh()가 기다리는 중인 것들. 다음 불러오기가 끝나면 풀어 줘요.
+  const waiters = useRef<(() => void)[]>([]);
 
   useEffect(() => {
     let alive = true; // 화면을 벗어난 뒤 늦게 온 응답은 버려요
+    const pending = waiters.current.splice(0);
     const load = () => {
-      fetcher().then(
-        (data) => alive && setState({ data, error: undefined, loading: false }),
-        (error: Error) => alive && setState((prev) => ({ ...prev, error, loading: false })),
-      );
+      fetcher()
+        .then(
+          (data) => alive && setState({ data, error: undefined, loading: false }),
+          (error: Error) => alive && setState((prev) => ({ ...prev, error, loading: false })),
+        )
+        .finally(() => pending.splice(0).forEach((done) => done()));
     };
     load();
     const timer = refreshMs ? setInterval(load, refreshMs) : undefined;
@@ -39,6 +45,14 @@ export function useApi<T>(fetcher: () => Promise<T>, deps: DependencyList, optio
   }, [...deps, reloadKey, refreshMs]);
 
   const reload = useCallback(() => setReloadKey((k) => k + 1), []);
+  const refresh = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        waiters.current.push(done);
+        setReloadKey((k) => k + 1);
+      }),
+    [],
+  );
 
-  return { ...state, reload };
+  return { ...state, reload, refresh };
 }

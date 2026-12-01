@@ -9,6 +9,7 @@ import { ackNotification, getNotification } from '@/api/notifications';
 import type { AppNotification, NotificationType } from '@/api/types';
 import { Button, Header, Icon, Text } from '@/components';
 import { useApi } from '@/hooks/useApi';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { icons } from '@/icons';
 import type { RootParams } from '@/navigation';
 import { colors, layout, radius, space, tones } from '@/theme';
@@ -36,7 +37,8 @@ function whenText(n: AppNotification) {
 
 export function AlertDetailScreen({ route, navigation }: Props) {
   const { id } = route.params;
-  const { data: n, error, reload } = useApi(() => getNotification(id), [id]);
+  const { data: n, error, reload, refresh } = useApi(() => getNotification(id), [id]);
+  const refreshControl = usePullRefresh(refresh);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: Tone }>();
 
@@ -73,7 +75,7 @@ export function AlertDetailScreen({ route, navigation }: Props) {
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title="알림 상세" onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={s.content}>
+      <ScrollView contentContainerStyle={s.content} refreshControl={refreshControl}>
         {/* 위쪽 그림: 로봇 문제 알림은 빨간 받침, 그 밖은 브랜드 받침 */}
         <View style={[s.visual, { backgroundColor: robotAlert ? colors.bgError : colors.bgBrandSoft }]}>
           <Icon source={icons.botBrand} size={40} />
