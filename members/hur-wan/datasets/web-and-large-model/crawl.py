@@ -3,6 +3,7 @@
 실행: python crawl.py
 결과: raw/web_00001.jpg ...  +  raw/sources.csv (파일별 출처 URL)
 """
+
 import csv
 import hashlib
 import io
@@ -16,9 +17,9 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 RAW = HERE / "raw"
 
-TARGET = 1000          # 모을 이미지 수
-PAGES = 5              # 검색어 하나당 넘겨볼 결과 페이지 수 (페이지당 약 35개)
-MIN_SIDE = 320         # 너무 작은 이미지는 버림
+TARGET = 1000  # 모을 이미지 수
+PAGES = 5  # 검색어 하나당 넘겨볼 결과 페이지 수 (페이지당 약 35개)
+MIN_SIDE = 320  # 너무 작은 이미지는 버림
 
 # '버려진 상태'가 드러나는 검색어 (상품 사진이 섞이지 않게)
 QUERIES = [
@@ -62,10 +63,27 @@ QUERIES = [
 
 # 워터마크 + 저작권 문제가 큰 스톡 사이트는 제외
 BLOCKED = (
-    "istockphoto", "gettyimages", "alamy", "shutterstock", "depositphotos",
-    "dreamstime", "123rf", "freepik", "adobe", "vecteezy", "canstockphoto",
-    "bigstockphoto", "agefotostock", "pond5", "pngtree", "pikbest", "colourbox",
-    "stocksy", "eyeem", "megapixl", "featurepics",
+    "istockphoto",
+    "gettyimages",
+    "alamy",
+    "shutterstock",
+    "depositphotos",
+    "dreamstime",
+    "123rf",
+    "freepik",
+    "adobe",
+    "vecteezy",
+    "canstockphoto",
+    "bigstockphoto",
+    "agefotostock",
+    "pond5",
+    "pngtree",
+    "pikbest",
+    "colourbox",
+    "stocksy",
+    "eyeem",
+    "megapixl",
+    "featurepics",
 )
 
 
@@ -84,14 +102,16 @@ def download(url):
 
 def main():
     RAW.mkdir(exist_ok=True)
-    seen = set()          # 중복 제거용 (이미지 픽셀 해시)
+    seen = set()  # 중복 제거용 (이미지 픽셀 해시)
     rows = []
 
     for query in QUERIES:
         results = []
         for page in range(1, PAGES + 1):
             try:
-                results += DDGS().images(query, max_results=100, type_image="photo", page=page)
+                results += DDGS().images(
+                    query, max_results=100, type_image="photo", page=page
+                )
             except Exception as e:
                 print(f"[skip] {query} page {page}: {e}")
             time.sleep(1)
@@ -112,8 +132,15 @@ def main():
 
             name = f"web_{len(rows) + 1:05d}.jpg"
             image.save(RAW / name, quality=95)
-            rows.append({"file": name, "query": query, "image_url": r["image"],
-                         "page_url": r["url"], "title": r["title"]})
+            rows.append(
+                {
+                    "file": name,
+                    "query": query,
+                    "image_url": r["image"],
+                    "page_url": r["url"],
+                    "title": r["title"],
+                }
+            )
             saved += 1
 
         print(f"{query}: +{saved} (total {len(rows)})")

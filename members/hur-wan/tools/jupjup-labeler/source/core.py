@@ -23,7 +23,12 @@ IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff")
 BROWSER_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
 YAML_CLASS_FILES = ("data.yaml", "data.yml", "dataset.yaml")
 TXT_CLASS_FILES = ("classes.txt", "obj.names")
-COCO_FILES = ("annotations.json", "_annotations.coco.json", "instances.json", "coco.json")
+COCO_FILES = (
+    "annotations.json",
+    "_annotations.coco.json",
+    "instances.json",
+    "coco.json",
+)
 STATE_DIRNAME = ".bbox_labeler"
 SPLIT_NAMES = ("train", "val", "valid", "test")
 
@@ -134,8 +139,10 @@ def parse_yaml_names(text):
             while close not in buf and j + 1 < len(lines):
                 j += 1
                 buf += " " + _strip_yaml_comment(lines[j]).strip()
-            inner = buf[1:buf.rindex(close)] if close in buf else buf[1:]
-            items = re.findall(r"""\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)\s*(?:,|$)""", inner)
+            inner = buf[1 : buf.rindex(close)] if close in buf else buf[1:]
+            items = re.findall(
+                r"""\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)\s*(?:,|$)""", inner
+            )
             items = [x for x in items if x.strip()]
             if close == "]":
                 return [_unquote(x) for x in items]
@@ -148,7 +155,7 @@ def parse_yaml_names(text):
         if rest:
             return None
         lst, d = [], {}
-        for raw2 in lines[i + 1:]:
+        for raw2 in lines[i + 1 :]:
             s = _strip_yaml_comment(raw2).strip()
             if not s:
                 continue
@@ -174,6 +181,7 @@ def read_names_from_yaml(path):
         text = f.read()
     try:
         import yaml  # type: ignore
+
         data = yaml.safe_load(text)
         names = data.get("names") if isinstance(data, dict) else None
         if isinstance(names, dict):
@@ -234,10 +242,10 @@ def read_yolo_file(path):
                 bad += 1
                 continue
             cls, vals = int(nums[0]), nums[1:]
-            if len(vals) in (4, 5):        # 박스 (+신뢰도)
+            if len(vals) in (4, 5):  # 박스 (+신뢰도)
                 cx, cy, w, h = vals[:4]
                 entries.append((cls, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2))
-            elif len(vals) >= 6 and len(vals) % 2 == 0:   # 폴리곤 -> 감싸는 박스
+            elif len(vals) >= 6 and len(vals) % 2 == 0:  # 폴리곤 -> 감싸는 박스
                 xs, ys = vals[0::2], vals[1::2]
                 entries.append((cls, min(xs), min(ys), max(xs), max(ys)))
                 poly = True
@@ -262,7 +270,7 @@ def _clamp01(v):
 def yolo_lines(entries, nc=None):
     """정규화 박스 목록 -> YOLO 줄 목록. nc 를 주면 범위 밖 클래스는 뺍니다. (줄, 뺀 수)"""
     lines, skipped = [], 0
-    for (c, x1, y1, x2, y2) in entries:
+    for c, x1, y1, x2, y2 in entries:
         c = int(c)
         if nc is not None and not 0 <= c < nc:
             skipped += 1
@@ -271,7 +279,10 @@ def yolo_lines(entries, nc=None):
         y1, y2 = sorted((_clamp01(float(y1)), _clamp01(float(y2))))
         if x2 - x1 <= 1e-6 or y2 - y1 <= 1e-6:
             continue
-        lines.append("%d %.6f %.6f %.6f %.6f" % (c, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1))
+        lines.append(
+            "%d %.6f %.6f %.6f %.6f"
+            % (c, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1)
+        )
     return lines, skipped
 
 
@@ -309,7 +320,9 @@ class Dataset(object):
     def _load_classes(self):
         kind, path = find_class_source(self.root)
         if kind is None:
-            raise DatasetError("클래스 파일(data.yaml, classes.txt, annotations.json)을 찾지 못했어요.")
+            raise DatasetError(
+                "클래스 파일(data.yaml, classes.txt, annotations.json)을 찾지 못했어요."
+            )
         try:
             if kind == "yaml":
                 names = read_names_from_yaml(path)
@@ -318,7 +331,9 @@ class Dataset(object):
             else:
                 data = read_json(path)
                 self._coco_data, self.coco_path = data, path
-                cats = sorted(data.get("categories") or [], key=lambda c: c.get("id", 0))
+                cats = sorted(
+                    data.get("categories") or [], key=lambda c: c.get("id", 0)
+                )
                 names = [str(c.get("name", "class%d" % c.get("id", 0))) for c in cats]
                 self.coco_cat_ids = [c.get("id") for c in cats]
         except Exception as e:  # noqa: BLE001
@@ -334,7 +349,9 @@ class Dataset(object):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
                 if is_image_file(fn) and not fn.startswith("."):
-                    rel = os.path.relpath(os.path.join(dirpath, fn), self.images_dir).replace(os.sep, "/")
+                    rel = os.path.relpath(
+                        os.path.join(dirpath, fn), self.images_dir
+                    ).replace(os.sep, "/")
                     out.append(rel)
         out.sort(key=natural_key)
         self.images = out
@@ -343,8 +360,10 @@ class Dataset(object):
             stems.setdefault(os.path.splitext(rel)[0].lower(), []).append(rel)
         dup = [v for v in stems.values() if len(v) > 1]
         if dup:
-            self.warnings.append("확장자만 다른 같은 이름 이미지가 %d쌍 있어요 (예: %s). 라벨 파일이 겹치니 이름을 바꿔 주세요."
-                                 % (len(dup), ", ".join(dup[0])))
+            self.warnings.append(
+                "확장자만 다른 같은 이름 이미지가 %d쌍 있어요 (예: %s). 라벨 파일이 겹치니 이름을 바꿔 주세요."
+                % (len(dup), ", ".join(dup[0]))
+            )
 
     def _load_coco(self):
         path = self.coco_path or find_coco_file(self.root)
@@ -353,11 +372,15 @@ class Dataset(object):
         try:
             data = self._coco_data if self._coco_data is not None else read_json(path)
         except Exception as e:  # noqa: BLE001
-            self.warnings.append("COCO 파일을 읽을 수 없어요: %s (%s)" % (os.path.basename(path), e))
+            self.warnings.append(
+                "COCO 파일을 읽을 수 없어요: %s (%s)" % (os.path.basename(path), e)
+            )
             return
         self._coco_data = None
         if not isinstance(data, dict) or not isinstance(data.get("images"), list):
-            self.warnings.append("%s 은(는) COCO 형식이 아니라서 건너뛰었어요." % os.path.basename(path))
+            self.warnings.append(
+                "%s 은(는) COCO 형식이 아니라서 건너뛰었어요." % os.path.basename(path)
+            )
             return
         self.coco_path = path
         cats = data.get("categories") or []
@@ -374,8 +397,10 @@ class Dataset(object):
                 else:
                     catmap[c.get("id")] = idx
             if missing:
-                self.warnings.append("COCO 카테고리 중 클래스 목록에 없는 이름 %d개는 무시했어요: %s"
-                                     % (len(missing), ", ".join(missing[:5])))
+                self.warnings.append(
+                    "COCO 카테고리 중 클래스 목록에 없는 이름 %d개는 무시했어요: %s"
+                    % (len(missing), ", ".join(missing[:5]))
+                )
         by_rel = {r.lower(): r for r in self.images}
         by_base = {}
         for r in self.images:
@@ -408,9 +433,15 @@ class Dataset(object):
                 continue
             self.coco_labels[rel].append((idx, x, y, x + bw, y + bh, w, h))
         if unmatched:
-            self.warnings.append("COCO 파일의 이미지 %d개는 images 폴더에서 찾지 못해 건너뛰었어요." % unmatched)
+            self.warnings.append(
+                "COCO 파일의 이미지 %d개는 images 폴더에서 찾지 못해 건너뛰었어요."
+                % unmatched
+            )
         if skipped:
-            self.warnings.append("COCO 박스 %d개는 형식이 맞지 않거나 클래스가 없어 건너뛰었어요." % skipped)
+            self.warnings.append(
+                "COCO 박스 %d개는 형식이 맞지 않거나 클래스가 없어 건너뛰었어요."
+                % skipped
+            )
 
     def _match_coco_file(self, fn, by_rel, by_base):
         f = fn.replace("\\", "/").strip()
@@ -444,8 +475,15 @@ class Dataset(object):
         self.last = last if last in known else ""
 
     def save_state(self):
-        data = {"version": 1, "reviewed": sorted(self.reviewed, key=natural_key), "last": self.last}
-        atomic_write_text(os.path.join(self.state_dir, "state.json"), json.dumps(data, ensure_ascii=False, indent=1))
+        data = {
+            "version": 1,
+            "reviewed": sorted(self.reviewed, key=natural_key),
+            "last": self.last,
+        }
+        atomic_write_text(
+            os.path.join(self.state_dir, "state.json"),
+            json.dumps(data, ensure_ascii=False, indent=1),
+        )
 
     def _count_all(self):
         self.counts = {rel: self._count(rel) for rel in self.images}
@@ -488,21 +526,30 @@ class Dataset(object):
         p = self.label_path(rel)
         if os.path.isfile(p):
             entries, bad, poly = read_yolo_file(p)
-            return {"entries": [list(e) for e in entries], "source": "txt", "bad": bad, "polygon": poly}
+            return {
+                "entries": [list(e) for e in entries],
+                "source": "txt",
+                "bad": bad,
+                "polygon": poly,
+            }
         if rel in self.coco_labels:
             out = []
-            for (idx, x1, y1, x2, y2, w, h) in self.coco_labels[rel]:
+            for idx, x1, y1, x2, y2, w, h in self.coco_labels[rel]:
                 if not w or not h:
                     if size is None:
                         size = image_size(self.image_path(rel))
                     w, h = size
-                out.append([idx, x1 / float(w), y1 / float(h), x2 / float(w), y2 / float(h)])
+                out.append(
+                    [idx, x1 / float(w), y1 / float(h), x2 / float(w), y2 / float(h)]
+                )
             return {"entries": out, "source": "coco", "bad": 0, "polygon": False}
         return {"entries": [], "source": None, "bad": 0, "polygon": False}
 
     def save_labels(self, rel, entries):
         lines, _ = yolo_lines(entries)
-        atomic_write_text(self.label_path(rel), "\n".join(lines) + ("\n" if lines else ""))
+        atomic_write_text(
+            self.label_path(rel), "\n".join(lines) + ("\n" if lines else "")
+        )
         self.counts[rel] = len(lines)
         return len(lines)
 
@@ -522,14 +569,24 @@ def inspect_folder(path):
     path = os.path.abspath(path)
     if not os.path.isdir(path):
         return {"status": "missing", "root": path}
-    if os.path.basename(path).lower() == "images" and not os.path.isdir(os.path.join(path, "images")):
+    if os.path.basename(path).lower() == "images" and not os.path.isdir(
+        os.path.join(path, "images")
+    ):
         path = os.path.dirname(path)
     if not os.path.isdir(os.path.join(path, "images")):
         try:
-            flat = [f for f in os.listdir(path) if is_image_file(f) and os.path.isfile(os.path.join(path, f))]
+            flat = [
+                f
+                for f in os.listdir(path)
+                if is_image_file(f) and os.path.isfile(os.path.join(path, f))
+            ]
         except OSError:
             flat = []
-        return {"status": "need_flat_fix" if flat else "need_images_dir", "root": path, "count": len(flat)}
+        return {
+            "status": "need_flat_fix" if flat else "need_images_dir",
+            "root": path,
+            "count": len(flat),
+        }
     kind, _src = find_class_source(path)
     if kind is None:
         return {"status": "need_classes", "root": path}
@@ -548,7 +605,9 @@ def fix_flat_folder(path):
         shutil.move(src, os.path.join(img_dir, f))
         moved += 1
         txt = os.path.splitext(f)[0] + ".txt"
-        if txt.lower() not in TXT_CLASS_FILES and os.path.isfile(os.path.join(path, txt)):
+        if txt.lower() not in TXT_CLASS_FILES and os.path.isfile(
+            os.path.join(path, txt)
+        ):
             os.makedirs(lab_dir, exist_ok=True)
             shutil.move(os.path.join(path, txt), os.path.join(lab_dir, txt))
     return moved
@@ -566,10 +625,13 @@ def create_dataset(parent, name, names):
     if not parent or not os.path.isdir(parent):
         raise DatasetError("만들 위치(폴더)를 골라 주세요.")
     if not name or re.search(r'[\\/:*?"<>|]', name):
-        raise DatasetError("폴더 이름에 \\ / : * ? \" < > | 는 쓸 수 없어요.")
+        raise DatasetError('폴더 이름에 \\ / : * ? " < > | 는 쓸 수 없어요.')
     path = os.path.join(parent, name)
     if os.path.exists(path) and os.listdir(path):
-        raise DatasetError("같은 이름의 폴더가 이미 있고 비어 있지 않아요. 다른 이름을 써 주세요.\n%s" % path)
+        raise DatasetError(
+            "같은 이름의 폴더가 이미 있고 비어 있지 않아요. 다른 이름을 써 주세요.\n%s"
+            % path
+        )
     os.makedirs(os.path.join(path, "images"), exist_ok=True)
     os.makedirs(os.path.join(path, "labels"), exist_ok=True)
     write_classes(path, names)
@@ -584,7 +646,9 @@ def copy_images_into(ds_root, files):
         if not is_image_file(src) or not os.path.isfile(src):
             continue
         dst = unique_path(os.path.join(img_dir, os.path.basename(src)))
-        if os.path.normcase(os.path.abspath(src)) == os.path.normcase(os.path.abspath(dst)):
+        if os.path.normcase(os.path.abspath(src)) == os.path.normcase(
+            os.path.abspath(dst)
+        ):
             continue
         shutil.copy2(src, dst)
         n += 1
@@ -602,11 +666,15 @@ def list_images_recursive(folder):
 # ---------------------------------------------------------------------------
 # 내보내기
 # ---------------------------------------------------------------------------
-def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, cancel=None):
+def export_dataset(
+    ds, fmt, out_parent, include, copy_images, progress=None, cancel=None
+):
     """데이터셋을 YOLO 또는 COCO 로 내보내고 (결과 폴더, 요약) 을 돌려줍니다."""
     selected = [r for r in ds.images if ds.included(r, include)]
     if not selected:
-        raise DatasetError("내보낼 이미지가 없어요. '포함할 이미지' 설정을 확인해 주세요.")
+        raise DatasetError(
+            "내보낼 이미지가 없어요. '포함할 이미지' 설정을 확인해 주세요."
+        )
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     out = unique_path(os.path.join(out_parent, "%s_%s" % (fmt, stamp)))
     os.makedirs(out)
@@ -636,12 +704,18 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
             lines, skipped = yolo_lines(lab["entries"], nc)
             summary["skipped_unknown"] += skipped
             stem = os.path.splitext(rel)[0]
-            atomic_write_text(os.path.join(out, "labels", *(stem + ".txt").split("/")),
-                              "\n".join(lines) + ("\n" if lines else ""))
+            atomic_write_text(
+                os.path.join(out, "labels", *(stem + ".txt").split("/")),
+                "\n".join(lines) + ("\n" if lines else ""),
+            )
             summary["images"] += 1
             summary["boxes"] += len(lines)
-        atomic_write_text(os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n")
-        atomic_write_text(os.path.join(out, "data.yaml"), _yolo_yaml(out, ds.class_names, splits))
+        atomic_write_text(
+            os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n"
+        )
+        atomic_write_text(
+            os.path.join(out, "data.yaml"), _yolo_yaml(out, ds.class_names, splits)
+        )
     else:
         cat_ids = ds.coco_cat_ids or list(range(1, nc + 1))
         images, anns = [], []
@@ -660,7 +734,7 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
                 continue
             image_id = len(images) + 1
             images.append({"id": image_id, "file_name": rel, "width": W, "height": H})
-            for (c, x1, y1, x2, y2) in lab["entries"]:
+            for c, x1, y1, x2, y2 in lab["entries"]:
                 if not 0 <= c < nc:
                     summary["skipped_unknown"] += 1
                     continue
@@ -669,40 +743,78 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
                 bw, bh = x2 - x1, y2 - y1
                 if bw <= 0 or bh <= 0:
                     continue
-                anns.append({"id": len(anns) + 1, "image_id": image_id, "category_id": cat_ids[c],
-                             "bbox": [round(x1, 2), round(y1, 2), round(bw, 2), round(bh, 2)],
-                             "area": round(bw * bh, 2), "iscrowd": 0, "segmentation": []})
-        cats = [{"id": cat_ids[i], "name": n, "supercategory": ""} for i, n in enumerate(ds.class_names)]
-        info = {"description": "Exported by %s %s from %s" % (APP_NAME_EN, APP_VERSION, ds.name),
-                "date_created": datetime.datetime.now().isoformat(timespec="seconds"),
-                "image_root": "images/" if copy_images else ds.images_dir.replace(os.sep, "/")}
+                anns.append(
+                    {
+                        "id": len(anns) + 1,
+                        "image_id": image_id,
+                        "category_id": cat_ids[c],
+                        "bbox": [
+                            round(x1, 2),
+                            round(y1, 2),
+                            round(bw, 2),
+                            round(bh, 2),
+                        ],
+                        "area": round(bw * bh, 2),
+                        "iscrowd": 0,
+                        "segmentation": [],
+                    }
+                )
+        cats = [
+            {"id": cat_ids[i], "name": n, "supercategory": ""}
+            for i, n in enumerate(ds.class_names)
+        ]
+        info = {
+            "description": "Exported by %s %s from %s"
+            % (APP_NAME_EN, APP_VERSION, ds.name),
+            "date_created": datetime.datetime.now().isoformat(timespec="seconds"),
+            "image_root": "images/"
+            if copy_images
+            else ds.images_dir.replace(os.sep, "/"),
+        }
 
         def write_coco(path, imgs):
             ids = set(im["id"] for im in imgs)
-            data = {"info": info, "licenses": [], "images": imgs,
-                    "annotations": [a for a in anns if a["image_id"] in ids], "categories": cats}
+            data = {
+                "info": info,
+                "licenses": [],
+                "images": imgs,
+                "annotations": [a for a in anns if a["image_id"] in ids],
+                "categories": cats,
+            }
             atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
 
         write_coco(os.path.join(out, "annotations.json"), images)
         for sp in splits:
-            write_coco(os.path.join(out, "annotations_%s.json" % sp),
-                       [im for im in images if im["file_name"].startswith(sp + "/")])
-        atomic_write_text(os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n")
+            write_coco(
+                os.path.join(out, "annotations_%s.json" % sp),
+                [im for im in images if im["file_name"].startswith(sp + "/")],
+            )
+        atomic_write_text(
+            os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n"
+        )
         summary["images"], summary["boxes"] = len(images), len(anns)
     if progress:
         progress(total, total)
-    atomic_write_text(os.path.join(out, "export_info.txt"), _export_info(ds, fmt, include, copy_images, summary))
+    atomic_write_text(
+        os.path.join(out, "export_info.txt"),
+        _export_info(ds, fmt, include, copy_images, summary),
+    )
     return out, summary
 
 
 def _yolo_yaml(out, names, splits):
     lines = [
-        "# %s 에서 내보낸 YOLO 데이터셋 (%s)" % (APP_NAME, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
+        "# %s 에서 내보낸 YOLO 데이터셋 (%s)"
+        % (APP_NAME, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
         "# 이 폴더를 다른 곳으로 옮기면 아래 path 를 새 위치로 바꿔 주세요.",
         "path: %s" % json.dumps(out.replace(os.sep, "/"), ensure_ascii=False),
     ]
     if "train" in splits:
-        val = "images/val" if "val" in splits else ("images/valid" if "valid" in splits else "images/train")
+        val = (
+            "images/val"
+            if "val" in splits
+            else ("images/valid" if "valid" in splits else "images/train")
+        )
         lines += ["train: images/train", "val: %s" % val]
         if "test" in splits:
             lines.append("test: images/test")
@@ -716,8 +828,11 @@ def _yolo_yaml(out, names, splits):
 
 
 def _export_info(ds, fmt, include, copy_images, s):
-    inc = {INCLUDE_LABELED: "라벨이 있거나 확인한 이미지", INCLUDE_REVIEWED: "확인한 이미지만",
-           INCLUDE_ALL: "모든 이미지"}.get(include, include)
+    inc = {
+        INCLUDE_LABELED: "라벨이 있거나 확인한 이미지",
+        INCLUDE_REVIEWED: "확인한 이미지만",
+        INCLUDE_ALL: "모든 이미지",
+    }.get(include, include)
     lines = [
         "%s %s 내보내기 결과" % (APP_NAME, APP_VERSION),
         "만든 시각: %s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -729,7 +844,14 @@ def _export_info(ds, fmt, include, copy_images, s):
         "클래스 (%d개): %s" % (len(ds.class_names), ", ".join(ds.class_names)),
     ]
     if fmt == "coco":
-        lines.append("이미지 복사: %s" % ("예 (images/)" if copy_images else "아니요 (원본 images 폴더 기준 file_name)"))
+        lines.append(
+            "이미지 복사: %s"
+            % (
+                "예 (images/)"
+                if copy_images
+                else "아니요 (원본 images 폴더 기준 file_name)"
+            )
+        )
     if s["skipped_unknown"]:
         lines.append("클래스 번호가 범위를 벗어나 뺀 박스: %d" % s["skipped_unknown"])
     if s["unreadable"]:

@@ -42,7 +42,8 @@ def draw_panel(
     # 원본 비율을 유지해 패널에 맞추고 박스도 같은 비율로 옮긴다.
     scale = min(CELL_W / image.width, CELL_H / image.height)
     resized = image.resize(
-        (round(image.width * scale), round(image.height * scale)), Image.Resampling.BILINEAR
+        (round(image.width * scale), round(image.height * scale)),
+        Image.Resampling.BILINEAR,
     )
     panel = Image.new("RGB", (CELL_W, CELL_H + HEADER_H), "white")
     offset_x = (CELL_W - resized.width) // 2
@@ -65,7 +66,9 @@ def draw_panel(
         text_w, text_h = text_box[2] - text_box[0], text_box[3] - text_box[1]
         text_x = min(max(0, x1), CELL_W - text_w - 4)
         text_y = max(HEADER_H, y1 - text_h - 4)
-        draw.rectangle((text_x, text_y, text_x + text_w + 4, text_y + text_h + 4), fill=color)
+        draw.rectangle(
+            (text_x, text_y, text_x + text_w + 4, text_y + text_h + 4), fill=color
+        )
         draw.text((text_x + 2, text_y + 2), label, fill="white", font=FONT)
 
     return panel
@@ -73,16 +76,27 @@ def draw_panel(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("-c", "--config", type=Path, default=DFINE_ROOT / "configs/dfine/custom/dfine_hgnetv2_n_custom.yml")
+    parser.add_argument(
+        "-c",
+        "--config",
+        type=Path,
+        default=DFINE_ROOT / "configs/dfine/custom/dfine_hgnetv2_n_custom.yml",
+    )
     parser.add_argument("-r", "--weights", type=Path, default=HERE / "best_stg1.pth")
     parser.add_argument("-o", "--output", type=Path)
-    parser.add_argument("--dataset", default="taco", help="taco or a COCO annotations JSON path")
-    parser.add_argument("--images", type=Path, help="Image directory for a custom --dataset JSON")
+    parser.add_argument(
+        "--dataset", default="taco", help="taco or a COCO annotations JSON path"
+    )
+    parser.add_argument(
+        "--images", type=Path, help="Image directory for a custom --dataset JSON"
+    )
     parser.add_argument("--split", choices=("train", "val", "test"), default="val")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--count", type=int, default=8)
     parser.add_argument("--conf", type=float, default=0.4)
-    parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+    parser.add_argument(
+        "--device", default="cuda:0" if torch.cuda.is_available() else "cpu"
+    )
     args = parser.parse_args()
     if not 0 <= args.conf <= 1:
         parser.error("--conf must be between 0 and 1")
@@ -90,7 +104,9 @@ def main() -> None:
         parser.error("--count must be positive")
 
     if not args.config.is_file() or not args.weights.is_file():
-        parser.error(f"Check config and checkpoint paths: {args.config}, {args.weights}")
+        parser.error(
+            f"Check config and checkpoint paths: {args.config}, {args.weights}"
+        )
 
     # 체크포인트를 따로 불러오므로 모델 생성 시 기본 사전학습 가중치는 읽지 않는다.
     cfg = YAMLConfig(str(args.config))
@@ -122,7 +138,9 @@ def main() -> None:
             annotations[annotation["image_id"]].append(annotation)
 
     # EMA 가중치가 저장돼 있으면 이를 우선 사용한다.
-    checkpoint: dict[str, Any] = torch.load(args.weights, map_location="cpu", weights_only=False)
+    checkpoint: dict[str, Any] = torch.load(
+        args.weights, map_location="cpu", weights_only=False
+    )
     state = checkpoint["ema"]["module"] if "ema" in checkpoint else checkpoint["model"]
     model = cfg.model
     model.load_state_dict(state)
@@ -148,7 +166,9 @@ def main() -> None:
         ground_truth: list[Detection] = []
         for annotation in annotations[image_info["id"]]:
             x, y, width, height = annotation["bbox"]
-            ground_truth.append(((x, y, x + width, y + height), annotation["category_id"], None))
+            ground_truth.append(
+                ((x, y, x + width, y + height), annotation["category_id"], None)
+            )
 
         # conf 기준은 예측에만 적용하고, GT 박스는 원래 라벨대로 표시한다.
         keep = scores[0] >= args.conf
@@ -163,7 +183,9 @@ def main() -> None:
         panels.append(draw_panel(image, predictions, f"Pred | {name}", class_names))
 
     # 각 이미지의 GT·예측을 나란히 놓고 네 열짜리 PNG 한 장으로 저장한다.
-    grid = Image.new("RGB", (4 * CELL_W, ((len(panels) + 3) // 4) * (CELL_H + HEADER_H)), "white")
+    grid = Image.new(
+        "RGB", (4 * CELL_W, ((len(panels) + 3) // 4) * (CELL_H + HEADER_H)), "white"
+    )
     for index, panel in enumerate(panels):
         grid.paste(panel, ((index % 4) * CELL_W, (index // 4) * (CELL_H + HEADER_H)))
     output.parent.mkdir(parents=True, exist_ok=True)

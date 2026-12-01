@@ -16,7 +16,7 @@ sys.path.insert(0, HERE)
 from core import APP_VERSION  # noqa: E402
 
 NAME = "jupjup-labeler"
-DIST = os.path.dirname(HERE)          # 결과 exe 는 source/ 의 한 단계 위(도구 폴더)에 놓입니다.
+DIST = os.path.dirname(HERE)  # 결과 exe 는 source/ 의 한 단계 위(도구 폴더)에 놓입니다.
 
 VERSION_INFO = """# UTF-8
 VSVersionInfo(
@@ -47,17 +47,36 @@ def main():
     sep = os.pathsep
     args = [
         os.path.join(HERE, "main.py"),
-        "--noconfirm", "--clean", "--onefile", "--windowed",
-        "--name", NAME,
-        "--icon", os.path.join(HERE, "assets", "icon.ico"),
-        "--version-file", ver_file,
-        "--add-data", os.path.join(HERE, "web") + sep + "web",
-        "--add-data", os.path.join(HERE, "assets", "icon.ico") + sep + "assets",
-        "--splash", os.path.join(HERE, "assets", "splash.png"),   # 압축 푸는 동안 바로 보이는 시작 화면
-        "--exclude-module", "numpy", "--exclude-module", "unittest", "--exclude-module", "pydoc",
-        "--distpath", DIST,
-        "--workpath", os.path.join(work, "build"),
-        "--specpath", work,
+        "--noconfirm",
+        "--clean",
+        "--onefile",
+        "--windowed",
+        "--name",
+        NAME,
+        "--icon",
+        os.path.join(HERE, "assets", "icon.ico"),
+        "--version-file",
+        ver_file,
+        "--add-data",
+        os.path.join(HERE, "web") + sep + "web",
+        "--add-data",
+        os.path.join(HERE, "assets", "icon.ico") + sep + "assets",
+        "--splash",
+        os.path.join(
+            HERE, "assets", "splash.png"
+        ),  # 압축 푸는 동안 바로 보이는 시작 화면
+        "--exclude-module",
+        "numpy",
+        "--exclude-module",
+        "unittest",
+        "--exclude-module",
+        "pydoc",
+        "--distpath",
+        DIST,
+        "--workpath",
+        os.path.join(work, "build"),
+        "--specpath",
+        work,
     ]
     print("PyInstaller", " ".join(args))
     PyInstaller.__main__.run(args)

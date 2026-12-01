@@ -114,7 +114,9 @@ async def send_status_forever(ws: ClientConnection, robot: FakeRobot) -> None:
         robot.step()
         await ws.send(make_message("status", robot.status_data()))
         d = robot.status_data()
-        print(f"→ status {d['state']} x={d['position']['x']} y={d['position']['y']} battery={d['battery_voltage']}V")
+        print(
+            f"→ status {d['state']} x={d['position']['x']} y={d['position']['y']} battery={d['battery_voltage']}V"
+        )
 
 
 async def receive_commands(ws: ClientConnection) -> None:
@@ -132,7 +134,9 @@ async def receive_commands(ws: ClientConnection) -> None:
             print("→ ack rejected (not_supported)")
 
 
-async def run_once(url: str, robot_id: int, token: str, robot: FakeRobot, on_ready) -> None:
+async def run_once(
+    url: str, robot_id: int, token: str, robot: FakeRobot, on_ready
+) -> None:
     """한 번 접속해서 끊길 때까지 돌아요. 끊기면 예외로 이유를 알려줘요."""
     headers = {"X-Robot-Id": str(robot_id), "Authorization": f"Bearer {token}"}
     try:
@@ -146,7 +150,9 @@ async def run_once(url: str, robot_id: int, token: str, robot: FakeRobot, on_rea
                 asyncio.create_task(send_status_forever(ws, robot)),
                 asyncio.create_task(receive_commands(ws)),
             ]
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, pending = await asyncio.wait(
+                tasks, return_when=asyncio.FIRST_COMPLETED
+            )
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
@@ -155,15 +161,21 @@ async def run_once(url: str, robot_id: int, token: str, robot: FakeRobot, on_rea
             code = ws.close_code
     except InvalidStatus as exc:
         if exc.response.status_code in (401, 403):
-            raise StopRobot(f"인증 실패 (HTTP {exc.response.status_code}). 로봇 id와 토큰을 확인해 주세요") from exc
-        raise ConnectionError(f"서버가 접속을 거절했어요 (HTTP {exc.response.status_code})") from exc
+            raise StopRobot(
+                f"인증 실패 (HTTP {exc.response.status_code}). 로봇 id와 토큰을 확인해 주세요"
+            ) from exc
+        raise ConnectionError(
+            f"서버가 접속을 거절했어요 (HTTP {exc.response.status_code})"
+        ) from exc
     except ConnectionClosed as exc:
         code = exc.rcvd.code if exc.rcvd else None
 
     if code == CLOSE_REPLACED:
         raise StopRobot("같은 로봇이 다른 곳에서 접속해서 이 연결은 교체됐어요")
     if code in (CLOSE_TOKEN_ROTATED, CLOSE_UNAUTHORIZED):
-        raise StopRobot(f"토큰이 바뀌었거나 인증이 실패했어요 (code={code}). 새 토큰으로 다시 켜 주세요")
+        raise StopRobot(
+            f"토큰이 바뀌었거나 인증이 실패했어요 (code={code}). 새 토큰으로 다시 켜 주세요"
+        )
     raise ConnectionError(f"연결이 끊겼어요 (code={code})")
 
 
@@ -173,12 +185,18 @@ async def main() -> int:
         "--server",
         default=os.environ.get("ROBOT_SERVER_URL", "ws://127.0.0.1:8000/ws/robots"),
     )
-    parser.add_argument("--robot-id", type=int, default=int(os.environ.get("ROBOT_ID", "0")) or None)
+    parser.add_argument(
+        "--robot-id", type=int, default=int(os.environ.get("ROBOT_ID", "0")) or None
+    )
     parser.add_argument("--token", default=os.environ.get("ROBOT_TOKEN"))
-    parser.add_argument("--battery", type=float, default=11.6, help="시작 배터리 전압 (V)")
+    parser.add_argument(
+        "--battery", type=float, default=11.6, help="시작 배터리 전압 (V)"
+    )
     args = parser.parse_args()
     if not args.robot_id or not args.token:
-        parser.error("--robot-id 와 --token 이 필요해요 (server/scripts/robot_token.py 로 발급)")
+        parser.error(
+            "--robot-id 와 --token 이 필요해요 (server/scripts/robot_token.py 로 발급)"
+        )
 
     robot = FakeRobot(args.battery)
     backoff = 1.0

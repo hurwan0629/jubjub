@@ -40,7 +40,9 @@ except ImportError:  # pragma: no cover - 환경 문제 안내용
 APP_NAME = "BBox Labeler"
 APP_VERSION = "1.0.0"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-SETTINGS_PATH = os.environ.get("BBOX_LABELER_SETTINGS") or os.path.join(APP_DIR, "settings.json")
+SETTINGS_PATH = os.environ.get("BBOX_LABELER_SETTINGS") or os.path.join(
+    APP_DIR, "settings.json"
+)
 LOG_PATH = os.path.join(APP_DIR, "error.log")
 
 IS_WIN = sys.platform.startswith("win")
@@ -49,7 +51,12 @@ IS_MAC = sys.platform == "darwin"
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff")
 YAML_CLASS_FILES = ("data.yaml", "data.yml", "dataset.yaml")
 TXT_CLASS_FILES = ("classes.txt", "obj.names")
-COCO_FILES = ("annotations.json", "_annotations.coco.json", "instances.json", "coco.json")
+COCO_FILES = (
+    "annotations.json",
+    "_annotations.coco.json",
+    "instances.json",
+    "coco.json",
+)
 STATE_DIRNAME = ".bbox_labeler"
 SPLIT_NAMES = ("train", "val", "valid", "test")
 
@@ -57,21 +64,49 @@ INCLUDE_LABELED = "labeled_or_reviewed"
 INCLUDE_REVIEWED = "reviewed"
 INCLUDE_ALL = "all"
 
-FILTERS = ("전체", "확인 안 한 이미지", "확인한 이미지", "박스가 있는 이미지", "박스가 없는 이미지")
+FILTERS = (
+    "전체",
+    "확인 안 한 이미지",
+    "확인한 이미지",
+    "박스가 있는 이미지",
+    "박스가 없는 이미지",
+)
 
 # 한/영 키가 한글 상태일 때 눌린 글자를 영문 키로 바꿔 줍니다 (두벌식).
 HANGUL_KEYS = {
-    "ㅂ": "q", "ㅈ": "w", "ㄷ": "e", "ㄱ": "r", "ㅅ": "t", "ㅛ": "y", "ㅕ": "u", "ㅑ": "i",
-    "ㅐ": "o", "ㅔ": "p", "ㅁ": "a", "ㄴ": "s", "ㅇ": "d", "ㄹ": "f", "ㅎ": "g", "ㅗ": "h",
-    "ㅓ": "j", "ㅏ": "k", "ㅣ": "l", "ㅋ": "z", "ㅌ": "x", "ㅊ": "c", "ㅍ": "v", "ㅠ": "b",
-    "ㅜ": "n", "ㅡ": "m",
+    "ㅂ": "q",
+    "ㅈ": "w",
+    "ㄷ": "e",
+    "ㄱ": "r",
+    "ㅅ": "t",
+    "ㅛ": "y",
+    "ㅕ": "u",
+    "ㅑ": "i",
+    "ㅐ": "o",
+    "ㅔ": "p",
+    "ㅁ": "a",
+    "ㄴ": "s",
+    "ㅇ": "d",
+    "ㄹ": "f",
+    "ㅎ": "g",
+    "ㅗ": "h",
+    "ㅓ": "j",
+    "ㅏ": "k",
+    "ㅣ": "l",
+    "ㅋ": "z",
+    "ㅌ": "x",
+    "ㅊ": "c",
+    "ㅍ": "v",
+    "ㅠ": "b",
+    "ㅜ": "n",
+    "ㅡ": "m",
 }
 
 DEFAULT_SETTINGS = {
-    "export_format": "yolo",          # 기본 내보내기 형식: yolo | coco
+    "export_format": "yolo",  # 기본 내보내기 형식: yolo | coco
     "export_include": INCLUDE_LABELED,
-    "copy_images_on_export": True,    # COCO 내보내기 때 이미지 복사 여부 (YOLO 는 항상 복사)
-    "export_dir": "",                 # 비어 있으면 <데이터 폴더>/export
+    "copy_images_on_export": True,  # COCO 내보내기 때 이미지 복사 여부 (YOLO 는 항상 복사)
+    "export_dir": "",  # 비어 있으면 <데이터 폴더>/export
     "autosave": True,
     "ask_class_after_draw": False,
     "show_names": True,
@@ -93,7 +128,14 @@ Image = ImageOps = ImageTk = None
 def log_error(text):
     try:
         with open(LOG_PATH, "a", encoding="utf-8") as f:
-            f.write("\n[%s] v%s\n%s\n" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), APP_VERSION, text))
+            f.write(
+                "\n[%s] v%s\n%s\n"
+                % (
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    APP_VERSION,
+                    text,
+                )
+            )
     except OSError:
         pass
 
@@ -142,7 +184,7 @@ def class_color(i):
 
 
 def text_color_for(hex_color):
-    r, g, b = (int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+    r, g, b = (int(hex_color[i : i + 2], 16) / 255.0 for i in (1, 3, 5))
     return "#000000" if (0.299 * r + 0.587 * g + 0.114 * b) > 0.6 else "#ffffff"
 
 
@@ -207,6 +249,7 @@ def center_on(win, parent):
 def _import_pillow():
     global Image, ImageOps, ImageTk
     from PIL import Image as _Image, ImageOps as _ImageOps, ImageTk as _ImageTk
+
     Image, ImageOps, ImageTk = _Image, _ImageOps, _ImageTk
     Image.MAX_IMAGE_PIXELS = 400_000_000
 
@@ -215,7 +258,7 @@ def _console_python():
     exe = sys.executable or "python"
     base = os.path.basename(exe)
     if base.lower().startswith("pythonw"):
-        cand = os.path.join(os.path.dirname(exe), "python" + base[len("pythonw"):])
+        cand = os.path.join(os.path.dirname(exe), "python" + base[len("pythonw") :])
         if os.path.exists(cand):
             return cand
     return exe
@@ -236,7 +279,9 @@ def ensure_pillow(root):
 
     win = tk.Toplevel(root)
     win.title(APP_NAME)
-    ttk.Label(win, text="Pillow 를 설치하고 있어요. 잠시만 기다려 주세요...", padding=20).pack()
+    ttk.Label(
+        win, text="Pillow 를 설치하고 있어요. 잠시만 기다려 주세요...", padding=20
+    ).pack()
     bar = ttk.Progressbar(win, mode="indeterminate", length=280)
     bar.pack(padx=20, pady=(0, 20))
     bar.start(12)
@@ -253,8 +298,14 @@ def ensure_pillow(root):
         flags = 0x08000000 if IS_WIN else 0  # CREATE_NO_WINDOW
         for cmd in cmds:
             try:
-                p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   stdin=subprocess.DEVNULL, creationflags=flags, timeout=900)
+                p = subprocess.run(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=flags,
+                    timeout=900,
+                )
                 result["out"] += p.stdout.decode("utf-8", "replace")
                 if p.returncode == 0:
                     result["ok"] = True
@@ -273,6 +324,7 @@ def ensure_pillow(root):
         try:
             import importlib
             import site
+
             importlib.invalidate_caches()
             user_site = site.getusersitepackages()
             if user_site and user_site not in sys.path:
@@ -280,7 +332,9 @@ def ensure_pillow(root):
             _import_pillow()
             return True
         except Exception:  # noqa: BLE001
-            messagebox.showinfo(APP_NAME, "설치가 끝났어요. 프로그램을 한 번 껐다가 다시 켜 주세요.")
+            messagebox.showinfo(
+                APP_NAME, "설치가 끝났어요. 프로그램을 한 번 껐다가 다시 켜 주세요."
+            )
             return False
     log_error("pip install pillow failed:\n" + result["out"])
     messagebox.showerror(
@@ -338,8 +392,10 @@ def parse_yaml_names(text):
             while close not in buf and j + 1 < len(lines):
                 j += 1
                 buf += " " + _strip_yaml_comment(lines[j]).strip()
-            inner = buf[1:buf.rindex(close)] if close in buf else buf[1:]
-            items = re.findall(r"""\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)\s*(?:,|$)""", inner)
+            inner = buf[1 : buf.rindex(close)] if close in buf else buf[1:]
+            items = re.findall(
+                r"""\s*("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^,]+)\s*(?:,|$)""", inner
+            )
             items = [x for x in items if x.strip()]
             if close == "]":
                 return [_unquote(x) for x in items]
@@ -352,7 +408,7 @@ def parse_yaml_names(text):
         if rest:
             return None
         lst, d = [], {}
-        for raw2 in lines[i + 1:]:
+        for raw2 in lines[i + 1 :]:
             l2 = _strip_yaml_comment(raw2)
             s = l2.strip()
             if not s:
@@ -379,6 +435,7 @@ def read_names_from_yaml(path):
         text = f.read()
     try:
         import yaml  # type: ignore
+
         data = yaml.safe_load(text)
         names = data.get("names") if isinstance(data, dict) else None
         if isinstance(names, dict):
@@ -407,16 +464,28 @@ def read_json(path):
 # ---------------------------------------------------------------------------
 class Box(object):
     """이미지 픽셀 좌표의 박스 (x1, y1) ~ (x2, y2)."""
+
     __slots__ = ("cls", "x1", "y1", "x2", "y2")
 
     def __init__(self, cls, x1, y1, x2, y2):
-        self.cls, self.x1, self.y1, self.x2, self.y2 = int(cls), float(x1), float(y1), float(x2), float(y2)
+        self.cls, self.x1, self.y1, self.x2, self.y2 = (
+            int(cls),
+            float(x1),
+            float(y1),
+            float(x2),
+            float(y2),
+        )
 
     def copy(self):
         return Box(self.cls, self.x1, self.y1, self.x2, self.y2)
 
     def rect(self):
-        return (min(self.x1, self.x2), min(self.y1, self.y2), max(self.x1, self.x2), max(self.y1, self.y2))
+        return (
+            min(self.x1, self.x2),
+            min(self.y1, self.y2),
+            max(self.x1, self.x2),
+            max(self.y1, self.y2),
+        )
 
     def normalize(self):
         self.x1, self.y1, self.x2, self.y2 = self.rect()
@@ -432,8 +501,8 @@ class Box(object):
 
 class LabelRead(object):
     def __init__(self, entries=None, source=None, bad=0, polygon=False):
-        self.entries = entries or []   # [(cls, nx1, ny1, nx2, ny2)] 0~1 비율
-        self.source = source           # "txt" | "coco" | None
+        self.entries = entries or []  # [(cls, nx1, ny1, nx2, ny2)] 0~1 비율
+        self.source = source  # "txt" | "coco" | None
         self.bad = bad
         self.polygon = polygon
 
@@ -454,10 +523,10 @@ def read_yolo_file(path):
                 bad += 1
                 continue
             cls, vals = int(nums[0]), nums[1:]
-            if len(vals) in (4, 5):        # 박스 (+신뢰도)
+            if len(vals) in (4, 5):  # 박스 (+신뢰도)
                 cx, cy, w, h = vals[:4]
                 entries.append((cls, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2))
-            elif len(vals) >= 6 and len(vals) % 2 == 0:   # 폴리곤 -> 감싸는 박스
+            elif len(vals) >= 6 and len(vals) % 2 == 0:  # 폴리곤 -> 감싸는 박스
                 xs, ys = vals[0::2], vals[1::2]
                 entries.append((cls, min(xs), min(ys), max(xs), max(ys)))
                 poly = True
@@ -490,12 +559,12 @@ class Dataset(object):
         self.state_dir = os.path.join(self.root, STATE_DIRNAME)
         self.class_names = []
         self.class_source = ""
-        self.coco_cat_ids = None      # 클래스를 COCO 에서 읽었을 때 원래 category id
+        self.coco_cat_ids = None  # 클래스를 COCO 에서 읽었을 때 원래 category id
         self.coco_path = None
         self._coco_data = None
-        self.coco_labels = {}         # rel -> [(cls, x1, y1, x2, y2, ref_w, ref_h)] 픽셀
-        self.images = []              # images/ 기준 상대 경로 ("train/a.jpg")
-        self.counts = {}              # rel -> 박스 수, 라벨 없으면 None
+        self.coco_labels = {}  # rel -> [(cls, x1, y1, x2, y2, ref_w, ref_h)] 픽셀
+        self.images = []  # images/ 기준 상대 경로 ("train/a.jpg")
+        self.counts = {}  # rel -> 박스 수, 라벨 없으면 None
         self.reviewed = set()
         self.last = ""
         self.warnings = []
@@ -538,7 +607,9 @@ class Dataset(object):
     def _load_classes(self):
         kind, path = self.find_class_source(self.root)
         if kind is None:
-            raise DatasetError("클래스 파일(data.yaml, classes.txt, annotations.json)을 찾지 못했어요.")
+            raise DatasetError(
+                "클래스 파일(data.yaml, classes.txt, annotations.json)을 찾지 못했어요."
+            )
         try:
             if kind == "yaml":
                 names = read_names_from_yaml(path)
@@ -547,7 +618,9 @@ class Dataset(object):
             else:
                 data = read_json(path)
                 self._coco_data, self.coco_path = data, path
-                cats = sorted(data.get("categories") or [], key=lambda c: c.get("id", 0))
+                cats = sorted(
+                    data.get("categories") or [], key=lambda c: c.get("id", 0)
+                )
                 names = [str(c.get("name", "class%d" % c.get("id", 0))) for c in cats]
                 self.coco_cat_ids = [c.get("id") for c in cats]
         except Exception as e:  # noqa: BLE001
@@ -563,7 +636,9 @@ class Dataset(object):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for fn in filenames:
                 if is_image_file(fn) and not fn.startswith("."):
-                    rel = os.path.relpath(os.path.join(dirpath, fn), self.images_dir).replace(os.sep, "/")
+                    rel = os.path.relpath(
+                        os.path.join(dirpath, fn), self.images_dir
+                    ).replace(os.sep, "/")
                     out.append(rel)
         out.sort(key=natural_key)
         self.images = out
@@ -572,8 +647,10 @@ class Dataset(object):
             stems.setdefault(os.path.splitext(rel)[0].lower(), []).append(rel)
         dup = [v for v in stems.values() if len(v) > 1]
         if dup:
-            self.warnings.append("확장자만 다른 같은 이름 이미지가 %d쌍 있어요 (예: %s). 라벨 파일이 겹치니 이름을 바꿔 주세요."
-                                 % (len(dup), ", ".join(dup[0])))
+            self.warnings.append(
+                "확장자만 다른 같은 이름 이미지가 %d쌍 있어요 (예: %s). 라벨 파일이 겹치니 이름을 바꿔 주세요."
+                % (len(dup), ", ".join(dup[0]))
+            )
 
     def _load_coco(self):
         path = self.coco_path or self.find_coco_file(self.root)
@@ -582,11 +659,15 @@ class Dataset(object):
         try:
             data = self._coco_data if self._coco_data is not None else read_json(path)
         except Exception as e:  # noqa: BLE001
-            self.warnings.append("COCO 파일을 읽을 수 없어요: %s (%s)" % (os.path.basename(path), e))
+            self.warnings.append(
+                "COCO 파일을 읽을 수 없어요: %s (%s)" % (os.path.basename(path), e)
+            )
             return
         self._coco_data = None
         if not isinstance(data, dict) or not isinstance(data.get("images"), list):
-            self.warnings.append("%s 은(는) COCO 형식이 아니라서 건너뛰었어요." % os.path.basename(path))
+            self.warnings.append(
+                "%s 은(는) COCO 형식이 아니라서 건너뛰었어요." % os.path.basename(path)
+            )
             return
         self.coco_path = path
         cats = data.get("categories") or []
@@ -603,8 +684,10 @@ class Dataset(object):
                 else:
                     catmap[c.get("id")] = idx
             if missing:
-                self.warnings.append("COCO 카테고리 중 클래스 목록에 없는 이름 %d개는 무시했어요: %s"
-                                     % (len(missing), ", ".join(missing[:5])))
+                self.warnings.append(
+                    "COCO 카테고리 중 클래스 목록에 없는 이름 %d개는 무시했어요: %s"
+                    % (len(missing), ", ".join(missing[:5]))
+                )
         by_rel = {r.lower(): r for r in self.images}
         by_base = {}
         for r in self.images:
@@ -637,9 +720,15 @@ class Dataset(object):
                 continue
             self.coco_labels[rel].append((idx, x, y, x + bw, y + bh, w, h))
         if unmatched:
-            self.warnings.append("COCO 파일의 이미지 %d개는 images 폴더에서 찾지 못해 건너뛰었어요." % unmatched)
+            self.warnings.append(
+                "COCO 파일의 이미지 %d개는 images 폴더에서 찾지 못해 건너뛰었어요."
+                % unmatched
+            )
         if skipped:
-            self.warnings.append("COCO 박스 %d개는 형식이 맞지 않거나 클래스가 없어 건너뛰었어요." % skipped)
+            self.warnings.append(
+                "COCO 박스 %d개는 형식이 맞지 않거나 클래스가 없어 건너뛰었어요."
+                % skipped
+            )
 
     def _match_coco_file(self, fn, by_rel, by_base):
         f = fn.replace("\\", "/").strip()
@@ -673,9 +762,16 @@ class Dataset(object):
         self.last = data.get("last", "") if data.get("last", "") in known else ""
 
     def save_state(self):
-        data = {"version": 1, "reviewed": sorted(self.reviewed, key=natural_key), "last": self.last}
+        data = {
+            "version": 1,
+            "reviewed": sorted(self.reviewed, key=natural_key),
+            "last": self.last,
+        }
         try:
-            atomic_write_text(os.path.join(self.state_dir, "state.json"), json.dumps(data, ensure_ascii=False, indent=1))
+            atomic_write_text(
+                os.path.join(self.state_dir, "state.json"),
+                json.dumps(data, ensure_ascii=False, indent=1),
+            )
         except OSError as e:
             log_error("state save failed: %s" % e)
 
@@ -724,12 +820,14 @@ class Dataset(object):
             return LabelRead(entries, "txt", bad, poly)
         if rel in self.coco_labels:
             out = []
-            for (idx, x1, y1, x2, y2, w, h) in self.coco_labels[rel]:
+            for idx, x1, y1, x2, y2, w, h in self.coco_labels[rel]:
                 if not w or not h:
                     if size is None:
                         size = image_size(self.image_path(rel))
                     w, h = size
-                out.append((idx, x1 / float(w), y1 / float(h), x2 / float(w), y2 / float(h)))
+                out.append(
+                    (idx, x1 / float(w), y1 / float(h), x2 / float(w), y2 / float(h))
+                )
             return LabelRead(out, "coco")
         return LabelRead()
 
@@ -741,9 +839,19 @@ class Dataset(object):
             y1, y2 = max(0.0, min(H, y1)), max(0.0, min(H, y2))
             if x2 - x1 < 1 or y2 - y1 < 1:
                 continue
-            lines.append("%d %.6f %.6f %.6f %.6f" % (
-                b.cls, (x1 + x2) / 2.0 / W, (y1 + y2) / 2.0 / H, (x2 - x1) / W, (y2 - y1) / H))
-        atomic_write_text(self.label_path(rel), "\n".join(lines) + ("\n" if lines else ""))
+            lines.append(
+                "%d %.6f %.6f %.6f %.6f"
+                % (
+                    b.cls,
+                    (x1 + x2) / 2.0 / W,
+                    (y1 + y2) / 2.0 / H,
+                    (x2 - x1) / W,
+                    (y2 - y1) / H,
+                )
+            )
+        atomic_write_text(
+            self.label_path(rel), "\n".join(lines) + ("\n" if lines else "")
+        )
         self.counts[rel] = len(lines)
 
     def included(self, rel, include):
@@ -765,11 +873,15 @@ def _clamp01(v):
     return 0.0 if v < 0 else (1.0 if v > 1 else v)
 
 
-def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, cancel=None):
+def export_dataset(
+    ds, fmt, out_parent, include, copy_images, progress=None, cancel=None
+):
     """데이터셋을 YOLO 또는 COCO 로 내보내고 (결과 폴더, 요약 dict) 를 돌려줍니다."""
     selected = [r for r in ds.images if ds.included(r, include)]
     if not selected:
-        raise DatasetError("내보낼 이미지가 없어요. '포함할 이미지' 설정을 확인해 주세요.")
+        raise DatasetError(
+            "내보낼 이미지가 없어요. '포함할 이미지' 설정을 확인해 주세요."
+        )
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     out = unique_path(os.path.join(out_parent, "%s_%s" % (fmt, stamp)))
     os.makedirs(out)
@@ -797,21 +909,30 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
                 summary["unreadable"] += 1
                 continue
             lines = []
-            for (c, x1, y1, x2, y2) in lab.entries:
+            for c, x1, y1, x2, y2 in lab.entries:
                 if not 0 <= c < nc:
                     summary["skipped_unknown"] += 1
                     continue
                 x1, y1, x2, y2 = _clamp01(x1), _clamp01(y1), _clamp01(x2), _clamp01(y2)
                 if x2 <= x1 or y2 <= y1:
                     continue
-                lines.append("%d %.6f %.6f %.6f %.6f" % (c, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1))
+                lines.append(
+                    "%d %.6f %.6f %.6f %.6f"
+                    % (c, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1)
+                )
             stem = os.path.splitext(rel)[0]
-            atomic_write_text(os.path.join(out, "labels", *(stem + ".txt").split("/")),
-                              "\n".join(lines) + ("\n" if lines else ""))
+            atomic_write_text(
+                os.path.join(out, "labels", *(stem + ".txt").split("/")),
+                "\n".join(lines) + ("\n" if lines else ""),
+            )
             summary["images"] += 1
             summary["boxes"] += len(lines)
-        atomic_write_text(os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n")
-        atomic_write_text(os.path.join(out, "data.yaml"), _yolo_yaml(out, ds.class_names, splits))
+        atomic_write_text(
+            os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n"
+        )
+        atomic_write_text(
+            os.path.join(out, "data.yaml"), _yolo_yaml(out, ds.class_names, splits)
+        )
     else:
         cat_ids = ds.coco_cat_ids or list(range(1, nc + 1))
         images, anns = [], []
@@ -830,7 +951,7 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
                 continue
             image_id = len(images) + 1
             images.append({"id": image_id, "file_name": rel, "width": W, "height": H})
-            for (c, x1, y1, x2, y2) in lab.entries:
+            for c, x1, y1, x2, y2 in lab.entries:
                 if not 0 <= c < nc:
                     summary["skipped_unknown"] += 1
                     continue
@@ -839,40 +960,78 @@ def export_dataset(ds, fmt, out_parent, include, copy_images, progress=None, can
                 bw, bh = x2 - x1, y2 - y1
                 if bw <= 0 or bh <= 0:
                     continue
-                anns.append({"id": len(anns) + 1, "image_id": image_id, "category_id": cat_ids[c],
-                             "bbox": [round(x1, 2), round(y1, 2), round(bw, 2), round(bh, 2)],
-                             "area": round(bw * bh, 2), "iscrowd": 0, "segmentation": []})
-        cats = [{"id": cat_ids[i], "name": n, "supercategory": ""} for i, n in enumerate(ds.class_names)]
-        info = {"description": "Exported by %s %s from %s" % (APP_NAME, APP_VERSION, ds.name),
-                "date_created": datetime.datetime.now().isoformat(timespec="seconds"),
-                "image_root": "images/" if copy_images else ds.images_dir.replace(os.sep, "/")}
+                anns.append(
+                    {
+                        "id": len(anns) + 1,
+                        "image_id": image_id,
+                        "category_id": cat_ids[c],
+                        "bbox": [
+                            round(x1, 2),
+                            round(y1, 2),
+                            round(bw, 2),
+                            round(bh, 2),
+                        ],
+                        "area": round(bw * bh, 2),
+                        "iscrowd": 0,
+                        "segmentation": [],
+                    }
+                )
+        cats = [
+            {"id": cat_ids[i], "name": n, "supercategory": ""}
+            for i, n in enumerate(ds.class_names)
+        ]
+        info = {
+            "description": "Exported by %s %s from %s"
+            % (APP_NAME, APP_VERSION, ds.name),
+            "date_created": datetime.datetime.now().isoformat(timespec="seconds"),
+            "image_root": "images/"
+            if copy_images
+            else ds.images_dir.replace(os.sep, "/"),
+        }
 
         def write_coco(path, imgs):
             ids = set(im["id"] for im in imgs)
-            data = {"info": info, "licenses": [], "images": imgs,
-                    "annotations": [a for a in anns if a["image_id"] in ids], "categories": cats}
+            data = {
+                "info": info,
+                "licenses": [],
+                "images": imgs,
+                "annotations": [a for a in anns if a["image_id"] in ids],
+                "categories": cats,
+            }
             atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=1))
 
         write_coco(os.path.join(out, "annotations.json"), images)
         for sp in splits:
-            write_coco(os.path.join(out, "annotations_%s.json" % sp),
-                       [im for im in images if im["file_name"].startswith(sp + "/")])
-        atomic_write_text(os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n")
+            write_coco(
+                os.path.join(out, "annotations_%s.json" % sp),
+                [im for im in images if im["file_name"].startswith(sp + "/")],
+            )
+        atomic_write_text(
+            os.path.join(out, "classes.txt"), "\n".join(ds.class_names) + "\n"
+        )
         summary["images"], summary["boxes"] = len(images), len(anns)
     if progress:
         progress(total, total)
-    atomic_write_text(os.path.join(out, "export_info.txt"), _export_info(ds, fmt, include, copy_images, summary))
+    atomic_write_text(
+        os.path.join(out, "export_info.txt"),
+        _export_info(ds, fmt, include, copy_images, summary),
+    )
     return out, summary
 
 
 def _yolo_yaml(out, names, splits):
     lines = [
-        "# %s 에서 내보낸 YOLO 데이터셋 (%s)" % (APP_NAME, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
+        "# %s 에서 내보낸 YOLO 데이터셋 (%s)"
+        % (APP_NAME, datetime.datetime.now().strftime("%Y-%m-%d %H:%M")),
         "# 이 폴더를 다른 곳으로 옮기면 아래 path 를 새 위치로 바꿔 주세요.",
         "path: %s" % json.dumps(out.replace(os.sep, "/"), ensure_ascii=False),
     ]
     if "train" in splits:
-        val = "images/val" if "val" in splits else ("images/valid" if "valid" in splits else "images/train")
+        val = (
+            "images/val"
+            if "val" in splits
+            else ("images/valid" if "valid" in splits else "images/train")
+        )
         lines += ["train: images/train", "val: %s" % val]
         if "test" in splits:
             lines.append("test: images/test")
@@ -886,8 +1045,11 @@ def _yolo_yaml(out, names, splits):
 
 
 def _export_info(ds, fmt, include, copy_images, s):
-    inc = {INCLUDE_LABELED: "라벨이 있거나 확인한 이미지", INCLUDE_REVIEWED: "확인한 이미지만",
-           INCLUDE_ALL: "모든 이미지"}.get(include, include)
+    inc = {
+        INCLUDE_LABELED: "라벨이 있거나 확인한 이미지",
+        INCLUDE_REVIEWED: "확인한 이미지만",
+        INCLUDE_ALL: "모든 이미지",
+    }.get(include, include)
     lines = [
         "%s %s 내보내기 결과" % (APP_NAME, APP_VERSION),
         "만든 시각: %s" % datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -899,7 +1061,14 @@ def _export_info(ds, fmt, include, copy_images, s):
         "클래스 (%d개): %s" % (len(ds.class_names), ", ".join(ds.class_names)),
     ]
     if fmt == "coco":
-        lines.append("이미지 복사: %s" % ("예 (images/)" if copy_images else "아니요 (원본 images 폴더 기준 file_name)"))
+        lines.append(
+            "이미지 복사: %s"
+            % (
+                "예 (images/)"
+                if copy_images
+                else "아니요 (원본 images 폴더 기준 file_name)"
+            )
+        )
     if s["skipped_unknown"]:
         lines.append("클래스 번호가 범위를 벗어나 뺀 박스: %d" % s["skipped_unknown"])
     if s["unreadable"]:
@@ -959,22 +1128,38 @@ class ClassSetupDialog(Modal):
 
     def __init__(self, parent, folder):
         Modal.__init__(self, parent, "클래스 목록 입력", resizable=True)
-        ttk.Label(self.body, justify="left", wraplength=440, text=(
-            "이 폴더에서 클래스 정보(data.yaml, classes.txt, annotations.json)를 찾지 못했어요.\n\n"
-            "클래스 이름을 한 줄에 하나씩 입력하면 아래 위치에 classes.txt 로 저장해서 사용해요.\n"
-            "첫 줄이 0번(단축키 1), 둘째 줄이 1번(단축키 2) 클래스가 됩니다.")).pack(anchor="w")
-        ttk.Label(self.body, text=os.path.join(folder, "classes.txt"), style="Muted.TLabel",
-                  wraplength=440).pack(anchor="w", pady=(6, 6))
-        self.text = tk.Text(self.body, width=40, height=10, undo=True, font="TkTextFont")
+        ttk.Label(
+            self.body,
+            justify="left",
+            wraplength=440,
+            text=(
+                "이 폴더에서 클래스 정보(data.yaml, classes.txt, annotations.json)를 찾지 못했어요.\n\n"
+                "클래스 이름을 한 줄에 하나씩 입력하면 아래 위치에 classes.txt 로 저장해서 사용해요.\n"
+                "첫 줄이 0번(단축키 1), 둘째 줄이 1번(단축키 2) 클래스가 됩니다."
+            ),
+        ).pack(anchor="w")
+        ttk.Label(
+            self.body,
+            text=os.path.join(folder, "classes.txt"),
+            style="Muted.TLabel",
+            wraplength=440,
+        ).pack(anchor="w", pady=(6, 6))
+        self.text = tk.Text(
+            self.body, width=40, height=10, undo=True, font="TkTextFont"
+        )
         self.text.pack(fill="both", expand=True)
         self.text.insert("1.0", "plastic\ncan\npaper\ngeneral\n")
         self.buttons("classes.txt 만들기")
         self.text.focus_set()
 
     def ok(self):
-        names = [ln.strip() for ln in self.text.get("1.0", "end").splitlines() if ln.strip()]
+        names = [
+            ln.strip() for ln in self.text.get("1.0", "end").splitlines() if ln.strip()
+        ]
         if not names:
-            messagebox.showwarning(APP_NAME, "클래스를 한 개 이상 입력해 주세요.", parent=self)
+            messagebox.showwarning(
+                APP_NAME, "클래스를 한 개 이상 입력해 주세요.", parent=self
+            )
             return
         self.result = names
         self.destroy()
@@ -984,53 +1169,86 @@ class NewDatasetDialog(Modal):
     def __init__(self, parent, initial_dir):
         Modal.__init__(self, parent, "새 데이터 폴더 만들기", resizable=True)
         b = self.body
-        ttk.Label(b, text="images/, labels/, classes.txt 가 들어 있는 새 데이터 폴더를 만들어요.",
-                  wraplength=460).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
+        ttk.Label(
+            b,
+            text="images/, labels/, classes.txt 가 들어 있는 새 데이터 폴더를 만들어요.",
+            wraplength=460,
+        ).grid(row=0, column=0, columnspan=3, sticky="w", pady=(0, 10))
         ttk.Label(b, text="만들 위치").grid(row=1, column=0, sticky="w")
         self.var_parent = tk.StringVar(value=initial_dir)
-        ttk.Entry(b, textvariable=self.var_parent, width=44).grid(row=1, column=1, sticky="ew", padx=6)
+        ttk.Entry(b, textvariable=self.var_parent, width=44).grid(
+            row=1, column=1, sticky="ew", padx=6
+        )
         ttk.Button(b, text="찾아보기", command=self.browse).grid(row=1, column=2)
         ttk.Label(b, text="폴더 이름").grid(row=2, column=0, sticky="w", pady=(8, 0))
         self.var_name = tk.StringVar(value="my-dataset")
-        ttk.Entry(b, textvariable=self.var_name, width=44).grid(row=2, column=1, sticky="ew", padx=6, pady=(8, 0))
-        ttk.Label(b, text="클래스 목록\n(한 줄에 하나)").grid(row=3, column=0, sticky="nw", pady=(8, 0))
+        ttk.Entry(b, textvariable=self.var_name, width=44).grid(
+            row=2, column=1, sticky="ew", padx=6, pady=(8, 0)
+        )
+        ttk.Label(b, text="클래스 목록\n(한 줄에 하나)").grid(
+            row=3, column=0, sticky="nw", pady=(8, 0)
+        )
         self.text = tk.Text(b, width=40, height=9, undo=True, font="TkTextFont")
-        self.text.grid(row=3, column=1, columnspan=2, sticky="nsew", padx=6, pady=(8, 0))
+        self.text.grid(
+            row=3, column=1, columnspan=2, sticky="nsew", padx=6, pady=(8, 0)
+        )
         self.text.insert("1.0", "plastic\ncan\npaper\ngeneral\n")
         self.var_add = tk.BooleanVar(value=True)
-        ttk.Checkbutton(b, text="만든 뒤 바로 이미지 파일 추가하기", variable=self.var_add).grid(
-            row=4, column=1, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Checkbutton(
+            b, text="만든 뒤 바로 이미지 파일 추가하기", variable=self.var_add
+        ).grid(row=4, column=1, columnspan=2, sticky="w", pady=(8, 0))
         b.columnconfigure(1, weight=1)
         b.rowconfigure(3, weight=1)
         self.buttons("만들기", grid_row=5)
 
     def browse(self):
-        d = filedialog.askdirectory(parent=self, title="새 데이터 폴더를 만들 위치", initialdir=self.var_parent.get() or os.path.expanduser("~"))
+        d = filedialog.askdirectory(
+            parent=self,
+            title="새 데이터 폴더를 만들 위치",
+            initialdir=self.var_parent.get() or os.path.expanduser("~"),
+        )
         if d:
             self.var_parent.set(d)
 
     def ok(self):
         parent, name = self.var_parent.get().strip(), self.var_name.get().strip()
-        names = [ln.strip() for ln in self.text.get("1.0", "end").splitlines() if ln.strip()]
+        names = [
+            ln.strip() for ln in self.text.get("1.0", "end").splitlines() if ln.strip()
+        ]
         if not parent or not os.path.isdir(parent):
-            messagebox.showwarning(APP_NAME, "만들 위치(폴더)를 골라 주세요.", parent=self)
+            messagebox.showwarning(
+                APP_NAME, "만들 위치(폴더)를 골라 주세요.", parent=self
+            )
             return
         if not name or re.search(r'[\\/:*?"<>|]', name):
-            messagebox.showwarning(APP_NAME, "폴더 이름에 \\ / : * ? \" < > | 는 쓸 수 없어요.", parent=self)
+            messagebox.showwarning(
+                APP_NAME, '폴더 이름에 \\ / : * ? " < > | 는 쓸 수 없어요.', parent=self
+            )
             return
         if not names:
-            messagebox.showwarning(APP_NAME, "클래스를 한 개 이상 입력해 주세요.", parent=self)
+            messagebox.showwarning(
+                APP_NAME, "클래스를 한 개 이상 입력해 주세요.", parent=self
+            )
             return
         path = os.path.join(parent, name)
         if os.path.exists(path) and os.listdir(path):
-            messagebox.showwarning(APP_NAME, "같은 이름의 폴더가 이미 있고 비어 있지 않아요.\n다른 이름을 써 주세요.\n\n%s" % path, parent=self)
+            messagebox.showwarning(
+                APP_NAME,
+                "같은 이름의 폴더가 이미 있고 비어 있지 않아요.\n다른 이름을 써 주세요.\n\n%s"
+                % path,
+                parent=self,
+            )
             return
         try:
             os.makedirs(os.path.join(path, "images"), exist_ok=True)
             os.makedirs(os.path.join(path, "labels"), exist_ok=True)
-            atomic_write_text(os.path.join(path, "classes.txt"), "\n".join(names) + "\n")
+            atomic_write_text(
+                os.path.join(path, "classes.txt"), "\n".join(names) + "\n"
+            )
         except OSError as e:
-            messagebox.showerror(APP_NAME, "폴더를 만들 수 없어요.\n%s" % e, parent=self)
+            messagebox.showerror(
+                APP_NAME, "폴더를 만들 수 없어요.\n%s" % e, parent=self
+            )
             return
         self.result = (path, self.var_add.get())
         self.destroy()
@@ -1043,13 +1261,20 @@ class ClassPicker(Modal):
         Modal.__init__(self, parent, "클래스 선택", resizable=True)
         self.names = names
         self.pos = (x, y)
-        ttk.Label(self.body, text="검색하거나 목록에서 고른 뒤 Enter", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(
+            self.body, text="검색하거나 목록에서 고른 뒤 Enter", style="Muted.TLabel"
+        ).pack(anchor="w")
         self.var = tk.StringVar()
         self.entry = ttk.Entry(self.body, textvariable=self.var, width=30)
         self.entry.pack(fill="x", pady=(4, 6))
         frame = ttk.Frame(self.body)
         frame.pack(fill="both", expand=True)
-        self.lb = tk.Listbox(frame, height=min(14, max(4, len(names))), activestyle="dotbox", exportselection=False)
+        self.lb = tk.Listbox(
+            frame,
+            height=min(14, max(4, len(names))),
+            activestyle="dotbox",
+            exportselection=False,
+        )
         sb = ttk.Scrollbar(frame, orient="vertical", command=self.lb.yview)
         self.lb.configure(yscrollcommand=sb.set)
         self.lb.pack(side="left", fill="both", expand=True)
@@ -1122,15 +1347,25 @@ class SettingsDialog(Modal):
         box = ttk.LabelFrame(b, text="내보내기 기본 형식", padding=10)
         box.pack(fill="x")
         self.var_fmt = tk.StringVar(value=settings["export_format"])
-        ttk.Radiobutton(box, text="YOLO (txt) - 기본, Ultralytics 학습용", value="yolo", variable=self.var_fmt).pack(anchor="w")
-        ttk.Radiobutton(box, text="COCO (json)", value="coco", variable=self.var_fmt).pack(anchor="w")
+        ttk.Radiobutton(
+            box,
+            text="YOLO (txt) - 기본, Ultralytics 학습용",
+            value="yolo",
+            variable=self.var_fmt,
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            box, text="COCO (json)", value="coco", variable=self.var_fmt
+        ).pack(anchor="w")
 
         box2 = ttk.LabelFrame(b, text="작업", padding=10)
         box2.pack(fill="x", pady=(10, 0))
         self.vars = {}
         for key, text in (
             ("autosave", "다른 이미지로 넘어갈 때 자동 저장"),
-            ("ask_class_after_draw", "박스를 그린 뒤 클래스 선택창 띄우기 (클래스가 많을 때 편해요)"),
+            (
+                "ask_class_after_draw",
+                "박스를 그린 뒤 클래스 선택창 띄우기 (클래스가 많을 때 편해요)",
+            ),
         ):
             v = tk.BooleanVar(value=bool(settings[key]))
             self.vars[key] = v
@@ -1149,7 +1384,9 @@ class SettingsDialog(Modal):
         row.pack(anchor="w", pady=(6, 0))
         ttk.Label(row, text="박스 선 두께").pack(side="left")
         self.var_lw = tk.IntVar(value=int(settings.get("line_width", 2)))
-        tk.Spinbox(row, from_=1, to=6, width=4, textvariable=self.var_lw).pack(side="left", padx=6)
+        tk.Spinbox(row, from_=1, to=6, width=4, textvariable=self.var_lw).pack(
+            side="left", padx=6
+        )
         self.buttons("저장")
 
     def ok(self):
@@ -1173,12 +1410,24 @@ class ExportDialog(Modal):
         box = ttk.LabelFrame(b, text="형식", padding=10)
         box.pack(fill="x")
         self.var_fmt = tk.StringVar(value=s["export_format"])
-        ttk.Radiobutton(box, text="YOLO (txt)  - images/, labels/, data.yaml. Ultralytics 로 바로 학습",
-                        value="yolo", variable=self.var_fmt, command=self.update_state).pack(anchor="w")
-        ttk.Radiobutton(box, text="COCO (json) - annotations.json, bbox=[x, y, 너비, 높이] 픽셀",
-                        value="coco", variable=self.var_fmt, command=self.update_state).pack(anchor="w")
+        ttk.Radiobutton(
+            box,
+            text="YOLO (txt)  - images/, labels/, data.yaml. Ultralytics 로 바로 학습",
+            value="yolo",
+            variable=self.var_fmt,
+            command=self.update_state,
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            box,
+            text="COCO (json) - annotations.json, bbox=[x, y, 너비, 높이] 픽셀",
+            value="coco",
+            variable=self.var_fmt,
+            command=self.update_state,
+        ).pack(anchor="w")
         self.chk_copy_var = tk.BooleanVar(value=bool(s["copy_images_on_export"]))
-        self.chk_copy = ttk.Checkbutton(box, text="이미지 파일도 함께 복사 (COCO)", variable=self.chk_copy_var)
+        self.chk_copy = ttk.Checkbutton(
+            box, text="이미지 파일도 함께 복사 (COCO)", variable=self.chk_copy_var
+        )
         self.chk_copy.pack(anchor="w", padx=(22, 0), pady=(4, 0))
 
         box2 = ttk.LabelFrame(b, text="포함할 이미지", padding=10)
@@ -1190,15 +1439,25 @@ class ExportDialog(Modal):
             (INCLUDE_ALL, "모든 이미지 (라벨 없는 이미지는 배경으로)"),
         ):
             n = sum(1 for r in ds.images if ds.included(r, val))
-            ttk.Radiobutton(box2, text="%s  -  %d장" % (text, n), value=val, variable=self.var_inc).pack(anchor="w")
+            ttk.Radiobutton(
+                box2, text="%s  -  %d장" % (text, n), value=val, variable=self.var_inc
+            ).pack(anchor="w")
 
-        box3 = ttk.LabelFrame(b, text="저장 위치 (이 안에 yolo_날짜_시간 폴더가 새로 생겨요)", padding=10)
+        box3 = ttk.LabelFrame(
+            b, text="저장 위치 (이 안에 yolo_날짜_시간 폴더가 새로 생겨요)", padding=10
+        )
         box3.pack(fill="x", pady=(10, 0))
-        self.var_out = tk.StringVar(value=s.get("export_dir") or os.path.join(ds.root, "export"))
+        self.var_out = tk.StringVar(
+            value=s.get("export_dir") or os.path.join(ds.root, "export")
+        )
         row = ttk.Frame(box3)
         row.pack(fill="x")
-        ttk.Entry(row, textvariable=self.var_out, width=52).pack(side="left", fill="x", expand=True)
-        ttk.Button(row, text="찾아보기", command=self.browse).pack(side="left", padx=(6, 0))
+        ttk.Entry(row, textvariable=self.var_out, width=52).pack(
+            side="left", fill="x", expand=True
+        )
+        ttk.Button(row, text="찾아보기", command=self.browse).pack(
+            side="left", padx=(6, 0)
+        )
 
         self.bar = ttk.Progressbar(b, mode="determinate", length=420)
         self.bar.pack(fill="x", pady=(14, 2))
@@ -1217,10 +1476,16 @@ class ExportDialog(Modal):
         self.update_state()
 
     def update_state(self):
-        self.chk_copy.configure(state="normal" if self.var_fmt.get() == "coco" else "disabled")
+        self.chk_copy.configure(
+            state="normal" if self.var_fmt.get() == "coco" else "disabled"
+        )
 
     def browse(self):
-        d = filedialog.askdirectory(parent=self, title="내보낼 위치", initialdir=self.var_out.get() or self.app.ds.root)
+        d = filedialog.askdirectory(
+            parent=self,
+            title="내보낼 위치",
+            initialdir=self.var_out.get() or self.app.ds.root,
+        )
         if d:
             self.var_out.set(d)
 
@@ -1239,7 +1504,9 @@ class ExportDialog(Modal):
         try:
             os.makedirs(out_parent, exist_ok=True)
         except OSError as e:
-            messagebox.showerror(APP_NAME, "저장 위치를 만들 수 없어요.\n%s" % e, parent=self)
+            messagebox.showerror(
+                APP_NAME, "저장 위치를 만들 수 없어요.\n%s" % e, parent=self
+            )
             return
         if not self.app.save_current(mark_reviewed=False):
             return
@@ -1248,12 +1515,27 @@ class ExportDialog(Modal):
         s["export_include"] = self.var_inc.get()
         s["copy_images_on_export"] = bool(self.chk_copy_var.get())
         default_out = os.path.join(self.app.ds.root, "export")
-        s["export_dir"] = "" if os.path.normcase(os.path.abspath(out_parent)) == os.path.normcase(default_out) else out_parent
+        s["export_dir"] = (
+            ""
+            if os.path.normcase(os.path.abspath(out_parent))
+            == os.path.normcase(default_out)
+            else out_parent
+        )
         save_settings(s)
         self.btn_run.configure(state="disabled")
         self.btn_close.configure(text="취소")
-        self.state = {"done": 0, "total": 1, "finished": False, "error": None, "result": None}
-        fmt, inc, copy_img = self.var_fmt.get(), self.var_inc.get(), bool(self.chk_copy_var.get())
+        self.state = {
+            "done": 0,
+            "total": 1,
+            "finished": False,
+            "error": None,
+            "result": None,
+        }
+        fmt, inc, copy_img = (
+            self.var_fmt.get(),
+            self.var_inc.get(),
+            bool(self.chk_copy_var.get()),
+        )
         ds = self.app.ds
 
         def prog(d, t):
@@ -1261,14 +1543,18 @@ class ExportDialog(Modal):
 
         def work():
             try:
-                self.state["result"] = export_dataset(ds, fmt, out_parent, inc, copy_img, prog, self.cancel_ev)
+                self.state["result"] = export_dataset(
+                    ds, fmt, out_parent, inc, copy_img, prog, self.cancel_ev
+                )
             except ExportCancelled:
                 self.state["error"] = "취소했어요."
             except DatasetError as e:
                 self.state["error"] = str(e)
             except Exception as e:  # noqa: BLE001
                 log_error(traceback.format_exc())
-                self.state["error"] = "내보내기 중 오류가 났어요.\n%s\n\n자세한 내용: %s" % (e, LOG_PATH)
+                self.state["error"] = (
+                    "내보내기 중 오류가 났어요.\n%s\n\n자세한 내용: %s" % (e, LOG_PATH)
+                )
             finally:
                 self.state["finished"] = True
 
@@ -1290,9 +1576,16 @@ class ExportDialog(Modal):
             messagebox.showwarning(APP_NAME, st["error"], parent=self)
             return
         out, summary = st["result"]
-        msg = "내보내기를 마쳤어요.\n\n%s\n\n이미지 %d장, 박스 %d개" % (out, summary["images"], summary["boxes"])
+        msg = "내보내기를 마쳤어요.\n\n%s\n\n이미지 %d장, 박스 %d개" % (
+            out,
+            summary["images"],
+            summary["boxes"],
+        )
         if summary["skipped_unknown"]:
-            msg += "\n클래스 번호가 범위를 벗어나 뺀 박스: %d개" % summary["skipped_unknown"]
+            msg += (
+                "\n클래스 번호가 범위를 벗어나 뺀 박스: %d개"
+                % summary["skipped_unknown"]
+            )
         if summary["unreadable"]:
             msg += "\n읽을 수 없어 뺀 이미지: %d장" % summary["unreadable"]
         self.lbl.configure(text="완료: %s" % out)
@@ -1307,7 +1600,9 @@ class ExportDialog(Modal):
 MOD = "Cmd" if IS_MAC else "Ctrl"
 
 HELP_PAGES = [
-    ("시작하기", """# 처음 사용하기
+    (
+        "시작하기",
+        """# 처음 사용하기
 BBox Labeler 는 이미지 위에 사각형 박스(bbox)를 그리고 클래스를 붙이는 프로그램이에요.
 작업 결과는 YOLO 형식으로 자동 저장되고, 필요하면 COCO 형식으로 내보낼 수 있어요.
 
@@ -1331,8 +1626,11 @@ BBox Labeler 는 이미지 위에 사각형 박스(bbox)를 그리고 클래스�
 
 > 다음에 프로그램을 켜면 마지막으로 열었던 폴더와 이미지가 자동으로 열려요.
 > 이 설명서는 언제든 F1 또는 [도움말] 메뉴로 다시 볼 수 있어요.
-"""),
-    ("폴더 규격", """# 데이터 폴더 규격
+""",
+    ),
+    (
+        "폴더 규격",
+        """# 데이터 폴더 규격
 프로그램에서는 "데이터 폴더" 하나를 열어요. 데이터 폴더는 아래처럼 생겼어요.
 
 | my-dataset/              <- 이 폴더를 열어요
@@ -1384,8 +1682,11 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 - **labels/*.txt** : 작업 결과 (YOLO)
 - **.bbox_labeler/state.json** : 확인(✔) 표시와 마지막 위치. 지워도 라벨은 그대로예요.
 - **export/** : 내보내기 결과
-"""),
-    ("그리기·고치기", """# 박스 그리기와 고치기
+""",
+    ),
+    (
+        "그리기·고치기",
+        """# 박스 그리기와 고치기
 ## 그리기
 - 빈 곳에서 마우스 왼쪽 버튼을 누른 채 끌면 **현재 클래스**로 박스가 만들어져요.
 - 다른 박스 안에서 시작해도, 끌면 새 박스가 그려져요.
@@ -1416,8 +1717,11 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 - **MOD+C**: 선택한 박스 복사 (선택이 없으면 모든 박스)
 - **MOD+V**: 붙여넣기 (다른 이미지에서도 같은 위치에)
 - **MOD+Shift+V**: 바로 앞 이미지의 박스를 모두 가져오기. 연속 사진이나 영상 프레임에 편해요.
-"""),
-    ("단축키", """# 단축키
+""",
+    ),
+    (
+        "단축키",
+        """# 단축키
 ## 이미지 이동
 - **D**, **→** : 다음 이미지
 - **A**, **←** : 이전 이미지
@@ -1450,8 +1754,11 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 - **F1** : 사용 설명서
 
 > 한/영 키가 한글 상태여도 A, D, N 같은 단축키가 동작해요. 혹시 안 되면 영문으로 바꿔 주세요.
-"""),
-    ("저장·내보내기", """# 저장과 내보내기
+""",
+    ),
+    (
+        "저장·내보내기",
+        """# 저장과 내보내기
 ## 저장
 - 다른 이미지로 넘어갈 때, 다른 폴더를 열 때, 프로그램을 닫을 때 자동으로 저장돼요.
 - **MOD+S** 로 바로 저장할 수도 있어요. 박스가 없는 이미지에서 MOD+S 를 누르면 "물체 없음(배경)" 이미지로 빈 라벨 파일이 저장돼요.
@@ -1479,8 +1786,11 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 - 클래스 번호가 클래스 개수보다 큰 박스("알 수 없음")는 내보낼 때 빠져요.
 
 > YOLO 결과 폴더를 다른 곳(예: Colab)으로 옮기면 data.yaml 의 path: 줄을 새 위치로 고쳐 주세요.
-"""),
-    ("자동 라벨 검수", """# 자동 라벨 검수 (SAM, Grounding DINO, LLM 등)
+""",
+    ),
+    (
+        "자동 라벨 검수",
+        """# 자동 라벨 검수 (SAM, Grounding DINO, LLM 등)
 자동으로 만든 라벨을 사람이 빠르게 고치는 방법이에요.
 
 ## 1. 자동 라벨을 데이터 폴더에 넣기
@@ -1499,8 +1809,11 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 > COCO 에서 읽은 라벨을 고치면 그 이미지는 labels/ 에 YOLO txt 로 저장되고, 그다음부터는 txt 가 먼저 쓰여요. annotations.json 자체는 바뀌지 않아요.
 > 신뢰도 값이 붙은 YOLO 줄도 읽지만, 고쳐서 저장하면 신뢰도 없이 5개 값으로 저장돼요.
 > 폴리곤 라벨을 고쳐서 저장하면 박스로 바뀌어요. 저장하기 전에 한 번 물어봐요.
-"""),
-    ("문제 해결", """# 문제 해결
+""",
+    ),
+    (
+        "문제 해결",
+        """# 문제 해결
 ## 단축키가 안 먹어요
 - 이미지를 한 번 클릭하면 키 입력이 이미지 화면으로 가요.
 - 한/영 키가 한글이어도 대부분 동작하지만, 안 되면 영문으로 바꿔 주세요.
@@ -1523,7 +1836,8 @@ YOLO txt 한 줄이 박스 하나예요:  클래스번호 중심x 중심y 너비
 
 ## 설정 초기화
 - 프로그램 폴더의 **settings.json** 을 지우면 처음 상태로 돌아가요.
-"""),
+""",
+    ),
 ]
 
 
@@ -1533,7 +1847,9 @@ class HelpWindow(tk.Toplevel):
         self.title("%s 사용 설명서" % APP_NAME)
         ui = app.ui
         sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
-        self.geometry("%dx%d" % (min(int(900 * ui), sw - 60), min(int(680 * ui), sh - 100)))
+        self.geometry(
+            "%dx%d" % (min(int(900 * ui), sw - 60), min(int(680 * ui), sh - 100))
+        )
         self.minsize(int(480 * ui), int(360 * ui))
         nb = ttk.Notebook(self)
         nb.pack(fill="both", expand=True, padx=8, pady=8)
@@ -1544,17 +1860,43 @@ class HelpWindow(tk.Toplevel):
         for title, text in HELP_PAGES:
             frame = ttk.Frame(nb)
             nb.add(frame, text=title)
-            t = tk.Text(frame, wrap="word", padx=18, pady=14, relief="flat", bg="#ffffff", fg="#1f2328",
-                        font=(fam, size), spacing1=2, spacing3=2, cursor="arrow")
+            t = tk.Text(
+                frame,
+                wrap="word",
+                padx=18,
+                pady=14,
+                relief="flat",
+                bg="#ffffff",
+                fg="#1f2328",
+                font=(fam, size),
+                spacing1=2,
+                spacing3=2,
+                cursor="arrow",
+            )
             sb = ttk.Scrollbar(frame, orient="vertical", command=t.yview)
             t.configure(yscrollcommand=sb.set)
             sb.pack(side="right", fill="y")
             t.pack(side="left", fill="both", expand=True)
-            t.tag_configure("h1", font=(fam, size + 6, "bold"), spacing3=8, foreground="#0b57d0")
+            t.tag_configure(
+                "h1", font=(fam, size + 6, "bold"), spacing3=8, foreground="#0b57d0"
+            )
             t.tag_configure("h2", font=(fam, size + 2, "bold"), spacing1=12, spacing3=4)
             t.tag_configure("b", font=(fam, size, "bold"))
-            t.tag_configure("code", font=(mono, size), background="#f3f4f6", lmargin1=12, lmargin2=12)
-            t.tag_configure("tip", background="#fff7d6", lmargin1=8, lmargin2=8, spacing1=4, spacing3=4)
+            t.tag_configure(
+                "code",
+                font=(mono, size),
+                background="#f3f4f6",
+                lmargin1=12,
+                lmargin2=12,
+            )
+            t.tag_configure(
+                "tip",
+                background="#fff7d6",
+                lmargin1=8,
+                lmargin2=8,
+                spacing1=4,
+                spacing3=4,
+            )
             t.tag_configure("li", lmargin1=12, lmargin2=28)
             self._render(t, text.replace("MOD", MOD))
             t.configure(state="disabled")
@@ -1640,7 +1982,12 @@ class App(object):
         root.title(APP_NAME)
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         root.minsize(min(int(900 * self.ui), sw - 40), min(int(560 * self.ui), sh - 80))
-        default_geo = "%dx%d+%d+%d" % (int(sw * 0.9), int(sh * 0.85), int(sw * 0.05), int(sh * 0.04))
+        default_geo = "%dx%d+%d+%d" % (
+            int(sw * 0.9),
+            int(sh * 0.85),
+            int(sw * 0.05),
+            int(sh * 0.04),
+        )
         try:
             root.geometry(self.settings.get("geometry") or default_geo)
         except tk.TclError:
@@ -1653,13 +2000,26 @@ class App(object):
     def _setup_fonts(self):
         fam = None
         families = set(tkfont.families(self.root))
-        for cand in (("Malgun Gothic", "맑은 고딕") if IS_WIN else ("Apple SD Gothic Neo", "AppleGothic") if IS_MAC
-                     else ("Noto Sans CJK KR", "NanumGothic", "Noto Sans KR", "UnDotum")):
+        for cand in (
+            ("Malgun Gothic", "맑은 고딕")
+            if IS_WIN
+            else ("Apple SD Gothic Neo", "AppleGothic")
+            if IS_MAC
+            else ("Noto Sans CJK KR", "NanumGothic", "Noto Sans KR", "UnDotum")
+        ):
             if cand in families:
                 fam = cand
                 break
         size = 13 if IS_MAC else 10
-        for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont", "TkHeadingFont", "TkCaptionFont", "TkIconFont", "TkTooltipFont"):
+        for name in (
+            "TkDefaultFont",
+            "TkTextFont",
+            "TkMenuFont",
+            "TkHeadingFont",
+            "TkCaptionFont",
+            "TkIconFont",
+            "TkTooltipFont",
+        ):
             try:
                 f = tkfont.nametofont(name)
                 if fam:
@@ -1706,19 +2066,36 @@ class App(object):
         m = tk.Menu(self.root)
         self.root.config(menu=m)
         f = tk.Menu(m, tearoff=0)
-        f.add_command(label="데이터 폴더 열기...", accelerator="%s+O" % MOD, command=self.ask_open_dataset)
+        f.add_command(
+            label="데이터 폴더 열기...",
+            accelerator="%s+O" % MOD,
+            command=self.ask_open_dataset,
+        )
         f.add_command(label="새 데이터 폴더 만들기...", command=self.new_dataset)
         self.recent_menu = tk.Menu(f, tearoff=0)
         f.add_cascade(label="최근 연 폴더", menu=self.recent_menu)
         f.add_separator()
-        f.add_command(label="이미지 파일 추가...", command=lambda: self.add_images(False))
-        f.add_command(label="이미지 폴더째로 추가...", command=lambda: self.add_images(True))
+        f.add_command(
+            label="이미지 파일 추가...", command=lambda: self.add_images(False)
+        )
+        f.add_command(
+            label="이미지 폴더째로 추가...", command=lambda: self.add_images(True)
+        )
         f.add_separator()
         f.add_command(label="저장", accelerator="%s+S" % MOD, command=self.cmd_save)
-        f.add_command(label="내보내기 (YOLO / COCO)...", accelerator="%s+E" % MOD, command=self.open_export)
+        f.add_command(
+            label="내보내기 (YOLO / COCO)...",
+            accelerator="%s+E" % MOD,
+            command=self.open_export,
+        )
         f.add_separator()
-        f.add_command(label="클래스·라벨 다시 읽기", accelerator="F5", command=self.reload_dataset)
-        f.add_command(label="데이터 폴더 열어 보기", command=lambda: self.ds and open_in_file_manager(self.ds.root))
+        f.add_command(
+            label="클래스·라벨 다시 읽기", accelerator="F5", command=self.reload_dataset
+        )
+        f.add_command(
+            label="데이터 폴더 열어 보기",
+            command=lambda: self.ds and open_in_file_manager(self.ds.root),
+        )
         f.add_separator()
         f.add_command(label="종료", command=self.on_close)
         m.add_cascade(label="파일", menu=f)
@@ -1727,29 +2104,57 @@ class App(object):
         e.add_command(label="되돌리기", accelerator="%s+Z" % MOD, command=self.undo)
         e.add_command(label="다시 실행", accelerator="%s+Y" % MOD, command=self.redo)
         e.add_separator()
-        e.add_command(label="박스 복사", accelerator="%s+C" % MOD, command=self.copy_boxes)
+        e.add_command(
+            label="박스 복사", accelerator="%s+C" % MOD, command=self.copy_boxes
+        )
         e.add_command(label="붙여넣기", accelerator="%s+V" % MOD, command=self.paste)
-        e.add_command(label="앞 이미지의 박스 가져오기", accelerator="%s+Shift+V" % MOD, command=self.paste_prev)
+        e.add_command(
+            label="앞 이미지의 박스 가져오기",
+            accelerator="%s+Shift+V" % MOD,
+            command=self.paste_prev,
+        )
         e.add_separator()
-        e.add_command(label="선택한 박스 클래스 바꾸기...", command=self.change_class_dialog)
-        e.add_command(label="선택한 박스 지우기", accelerator="Delete", command=self.delete_selected)
+        e.add_command(
+            label="선택한 박스 클래스 바꾸기...", command=self.change_class_dialog
+        )
+        e.add_command(
+            label="선택한 박스 지우기",
+            accelerator="Delete",
+            command=self.delete_selected,
+        )
         e.add_command(label="이 이미지의 박스 모두 지우기", command=self.delete_all)
         m.add_cascade(label="편집", menu=e)
 
         v = tk.Menu(m, tearoff=0)
         v.add_command(label="화면에 맞추기", accelerator="F", command=self.fit)
-        v.add_command(label="확대", accelerator="+", command=lambda: self.zoom_center(1.25))
-        v.add_command(label="축소", accelerator="-", command=lambda: self.zoom_center(0.8))
+        v.add_command(
+            label="확대", accelerator="+", command=lambda: self.zoom_center(1.25)
+        )
+        v.add_command(
+            label="축소", accelerator="-", command=lambda: self.zoom_center(0.8)
+        )
         v.add_command(label="원본 크기 (100%)", command=self.zoom_100)
         v.add_separator()
-        v.add_command(label="박스 숨기기 / 보이기", accelerator="H", command=self.toggle_hide)
+        v.add_command(
+            label="박스 숨기기 / 보이기", accelerator="H", command=self.toggle_hide
+        )
         m.add_cascade(label="보기", menu=v)
 
         g = tk.Menu(m, tearoff=0)
-        g.add_command(label="이전 이미지", accelerator="A / ←", command=lambda: self.step(-1))
-        g.add_command(label="다음 이미지", accelerator="D / →", command=lambda: self.step(1))
-        g.add_command(label="확인 안 한 다음 이미지", accelerator="N", command=self.next_unreviewed)
-        g.add_command(label="번호로 이동...", accelerator="%s+G" % MOD, command=self.goto_dialog)
+        g.add_command(
+            label="이전 이미지", accelerator="A / ←", command=lambda: self.step(-1)
+        )
+        g.add_command(
+            label="다음 이미지", accelerator="D / →", command=lambda: self.step(1)
+        )
+        g.add_command(
+            label="확인 안 한 다음 이미지",
+            accelerator="N",
+            command=self.next_unreviewed,
+        )
+        g.add_command(
+            label="번호로 이동...", accelerator="%s+G" % MOD, command=self.goto_dialog
+        )
         m.add_cascade(label="이동", menu=g)
 
         s = tk.Menu(m, tearoff=0)
@@ -1774,8 +2179,14 @@ class App(object):
 
         def btn(text, cmd):
             # ttk 버튼의 기본 최소 폭이 넓어서, 글자 길이에 맞춰 폭을 줄입니다.
-            b = ttk.Button(tb, text=text, command=cmd, takefocus=0, style="Tool.TButton",
-                           width=-(self.font.measure(text) // zero + 1))
+            b = ttk.Button(
+                tb,
+                text=text,
+                command=cmd,
+                takefocus=0,
+                style="Tool.TButton",
+                width=-(self.font.measure(text) // zero + 1),
+            )
             b.pack(side="left", padx=1)
             return b
 
@@ -1790,8 +2201,16 @@ class App(object):
         btn("설정", self.open_settings)
         btn("도움말 (F1)", self.show_help)
         ttk.Separator(tb, orient="vertical").pack(side="left", fill="y", padx=6)
-        self.lbl_class = tk.Label(tb, text="현재 클래스: -", font=self.font_bold, padx=10, pady=3,
-                                  bg="#e5e7eb", fg="#111827", relief="flat")
+        self.lbl_class = tk.Label(
+            tb,
+            text="현재 클래스: -",
+            font=self.font_bold,
+            padx=10,
+            pady=3,
+            bg="#e5e7eb",
+            fg="#111827",
+            relief="flat",
+        )
         self.lbl_class.pack(side="left", padx=4)
 
         sb = ttk.Frame(root, padding=(8, 3))
@@ -1814,9 +2233,18 @@ class App(object):
         row.pack(fill="x", pady=(4, 2))
         ttk.Label(row, text="보기").pack(side="left")
         self.var_filter = tk.StringVar(value=FILTERS[0])
-        cb = ttk.Combobox(row, textvariable=self.var_filter, values=FILTERS, state="readonly", width=16)
+        cb = ttk.Combobox(
+            row,
+            textvariable=self.var_filter,
+            values=FILTERS,
+            state="readonly",
+            width=16,
+        )
         cb.pack(side="left", fill="x", expand=True, padx=(6, 0))
-        cb.bind("<<ComboboxSelected>>", lambda e: (self.refresh_image_list(), self.canvas.focus_set()))
+        cb.bind(
+            "<<ComboboxSelected>>",
+            lambda e: (self.refresh_image_list(), self.canvas.focus_set()),
+        )
         row2 = ttk.Frame(left)
         row2.pack(fill="x", pady=(2, 4))
         ttk.Label(row2, text="검색").pack(side="left")
@@ -1826,11 +2254,15 @@ class App(object):
         self.var_search.trace_add("write", lambda *a: self._schedule_search())
         lf = ttk.Frame(left)
         lf.pack(fill="both", expand=True)
-        self.tree_img = ttk.Treeview(lf, columns=("st", "name", "n"), show="headings", selectmode="browse")
+        self.tree_img = ttk.Treeview(
+            lf, columns=("st", "name", "n"), show="headings", selectmode="browse"
+        )
         self.tree_img.heading("st", text="✔")
         self.tree_img.heading("name", text="파일")
         self.tree_img.heading("n", text="박스")
-        self.tree_img.column("st", width=int(30 * self.ui), anchor="center", stretch=False)
+        self.tree_img.column(
+            "st", width=int(30 * self.ui), anchor="center", stretch=False
+        )
         self.tree_img.column("name", width=int(170 * self.ui), anchor="w")
         self.tree_img.column("n", width=int(44 * self.ui), anchor="e", stretch=False)
         self.tree_img.tag_configure("rev", foreground="#1a7f37")
@@ -1841,45 +2273,65 @@ class App(object):
         self.tree_img.pack(side="left", fill="both", expand=True)
         ysb.pack(side="right", fill="y")
         self.tree_img.bind("<<TreeviewSelect>>", self.on_image_select)
-        self.lbl_progress = ttk.Label(left, text="", style="Muted.TLabel", justify="left")
+        self.lbl_progress = ttk.Label(
+            left, text="", style="Muted.TLabel", justify="left"
+        )
         self.lbl_progress.pack(anchor="w", pady=(4, 0))
 
         # 가운데: 캔버스
         center = ttk.Frame(paned)
-        self.canvas = tk.Canvas(center, bg="#262a30", highlightthickness=0, cursor="crosshair", takefocus=1)
+        self.canvas = tk.Canvas(
+            center, bg="#262a30", highlightthickness=0, cursor="crosshair", takefocus=1
+        )
         self.canvas.pack(fill="both", expand=True)
         self.center = center
 
         # 오른쪽: 클래스 / 박스
         right = ttk.Frame(paned, padding=(6, 4), width=int(270 * self.ui))
         ttk.Label(right, text="클래스", style="Bold.TLabel").pack(anchor="w")
-        self.lbl_class_src = ttk.Label(right, text="", style="Muted.TLabel", wraplength=int(250 * self.ui))
+        self.lbl_class_src = ttk.Label(
+            right, text="", style="Muted.TLabel", wraplength=int(250 * self.ui)
+        )
         self.lbl_class_src.pack(anchor="w")
         cf = ttk.Frame(right)
         cf.pack(fill="both", expand=True, pady=(4, 0))
-        self.tree_cls = ttk.Treeview(cf, columns=("key", "n"), selectmode="browse", height=10)
+        self.tree_cls = ttk.Treeview(
+            cf, columns=("key", "n"), selectmode="browse", height=10
+        )
         self.tree_cls.heading("#0", text="이름")
         self.tree_cls.heading("key", text="키")
         self.tree_cls.heading("n", text="박스")
         self.tree_cls.column("#0", width=int(160 * self.ui), anchor="w")
-        self.tree_cls.column("key", width=int(34 * self.ui), anchor="center", stretch=False)
+        self.tree_cls.column(
+            "key", width=int(34 * self.ui), anchor="center", stretch=False
+        )
         self.tree_cls.column("n", width=int(40 * self.ui), anchor="e", stretch=False)
         csb = ttk.Scrollbar(cf, orient="vertical", command=self.tree_cls.yview)
         self.tree_cls.configure(yscrollcommand=csb.set)
         self.tree_cls.pack(side="left", fill="both", expand=True)
         csb.pack(side="right", fill="y")
         self.tree_cls.bind("<<TreeviewSelect>>", self.on_class_select)
-        ttk.Label(right, text="숫자키 1~9, 0 으로도 고를 수 있어요.", style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
+        ttk.Label(
+            right, text="숫자키 1~9, 0 으로도 고를 수 있어요.", style="Muted.TLabel"
+        ).pack(anchor="w", pady=(2, 0))
 
         ttk.Separator(right, orient="horizontal").pack(fill="x", pady=8)
         ttk.Label(right, text="이 이미지의 박스", style="Bold.TLabel").pack(anchor="w")
         bf = ttk.Frame(right)
         bf.pack(fill="both", expand=True, pady=(4, 0))
-        self.tree_box = ttk.Treeview(bf, columns=("i", "cls", "size"), show="headings", selectmode="browse", height=8)
+        self.tree_box = ttk.Treeview(
+            bf,
+            columns=("i", "cls", "size"),
+            show="headings",
+            selectmode="browse",
+            height=8,
+        )
         self.tree_box.heading("i", text="#")
         self.tree_box.heading("cls", text="클래스")
         self.tree_box.heading("size", text="크기(px)")
-        self.tree_box.column("i", width=int(32 * self.ui), anchor="center", stretch=False)
+        self.tree_box.column(
+            "i", width=int(32 * self.ui), anchor="center", stretch=False
+        )
         self.tree_box.column("cls", width=int(120 * self.ui), anchor="w")
         self.tree_box.column("size", width=int(80 * self.ui), anchor="e", stretch=False)
         bsb = ttk.Scrollbar(bf, orient="vertical", command=self.tree_box.yview)
@@ -1890,16 +2342,26 @@ class App(object):
         self.tree_box.bind("<Double-Button-1>", lambda e: self.change_class_dialog())
         brow = ttk.Frame(right)
         brow.pack(fill="x", pady=(4, 0))
-        ttk.Button(brow, text="클래스 바꾸기", command=self.change_class_dialog, takefocus=0).pack(side="left")
-        ttk.Button(brow, text="지우기", command=self.delete_selected, takefocus=0).pack(side="left", padx=4)
+        ttk.Button(
+            brow, text="클래스 바꾸기", command=self.change_class_dialog, takefocus=0
+        ).pack(side="left")
+        ttk.Button(brow, text="지우기", command=self.delete_selected, takefocus=0).pack(
+            side="left", padx=4
+        )
 
         ttk.Separator(right, orient="horizontal").pack(fill="x", pady=8)
-        ttk.Label(right, style="Muted.TLabel", justify="left", text=(
-            "끌기: 박스 그리기   클릭: 선택\n"
-            "1~9, 0: 클래스   Del: 지우기\n"
-            "A / D: 이전 / 다음   N: 미확인\n"
-            "휠: 확대   Space+끌기: 이동\n"
-            "%s+Z: 되돌리기   F1: 설명서" % MOD)).pack(anchor="w")
+        ttk.Label(
+            right,
+            style="Muted.TLabel",
+            justify="left",
+            text=(
+                "끌기: 박스 그리기   클릭: 선택\n"
+                "1~9, 0: 클래스   Del: 지우기\n"
+                "A / D: 이전 / 다음   N: 미확인\n"
+                "휠: 확대   Space+끌기: 이동\n"
+                "%s+Z: 되돌리기   F1: 설명서" % MOD
+            ),
+        ).pack(anchor="w")
 
         paned.add(left, weight=0)
         paned.add(center, weight=1)
@@ -1908,22 +2370,46 @@ class App(object):
         # 시작 화면
         self.welcome = ttk.Frame(center, padding=30)
         ttk.Label(self.welcome, text=APP_NAME, style="Title.TLabel").pack(pady=(0, 4))
-        ttk.Label(self.welcome, text="이미지에 사각형 박스(bbox)와 클래스를 직접 그리는 라벨링 프로그램",
-                  style="Muted.TLabel").pack(pady=(0, 18))
-        ttk.Button(self.welcome, text="데이터 폴더 열기", style="Big.TButton", command=self.ask_open_dataset,
-                   takefocus=0).pack(fill="x", pady=4)
-        ttk.Button(self.welcome, text="새 데이터 폴더 만들기", style="Big.TButton", command=self.new_dataset,
-                   takefocus=0).pack(fill="x", pady=4)
-        ttk.Button(self.welcome, text="사용 설명서 보기", style="Big.TButton", command=self.show_help,
-                   takefocus=0).pack(fill="x", pady=4)
+        ttk.Label(
+            self.welcome,
+            text="이미지에 사각형 박스(bbox)와 클래스를 직접 그리는 라벨링 프로그램",
+            style="Muted.TLabel",
+        ).pack(pady=(0, 18))
+        ttk.Button(
+            self.welcome,
+            text="데이터 폴더 열기",
+            style="Big.TButton",
+            command=self.ask_open_dataset,
+            takefocus=0,
+        ).pack(fill="x", pady=4)
+        ttk.Button(
+            self.welcome,
+            text="새 데이터 폴더 만들기",
+            style="Big.TButton",
+            command=self.new_dataset,
+            takefocus=0,
+        ).pack(fill="x", pady=4)
+        ttk.Button(
+            self.welcome,
+            text="사용 설명서 보기",
+            style="Big.TButton",
+            command=self.show_help,
+            takefocus=0,
+        ).pack(fill="x", pady=4)
         self.welcome_recent = ttk.Frame(self.welcome)
         self.welcome_recent.pack(fill="x", pady=(14, 0))
-        ttk.Label(self.welcome, justify="left", style="Muted.TLabel", text=(
-            "\n데이터 폴더 모양\n"
-            "  my-dataset/\n"
-            "   ├─ images/        이미지 (필수)\n"
-            "   ├─ labels/        YOLO 라벨 (선택)\n"
-            "   └─ classes.txt    클래스 (또는 data.yaml, annotations.json)")).pack(anchor="w")
+        ttk.Label(
+            self.welcome,
+            justify="left",
+            style="Muted.TLabel",
+            text=(
+                "\n데이터 폴더 모양\n"
+                "  my-dataset/\n"
+                "   ├─ images/        이미지 (필수)\n"
+                "   ├─ labels/        YOLO 라벨 (선택)\n"
+                "   └─ classes.txt    클래스 (또는 data.yaml, annotations.json)"
+            ),
+        ).pack(anchor="w")
 
     def _bind(self):
         c = self.canvas
@@ -1956,6 +2442,7 @@ class App(object):
             return
         try:
             import ctypes
+
             imm = ctypes.windll.imm32
             imm.ImmAssociateContext.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
             imm.ImmAssociateContext.restype = ctypes.c_void_p
@@ -1977,7 +2464,11 @@ class App(object):
     def on_exception(self, exc, val, tb):
         text = "".join(traceback.format_exception(exc, val, tb))
         log_error(text)
-        messagebox.showerror(APP_NAME, "예상하지 못한 오류가 났어요.\n\n%s\n\n자세한 내용은 아래 파일에 저장했어요.\n%s" % (val, LOG_PATH))
+        messagebox.showerror(
+            APP_NAME,
+            "예상하지 못한 오류가 났어요.\n\n%s\n\n자세한 내용은 아래 파일에 저장했어요.\n%s"
+            % (val, LOG_PATH),
+        )
 
     # ----- 시작 화면 / 상태 표시 -----
     def show_welcome(self):
@@ -1985,10 +2476,16 @@ class App(object):
             w.destroy()
         recent = [p for p in self.settings.get("recent", []) if os.path.isdir(p)][:5]
         if recent:
-            ttk.Label(self.welcome_recent, text="최근 연 폴더", style="Bold.TLabel").pack(anchor="w")
+            ttk.Label(
+                self.welcome_recent, text="최근 연 폴더", style="Bold.TLabel"
+            ).pack(anchor="w")
             for p in recent:
-                ttk.Button(self.welcome_recent, text=p, takefocus=0,
-                           command=lambda p=p: self.open_dataset(p)).pack(fill="x", pady=1)
+                ttk.Button(
+                    self.welcome_recent,
+                    text=p,
+                    takefocus=0,
+                    command=lambda p=p: self.open_dataset(p),
+                ).pack(fill="x", pady=1)
         self.welcome.place(relx=0.5, rely=0.5, anchor="center")
 
     def hide_welcome(self):
@@ -2001,10 +2498,22 @@ class App(object):
         if not self.ds:
             self.root.title(APP_NAME)
             return
-        rel = self.ds.images[self.index] if 0 <= self.index < len(self.ds.images) else ""
-        self.root.title("%s%s - %s - %s" % ("* " if self.dirty else "", rel or "(이미지 없음)", self.ds.name, APP_NAME))
+        rel = (
+            self.ds.images[self.index] if 0 <= self.index < len(self.ds.images) else ""
+        )
+        self.root.title(
+            "%s%s - %s - %s"
+            % (
+                "* " if self.dirty else "",
+                rel or "(이미지 없음)",
+                self.ds.name,
+                APP_NAME,
+            )
+        )
         if rel:
-            self.lbl_pos.configure(text="%d / %d   %s" % (self.index + 1, len(self.ds.images), rel))
+            self.lbl_pos.configure(
+                text="%d / %d   %s" % (self.index + 1, len(self.ds.images), rel)
+            )
         else:
             self.lbl_pos.configure(text="")
 
@@ -2027,7 +2536,10 @@ class App(object):
         rev = len(self.ds.reviewed)
         withbox = sum(1 for c in self.ds.counts.values() if c)
         boxes = sum(c for c in self.ds.counts.values() if c)
-        self.lbl_progress.configure(text="확인 %d / %d장\n박스 있는 이미지 %d장 · 박스 %d개" % (rev, total, withbox, boxes))
+        self.lbl_progress.configure(
+            text="확인 %d / %d장\n박스 있는 이미지 %d장 · 박스 %d개"
+            % (rev, total, withbox, boxes)
+        )
 
     def update_class_label(self):
         if not self.ds:
@@ -2035,7 +2547,11 @@ class App(object):
             return
         i = self.cur_class
         color = self.color_for(i)
-        self.lbl_class.configure(text="현재 클래스: %d. %s" % (i + 1, self.class_label(i)), bg=color, fg=text_color_for(color))
+        self.lbl_class.configure(
+            text="현재 클래스: %d. %s" % (i + 1, self.class_label(i)),
+            bg=color,
+            fg=text_color_for(color),
+        )
 
     def class_label(self, cls):
         if self.ds and 0 <= cls < len(self.ds.class_names):
@@ -2051,24 +2567,38 @@ class App(object):
     def ask_open_dataset(self):
         init = self.settings.get("last_dataset") or os.path.expanduser("~")
         init = os.path.dirname(init) if os.path.isdir(init) else os.path.expanduser("~")
-        path = filedialog.askdirectory(parent=self.root, title="데이터 폴더 선택 (images 폴더가 들어 있는 폴더)",
-                                       initialdir=init, mustexist=True)
+        path = filedialog.askdirectory(
+            parent=self.root,
+            title="데이터 폴더 선택 (images 폴더가 들어 있는 폴더)",
+            initialdir=init,
+            mustexist=True,
+        )
         if path:
             self.open_dataset(path)
 
     def _fix_missing_images_dir(self, path):
         try:
-            files = [f for f in os.listdir(path) if is_image_file(f) and os.path.isfile(os.path.join(path, f))]
+            files = [
+                f
+                for f in os.listdir(path)
+                if is_image_file(f) and os.path.isfile(os.path.join(path, f))
+            ]
         except OSError as e:
             messagebox.showerror(APP_NAME, "폴더를 읽을 수 없어요.\n%s" % e)
             return False
         if files:
-            if not messagebox.askyesno(APP_NAME,
-                                       "선택한 폴더에 'images' 폴더가 없고, 이미지 %d장이 바로 들어 있어요.\n\n"
-                                       "규격에 맞게 'images' 폴더를 만들어 이미지를 옮길까요?\n"
-                                       "(이름이 같은 .txt 라벨이 있으면 'labels' 폴더로 함께 옮겨요)\n\n%s" % (len(files), path)):
+            if not messagebox.askyesno(
+                APP_NAME,
+                "선택한 폴더에 'images' 폴더가 없고, 이미지 %d장이 바로 들어 있어요.\n\n"
+                "규격에 맞게 'images' 폴더를 만들어 이미지를 옮길까요?\n"
+                "(이름이 같은 .txt 라벨이 있으면 'labels' 폴더로 함께 옮겨요)\n\n%s"
+                % (len(files), path),
+            ):
                 return False
-            img_dir, lab_dir = os.path.join(path, "images"), os.path.join(path, "labels")
+            img_dir, lab_dir = (
+                os.path.join(path, "images"),
+                os.path.join(path, "labels"),
+            )
             os.makedirs(img_dir, exist_ok=True)
             moved = 0
             for f in files:
@@ -2076,15 +2606,20 @@ class App(object):
                     shutil.move(os.path.join(path, f), os.path.join(img_dir, f))
                     moved += 1
                     txt = os.path.splitext(f)[0] + ".txt"
-                    if txt.lower() not in TXT_CLASS_FILES and os.path.isfile(os.path.join(path, txt)):
+                    if txt.lower() not in TXT_CLASS_FILES and os.path.isfile(
+                        os.path.join(path, txt)
+                    ):
                         os.makedirs(lab_dir, exist_ok=True)
                         shutil.move(os.path.join(path, txt), os.path.join(lab_dir, txt))
                 except OSError as e:
                     log_error("move failed: %s" % e)
             self.set_status("이미지 %d장을 images 폴더로 옮겼어요." % moved)
             return True
-        if messagebox.askyesno(APP_NAME, "선택한 폴더에 'images' 폴더가 없어요.\n\n"
-                                         "이 폴더를 새 데이터 폴더로 쓰도록 'images' 폴더를 만들까요?\n%s" % path):
+        if messagebox.askyesno(
+            APP_NAME,
+            "선택한 폴더에 'images' 폴더가 없어요.\n\n"
+            "이 폴더를 새 데이터 폴더로 쓰도록 'images' 폴더를 만들까요?\n%s" % path,
+        ):
             os.makedirs(os.path.join(path, "images"), exist_ok=True)
             return True
         return False
@@ -2095,7 +2630,9 @@ class App(object):
             if not quiet:
                 messagebox.showerror(APP_NAME, "폴더가 없어요.\n%s" % path)
             return False
-        if os.path.basename(path).lower() == "images" and not os.path.isdir(os.path.join(path, "images")):
+        if os.path.basename(path).lower() == "images" and not os.path.isdir(
+            os.path.join(path, "images")
+        ):
             path = os.path.dirname(path)
         if not os.path.isdir(os.path.join(path, "images")):
             if quiet or not self._fix_missing_images_dir(path):
@@ -2108,7 +2645,9 @@ class App(object):
             if not names:
                 return False
             try:
-                atomic_write_text(os.path.join(path, "classes.txt"), "\n".join(names) + "\n")
+                atomic_write_text(
+                    os.path.join(path, "classes.txt"), "\n".join(names) + "\n"
+                )
             except OSError as e:
                 messagebox.showerror(APP_NAME, "classes.txt 를 만들 수 없어요.\n%s" % e)
                 return False
@@ -2128,7 +2667,11 @@ class App(object):
         except Exception as e:  # noqa: BLE001
             log_error(traceback.format_exc())
             if not quiet:
-                messagebox.showerror(APP_NAME, "데이터 폴더를 열 수 없어요.\n%s\n\n자세한 내용: %s" % (e, LOG_PATH))
+                messagebox.showerror(
+                    APP_NAME,
+                    "데이터 폴더를 열 수 없어요.\n%s\n\n자세한 내용: %s"
+                    % (e, LOG_PATH),
+                )
             return False
         finally:
             self.root.config(cursor="")
@@ -2142,28 +2685,45 @@ class App(object):
         self.polygon_policy = None
         self.cur_class = min(self.cur_class, len(ds.class_names) - 1) if keep_rel else 0
         self.settings["last_dataset"] = ds.root
-        recent = [p for p in self.settings.get("recent", []) if os.path.normcase(p) != os.path.normcase(ds.root)]
+        recent = [
+            p
+            for p in self.settings.get("recent", [])
+            if os.path.normcase(p) != os.path.normcase(ds.root)
+        ]
         self.settings["recent"] = [ds.root] + recent[:7]
         save_settings(self.settings)
         self.rebuild_recent_menu()
         self.hide_welcome()
-        self.lbl_class_src.configure(text="%s 에서 읽음 (%d개)" % (ds.class_source, len(ds.class_names)))
+        self.lbl_class_src.configure(
+            text="%s 에서 읽음 (%d개)" % (ds.class_source, len(ds.class_names))
+        )
         self.refresh_class_list()
         self.refresh_image_list()
         self.update_class_label()
         self.update_progress()
 
-        msg = "열었어요: %s  (이미지 %d장, 클래스 %d개)" % (ds.root, len(ds.images), len(ds.class_names))
+        msg = "열었어요: %s  (이미지 %d장, 클래스 %d개)" % (
+            ds.root,
+            len(ds.images),
+            len(ds.class_names),
+        )
         if ds.coco_path:
             msg += "  · COCO: %s" % os.path.basename(ds.coco_path)
         self.set_status(msg)
         if ds.warnings and not quiet:
-            messagebox.showwarning(APP_NAME, "데이터 폴더를 열었지만 확인할 점이 있어요.\n\n- " + "\n- ".join(ds.warnings))
+            messagebox.showwarning(
+                APP_NAME,
+                "데이터 폴더를 열었지만 확인할 점이 있어요.\n\n- "
+                + "\n- ".join(ds.warnings),
+            )
         elif ds.warnings:
             self.set_status(msg + "  ·  " + ds.warnings[0])
 
         if not ds.images:
-            self.canvas_message("images 폴더에 이미지가 없어요.\n\n[파일] > [이미지 파일 추가] 로 이미지를 넣어 주세요.\n\n%s" % ds.images_dir)
+            self.canvas_message(
+                "images 폴더에 이미지가 없어요.\n\n[파일] > [이미지 파일 추가] 로 이미지를 넣어 주세요.\n\n%s"
+                % ds.images_dir
+            )
             self.update_title()
             return True
         start = 0
@@ -2181,7 +2741,11 @@ class App(object):
     def reload_dataset(self):
         if not self.ds:
             return
-        rel = self.ds.images[self.index] if 0 <= self.index < len(self.ds.images) else None
+        rel = (
+            self.ds.images[self.index]
+            if 0 <= self.index < len(self.ds.images)
+            else None
+        )
         if not self.leave_current(mark_reviewed=False):
             return
         self.index = -1
@@ -2189,7 +2753,9 @@ class App(object):
         self.open_dataset(self.ds.root, keep_rel=rel)
 
     def new_dataset(self):
-        init = os.path.dirname(self.settings.get("last_dataset") or "") or os.path.expanduser("~")
+        init = os.path.dirname(
+            self.settings.get("last_dataset") or ""
+        ) or os.path.expanduser("~")
         res = NewDatasetDialog(self.root, init).show()
         if not res:
             return
@@ -2202,7 +2768,9 @@ class App(object):
             messagebox.showinfo(APP_NAME, "먼저 데이터 폴더를 열거나 만들어 주세요.")
             return
         if from_folder:
-            d = filedialog.askdirectory(parent=self.root, title="추가할 이미지가 있는 폴더 (하위 폴더 포함)")
+            d = filedialog.askdirectory(
+                parent=self.root, title="추가할 이미지가 있는 폴더 (하위 폴더 포함)"
+            )
             if not d:
                 return
             files = []
@@ -2210,8 +2778,14 @@ class App(object):
                 dn[:] = [x for x in dn if not x.startswith(".")]
                 files += [os.path.join(dp, f) for f in fns if is_image_file(f)]
         else:
-            files = filedialog.askopenfilenames(parent=self.root, title="추가할 이미지 파일 (여러 개 선택 가능)",
-                                                filetypes=[("이미지", " ".join("*" + e for e in IMAGE_EXTS)), ("모든 파일", "*.*")])
+            files = filedialog.askopenfilenames(
+                parent=self.root,
+                title="추가할 이미지 파일 (여러 개 선택 가능)",
+                filetypes=[
+                    ("이미지", " ".join("*" + e for e in IMAGE_EXTS)),
+                    ("모든 파일", "*.*"),
+                ],
+            )
             files = [f for f in files if is_image_file(f)]
         if not files:
             return
@@ -2221,9 +2795,13 @@ class App(object):
         try:
             os.makedirs(self.ds.images_dir, exist_ok=True)
             for src in files:
-                dst = unique_path(os.path.join(self.ds.images_dir, os.path.basename(src)))
+                dst = unique_path(
+                    os.path.join(self.ds.images_dir, os.path.basename(src))
+                )
                 try:
-                    if os.path.normcase(os.path.abspath(src)) != os.path.normcase(os.path.abspath(dst)):
+                    if os.path.normcase(os.path.abspath(src)) != os.path.normcase(
+                        os.path.abspath(dst)
+                    ):
                         shutil.copy2(src, dst)
                         n += 1
                 except OSError as e:
@@ -2239,7 +2817,9 @@ class App(object):
         if not recent:
             self.recent_menu.add_command(label="(없음)", state="disabled")
         for p in recent:
-            self.recent_menu.add_command(label=p, command=lambda p=p: self.open_dataset(p))
+            self.recent_menu.add_command(
+                label=p, command=lambda p=p: self.open_dataset(p)
+            )
 
     # ----- 목록 -----
     def _schedule_search(self):
@@ -2283,7 +2863,13 @@ class App(object):
             self.visible.append(i)
             sym, tag = self.image_status(rel)
             n = self.ds.counts.get(rel)
-            t.insert("", "end", iid=str(i), values=(sym, rel, "" if n is None else n), tags=(tag,))
+            t.insert(
+                "",
+                "end",
+                iid=str(i),
+                values=(sym, rel, "" if n is None else n),
+                tags=(tag,),
+            )
         self.select_list_row()
 
     def update_list_row(self, i):
@@ -2292,7 +2878,9 @@ class App(object):
         rel = self.ds.images[i]
         sym, tag = self.image_status(rel)
         n = self.ds.counts.get(rel)
-        self.tree_img.item(str(i), values=(sym, rel, "" if n is None else n), tags=(tag,))
+        self.tree_img.item(
+            str(i), values=(sym, rel, "" if n is None else n), tags=(tag,)
+        )
 
     def select_list_row(self):
         iid = str(self.index)
@@ -2322,7 +2910,9 @@ class App(object):
             img.put(class_color(i), to=(0, 0, sz, sz))
             self._swatches.append(img)
             key = str(i + 1) if i < 9 else ("0" if i == 9 else "")
-            t.insert("", "end", iid=str(i), text=" " + name, image=img, values=(key, ""))
+            t.insert(
+                "", "end", iid=str(i), text=" " + name, image=img, values=(key, "")
+            )
         self.sync_class_selection()
 
     def sync_class_selection(self):
@@ -2350,7 +2940,16 @@ class App(object):
         t.delete(*t.get_children())
         for i, b in enumerate(self.boxes):
             x1, y1, x2, y2 = b.rect()
-            t.insert("", "end", iid=str(i), values=(i + 1, self.class_label(b.cls), "%d×%d" % (round(x2 - x1), round(y2 - y1))))
+            t.insert(
+                "",
+                "end",
+                iid=str(i),
+                values=(
+                    i + 1,
+                    self.class_label(b.cls),
+                    "%d×%d" % (round(x2 - x1), round(y2 - y1)),
+                ),
+            )
         if self.selected is not None and t.exists(str(self.selected)):
             t.selection_set(str(self.selected))
             t.see(str(self.selected))
@@ -2365,16 +2964,22 @@ class App(object):
 
     # ----- 이미지 이동 / 저장 -----
     def save_current(self, mark_reviewed=True, force=False):
-        if not self.ds or not (0 <= self.index < len(self.ds.images)) or self.img is None:
+        if (
+            not self.ds
+            or not (0 <= self.index < len(self.ds.images))
+            or self.img is None
+        ):
             return True
         rel = self.ds.images[self.index]
         if self.dirty or force:
             if self.label_had_polygon and self.label_source == "txt":
                 if self.polygon_policy is None:
-                    ans = messagebox.askyesno(APP_NAME,
-                                              "이 이미지의 라벨 파일에는 폴리곤(세그멘테이션) 좌표가 들어 있어요.\n"
-                                              "이 프로그램은 박스만 다루기 때문에, 저장하면 폴리곤이 박스로 바뀌어요.\n\n"
-                                              "그래도 저장할까요? (이번 실행 동안 같은 답으로 처리해요)")
+                    ans = messagebox.askyesno(
+                        APP_NAME,
+                        "이 이미지의 라벨 파일에는 폴리곤(세그멘테이션) 좌표가 들어 있어요.\n"
+                        "이 프로그램은 박스만 다루기 때문에, 저장하면 폴리곤이 박스로 바뀌어요.\n\n"
+                        "그래도 저장할까요? (이번 실행 동안 같은 답으로 처리해요)",
+                    )
                     self.polygon_policy = "save" if ans else "skip"
                 if self.polygon_policy == "skip":
                     self.dirty = False
@@ -2384,7 +2989,11 @@ class App(object):
                 try:
                     self.ds.save_labels(rel, self.boxes, self.W, self.H)
                 except OSError as e:
-                    messagebox.showerror(APP_NAME, "라벨을 저장할 수 없어요.\n%s\n\n%s" % (self.ds.label_path(rel), e))
+                    messagebox.showerror(
+                        APP_NAME,
+                        "라벨을 저장할 수 없어요.\n%s\n\n%s"
+                        % (self.ds.label_path(rel), e),
+                    )
                     return False
                 self.dirty = False
                 self.label_source = "txt"
@@ -2404,7 +3013,9 @@ class App(object):
         if self.drag:
             self.drag = None
         if self.dirty and not self.settings.get("autosave", True):
-            ans = messagebox.askyesnocancel(APP_NAME, "이 이미지에서 바꾼 내용을 저장할까요?")
+            ans = messagebox.askyesnocancel(
+                APP_NAME, "이 이미지에서 바꾼 내용을 저장할까요?"
+            )
             if ans is None:
                 return False
             if not ans:
@@ -2440,7 +3051,11 @@ class App(object):
             except Exception:  # noqa: BLE001
                 pass
             if im.mode not in ("RGB", "L"):
-                im = im.convert("RGBA").convert("RGB") if im.mode in ("P", "LA", "RGBA", "PA") else im.convert("RGB")
+                im = (
+                    im.convert("RGBA").convert("RGB")
+                    if im.mode in ("P", "LA", "RGBA", "PA")
+                    else im.convert("RGB")
+                )
             im.load()
         except Exception as e:  # noqa: BLE001
             self.img = None
@@ -2460,7 +3075,10 @@ class App(object):
         except Exception as e:  # noqa: BLE001
             lr = LabelRead()
             notes.append("라벨을 읽지 못했어요: %s" % e)
-        self.boxes = [Box(c, x1 * self.W, y1 * self.H, x2 * self.W, y2 * self.H) for (c, x1, y1, x2, y2) in lr.entries]
+        self.boxes = [
+            Box(c, x1 * self.W, y1 * self.H, x2 * self.W, y2 * self.H)
+            for (c, x1, y1, x2, y2) in lr.entries
+        ]
         self.label_source = lr.source
         self.label_had_polygon = lr.polygon
         if lr.source == "coco":
@@ -2478,19 +3096,32 @@ class App(object):
         self.refresh_box_list()
         self.update_title()
         self.select_list_row()
-        state = "✔ 확인함" if rel in ds.reviewed else ("◐ 라벨 있음 (미확인)" if ds.has_label(rel) else "새 이미지")
-        self.set_status("%s  ·  박스 %d개%s" % (state, len(self.boxes), ("  ·  " + "  ·  ".join(notes)) if notes else ""))
+        state = (
+            "✔ 확인함"
+            if rel in ds.reviewed
+            else ("◐ 라벨 있음 (미확인)" if ds.has_label(rel) else "새 이미지")
+        )
+        self.set_status(
+            "%s  ·  박스 %d개%s"
+            % (state, len(self.boxes), ("  ·  " + "  ·  ".join(notes)) if notes else "")
+        )
 
     def step(self, d):
         if not self.ds or not self.ds.images:
             return
         if not self.visible:
-            self.set_status("목록에 보이는 이미지가 없어요. 보기/검색 조건을 확인해 주세요.")
+            self.set_status(
+                "목록에 보이는 이미지가 없어요. 보기/검색 조건을 확인해 주세요."
+            )
             return
         if self.index in self.visible_pos:
             pos = self.visible_pos[self.index] + d
         else:
-            later = [p for p, i in enumerate(self.visible) if (i > self.index if d > 0 else i < self.index)]
+            later = [
+                p
+                for p, i in enumerate(self.visible)
+                if (i > self.index if d > 0 else i < self.index)
+            ]
             pos = (later[0] if d > 0 else later[-1]) if later else -1
         if pos < 0 or pos >= len(self.visible):
             self.save_current(mark_reviewed=True)
@@ -2514,7 +3145,13 @@ class App(object):
         if not self.ds or not self.ds.images:
             return
         n = len(self.ds.images)
-        v = simpledialog.askinteger(APP_NAME, "이동할 이미지 번호 (1 ~ %d)" % n, parent=self.root, minvalue=1, maxvalue=n)
+        v = simpledialog.askinteger(
+            APP_NAME,
+            "이동할 이미지 번호 (1 ~ %d)" % n,
+            parent=self.root,
+            minvalue=1,
+            maxvalue=n,
+        )
         if v:
             self.go_to(v - 1)
         self.canvas.focus_set()
@@ -2524,8 +3161,13 @@ class App(object):
             return
         if self.save_current(mark_reviewed=True, force=True):
             rel = self.ds.images[self.index]
-            self.set_status("저장했어요: %s  (박스 %d개)" % (os.path.relpath(self.ds.label_path(rel), self.ds.root),
-                                                          self.ds.counts.get(rel) or 0))
+            self.set_status(
+                "저장했어요: %s  (박스 %d개)"
+                % (
+                    os.path.relpath(self.ds.label_path(rel), self.ds.root),
+                    self.ds.counts.get(rel) or 0,
+                )
+            )
 
     # ----- 편집 -----
     def snapshot(self):
@@ -2585,18 +3227,27 @@ class App(object):
         if not self.ds:
             return
         if not 0 <= i < len(self.ds.class_names):
-            self.set_status("%d번 클래스는 없어요. (클래스 %d개)" % (i + 1, len(self.ds.class_names)))
+            self.set_status(
+                "%d번 클래스는 없어요. (클래스 %d개)"
+                % (i + 1, len(self.ds.class_names))
+            )
             return
         self.cur_class = i
         self.update_class_label()
         self.sync_class_selection()
-        if self.selected is not None and self.selected < len(self.boxes) and self.boxes[self.selected].cls != i:
+        if (
+            self.selected is not None
+            and self.selected < len(self.boxes)
+            and self.boxes[self.selected].cls != i
+        ):
             self.push_undo()
             self.boxes[self.selected].cls = i
             self.mark_dirty()
             self.render_overlay()
             self.refresh_box_list()
-            self.set_status("선택한 박스의 클래스를 '%s'(으)로 바꿨어요." % self.class_label(i))
+            self.set_status(
+                "선택한 박스의 클래스를 '%s'(으)로 바꿨어요." % self.class_label(i)
+            )
 
     def set_box_class(self, idx, cls):
         if 0 <= idx < len(self.boxes):
@@ -2630,7 +3281,9 @@ class App(object):
     def delete_all(self):
         if not self.boxes:
             return
-        if not messagebox.askyesno(APP_NAME, "이 이미지의 박스 %d개를 모두 지울까요?" % len(self.boxes)):
+        if not messagebox.askyesno(
+            APP_NAME, "이 이미지의 박스 %d개를 모두 지울까요?" % len(self.boxes)
+        ):
             return
         self.push_undo()
         self.boxes = []
@@ -2647,7 +3300,9 @@ class App(object):
         self.clipboard = []
         for b in src:
             x1, y1, x2, y2 = b.rect()
-            self.clipboard.append((b.cls, x1 / self.W, y1 / self.H, x2 / self.W, y2 / self.H))
+            self.clipboard.append(
+                (b.cls, x1 / self.W, y1 / self.H, x2 / self.W, y2 / self.H)
+            )
         self.set_status("박스 %d개를 복사했어요." % len(self.clipboard))
 
     def _add_norm_boxes(self, entries, what):
@@ -2657,8 +3312,16 @@ class App(object):
             self.set_status("%s 박스가 없어요." % what)
             return
         self.push_undo()
-        for (c, x1, y1, x2, y2) in entries:
-            self.boxes.append(Box(c, _clamp01(x1) * self.W, _clamp01(y1) * self.H, _clamp01(x2) * self.W, _clamp01(y2) * self.H))
+        for c, x1, y1, x2, y2 in entries:
+            self.boxes.append(
+                Box(
+                    c,
+                    _clamp01(x1) * self.W,
+                    _clamp01(y1) * self.H,
+                    _clamp01(x2) * self.W,
+                    _clamp01(y2) * self.H,
+                )
+            )
         self.mark_dirty()
         self.select(len(self.boxes) - 1)
         self.refresh_box_list()
@@ -2687,7 +3350,11 @@ class App(object):
     def toggle_hide(self):
         self.hide_boxes = not self.hide_boxes
         self.render_overlay()
-        self.set_status("박스를 숨겼어요. (H 로 다시 보기)" if self.hide_boxes else "박스를 다시 보여줘요.")
+        self.set_status(
+            "박스를 숨겼어요. (H 로 다시 보기)"
+            if self.hide_boxes
+            else "박스를 다시 보여줘요."
+        )
 
     # ----- 대화상자 -----
     def open_settings(self):
@@ -2715,9 +3382,19 @@ class App(object):
 
     def show_about(self):
         pil = getattr(Image, "__version__", "?") if Image else "-"
-        messagebox.showinfo(APP_NAME, "%s %s\n\nPython %s · Tk %s · Pillow %s\n\n설정 파일: %s\n오류 기록: %s" % (
-            APP_NAME, APP_VERSION, sys.version.split()[0], self.root.tk.call("info", "patchlevel"), pil,
-            SETTINGS_PATH, LOG_PATH))
+        messagebox.showinfo(
+            APP_NAME,
+            "%s %s\n\nPython %s · Tk %s · Pillow %s\n\n설정 파일: %s\n오류 기록: %s"
+            % (
+                APP_NAME,
+                APP_VERSION,
+                sys.version.split()[0],
+                self.root.tk.call("info", "patchlevel"),
+                pil,
+                SETTINGS_PATH,
+                LOG_PATH,
+            ),
+        )
 
     # ----- 좌표 / 그리기 -----
     def c2i(self, cx, cy):
@@ -2755,7 +3432,9 @@ class App(object):
         self.schedule_render()
 
     def zoom_center(self, factor):
-        self.zoom_at(self.canvas.winfo_width() / 2.0, self.canvas.winfo_height() / 2.0, factor)
+        self.zoom_at(
+            self.canvas.winfo_width() / 2.0, self.canvas.winfo_height() / 2.0, factor
+        )
 
     def zoom_100(self):
         if self.img is not None:
@@ -2771,7 +3450,9 @@ class App(object):
             try:
                 self.pyr[f] = self.img.reduce(f)
             except AttributeError:
-                self.pyr[f] = self.img.resize(((self.W + f - 1) // f, (self.H + f - 1) // f), Image.BILINEAR)
+                self.pyr[f] = self.img.resize(
+                    ((self.W + f - 1) // f, (self.H + f - 1) // f), Image.BILINEAR
+                )
         return self.pyr[f]
 
     def canvas_message(self, text):
@@ -2779,8 +3460,16 @@ class App(object):
         c.delete("all")
         self.update_info()
         c.update_idletasks()
-        c.create_text(c.winfo_width() / 2, c.winfo_height() / 2, text=text, fill="#d1d5db",
-                      font=self.font_big, justify="center", tags="msg", width=max(200, c.winfo_width() - 80))
+        c.create_text(
+            c.winfo_width() / 2,
+            c.winfo_height() / 2,
+            text=text,
+            fill="#d1d5db",
+            font=self.font_big,
+            justify="center",
+            tags="msg",
+            width=max(200, c.winfo_width() - 80),
+        )
 
     def render(self):
         self._render_pending = False
@@ -2792,7 +3481,10 @@ class App(object):
         cw, ch = max(1, c.winfo_width()), max(1, c.winfo_height())
         s = self.scale
         ix0, iy0 = max(0.0, -self.ox / s), max(0.0, -self.oy / s)
-        ix1, iy1 = min(float(self.W), (cw - self.ox) / s), min(float(self.H), (ch - self.oy) / s)
+        ix1, iy1 = (
+            min(float(self.W), (cw - self.ox) / s),
+            min(float(self.H), (ch - self.oy) / s),
+        )
         if ix1 - ix0 > 0.01 and iy1 - iy0 > 0.01:
             dx0, dy0 = ix0 * s + self.ox, iy0 * s + self.oy
             dw = max(1, int(round((ix1 - ix0) * s)))
@@ -2801,14 +3493,25 @@ class App(object):
             while f * 2 <= 1.0 / s and f < 16:
                 f *= 2
             src = self._pyramid(f)
-            box = (ix0 / f, iy0 / f, min(src.size[0], ix1 / f), min(src.size[1], iy1 / f))
+            box = (
+                ix0 / f,
+                iy0 / f,
+                min(src.size[0], ix1 / f),
+                min(src.size[1], iy1 / f),
+            )
             resample = Image.NEAREST if s >= 3 else Image.BILINEAR
             try:
                 part = src.resize((dw, dh), resample, box=box)
             except TypeError:
                 part = src.crop(tuple(int(v) for v in box)).resize((dw, dh), resample)
             self._photo = ImageTk.PhotoImage(part)
-            c.create_image(int(round(dx0)), int(round(dy0)), image=self._photo, anchor="nw", tags="img")
+            c.create_image(
+                int(round(dx0)),
+                int(round(dy0)),
+                image=self._photo,
+                anchor="nw",
+                tags="img",
+            )
             c.tag_lower("img")
         self.render_overlay()
         self.update_info()
@@ -2831,37 +3534,102 @@ class App(object):
                 color = self.color_for(b.cls)
                 sel = i == self.selected
                 if sel:
-                    c.create_rectangle(X1 - 1, Y1 - 1, X2 + 1, Y2 + 1, outline="#000000", width=lw + 3, tags="ov")
-                c.create_rectangle(X1, Y1, X2, Y2, outline=color, width=lw + (1 if sel else 0), tags="ov")
+                    c.create_rectangle(
+                        X1 - 1,
+                        Y1 - 1,
+                        X2 + 1,
+                        Y2 + 1,
+                        outline="#000000",
+                        width=lw + 3,
+                        tags="ov",
+                    )
+                c.create_rectangle(
+                    X1,
+                    Y1,
+                    X2,
+                    Y2,
+                    outline=color,
+                    width=lw + (1 if sel else 0),
+                    tags="ov",
+                )
                 if self.settings.get("show_names", True):
                     name = "%d %s" % (i + 1, self.class_label(b.cls))
                     th = self.font_label.metrics("linespace")
                     above = Y1 - th - 2 > 0
-                    t = c.create_text(X1 + 3, (Y1 - 2) if above else (Y1 + 2), text=name, anchor="sw" if above else "nw",
-                                      fill=text_color_for(color), font=self.font_label, tags="ov")
+                    t = c.create_text(
+                        X1 + 3,
+                        (Y1 - 2) if above else (Y1 + 2),
+                        text=name,
+                        anchor="sw" if above else "nw",
+                        fill=text_color_for(color),
+                        font=self.font_label,
+                        tags="ov",
+                    )
                     bb = c.bbox(t)
-                    r = c.create_rectangle(bb[0] - 3, bb[1] - 1, bb[2] + 3, bb[3] + 1, fill=color, outline=color, tags="ov")
+                    r = c.create_rectangle(
+                        bb[0] - 3,
+                        bb[1] - 1,
+                        bb[2] + 3,
+                        bb[3] + 1,
+                        fill=color,
+                        outline=color,
+                        tags="ov",
+                    )
                     c.tag_lower(r, t)
                 if sel:
                     hs = 4 * self.ui
                     mx, my = (X1 + X2) / 2.0, (Y1 + Y2) / 2.0
-                    for hx, hy in ((X1, Y1), (X2, Y1), (X1, Y2), (X2, Y2), (mx, Y1), (mx, Y2), (X1, my), (X2, my)):
-                        c.create_rectangle(hx - hs, hy - hs, hx + hs, hy + hs, fill="#ffffff", outline="#000000", tags="ov")
+                    for hx, hy in (
+                        (X1, Y1),
+                        (X2, Y1),
+                        (X1, Y2),
+                        (X2, Y2),
+                        (mx, Y1),
+                        (mx, Y2),
+                        (X1, my),
+                        (X2, my),
+                    ):
+                        c.create_rectangle(
+                            hx - hs,
+                            hy - hs,
+                            hx + hs,
+                            hy + hs,
+                            fill="#ffffff",
+                            outline="#000000",
+                            tags="ov",
+                        )
         d = self.drag
         if d and d.get("mode") == "draw":
             sx, sy = self.i2c(*d["start_img"])
             ex, ey = self.i2c(*d["cur"])
             color = self.color_for(self.cur_class)
-            c.create_rectangle(sx, sy, ex, ey, outline=color, width=lw, dash=(6, 3), tags="ov")
-            w, h = abs(d["cur"][0] - d["start_img"][0]), abs(d["cur"][1] - d["start_img"][1])
-            c.create_text(max(sx, ex) + 6, max(sy, ey) + 6, anchor="nw", text="%d×%d" % (w, h),
-                          fill="#ffffff", font=self.font_label, tags="ov")
+            c.create_rectangle(
+                sx, sy, ex, ey, outline=color, width=lw, dash=(6, 3), tags="ov"
+            )
+            w, h = (
+                abs(d["cur"][0] - d["start_img"][0]),
+                abs(d["cur"][1] - d["start_img"][1]),
+            )
+            c.create_text(
+                max(sx, ex) + 6,
+                max(sy, ey) + 6,
+                anchor="nw",
+                text="%d×%d" % (w, h),
+                fill="#ffffff",
+                font=self.font_label,
+                tags="ov",
+            )
 
     def draw_crosshair(self):
         c = self.canvas
         c.delete("cross")
-        if (self.img is None or not self.mouse or not self.settings.get("show_crosshair", True)
-                or self.space_down or (self.drag and self.drag.get("mode") in ("pan", "move"))):
+        if (
+            self.img is None
+            or not self.mouse
+            or not self.settings.get("show_crosshair", True)
+            or self.space_down
+            or (self.drag and self.drag.get("mode") in ("pan", "move"))
+        ):
             return
         x, y = self.mouse
         w, h = c.winfo_width(), c.winfo_height()
@@ -2871,8 +3639,12 @@ class App(object):
     # ----- 마우스 -----
     def boxes_at(self, ix, iy):
         tol = 3.0 / self.scale
-        cands = [i for i, b in enumerate(self.boxes)
-                 if b.rect()[0] - tol <= ix <= b.rect()[2] + tol and b.rect()[1] - tol <= iy <= b.rect()[3] + tol]
+        cands = [
+            i
+            for i, b in enumerate(self.boxes)
+            if b.rect()[0] - tol <= ix <= b.rect()[2] + tol
+            and b.rect()[1] - tol <= iy <= b.rect()[3] + tol
+        ]
         cands.sort(key=lambda i: self.boxes[i].area())
         return cands
 
@@ -2900,9 +3672,9 @@ class App(object):
         l, t, r, b = edges
         if (l and t) or (r and b):
             return "top_left_corner" if (l and t) else "bottom_right_corner"
-        if (r and t):
+        if r and t:
             return "top_right_corner"
-        if (l and b):
+        if l and b:
             return "bottom_left_corner"
         if l or r:
             return "sb_h_double_arrow"
@@ -2940,7 +3712,9 @@ class App(object):
             edges = self.hit_edges(self.selected, e.x, e.y)
             if any(edges):
                 cur = self.edge_cursor(edges)
-            elif self.selected < len(self.boxes) and self.boxes[self.selected].contains(*self.c2i(e.x, e.y)):
+            elif self.selected < len(self.boxes) and self.boxes[self.selected].contains(
+                *self.c2i(e.x, e.y)
+            ):
                 cur = "fleur"
         self.set_cursor(cur)
         self.draw_crosshair()
@@ -2958,15 +3732,32 @@ class App(object):
         if not force_draw and not self.hide_boxes and self.selected is not None:
             edges = self.hit_edges(self.selected, e.x, e.y)
             if any(edges):
-                self.drag = {"mode": "resize", "idx": self.selected, "edges": edges, "started": False,
-                             "orig": self.boxes[self.selected].copy(), "start": (e.x, e.y)}
+                self.drag = {
+                    "mode": "resize",
+                    "idx": self.selected,
+                    "edges": edges,
+                    "started": False,
+                    "orig": self.boxes[self.selected].copy(),
+                    "start": (e.x, e.y),
+                }
                 return
         cands = [] if (force_draw or self.hide_boxes) else self.boxes_at(ix, iy)
         if self.selected is not None and self.selected in cands:
-            self.drag = {"mode": "pending_move", "idx": self.selected, "cands": cands, "start": (e.x, e.y),
-                         "start_img": (ix, iy), "orig": self.boxes[self.selected].copy()}
+            self.drag = {
+                "mode": "pending_move",
+                "idx": self.selected,
+                "cands": cands,
+                "start": (e.x, e.y),
+                "start_img": (ix, iy),
+                "orig": self.boxes[self.selected].copy(),
+            }
         else:
-            self.drag = {"mode": "pending", "cands": cands, "start": (e.x, e.y), "start_img": self.clamp_img(ix, iy)}
+            self.drag = {
+                "mode": "pending",
+                "cands": cands,
+                "start": (e.x, e.y),
+                "start_img": self.clamp_img(ix, iy),
+            }
 
     def on_pan_press(self, e):
         self.canvas.focus_set()
@@ -3054,16 +3845,33 @@ class App(object):
             w, h = abs(x2 - x1), abs(y2 - y1)
             if w * self.scale >= 4 and h * self.scale >= 4 and w >= 1 and h >= 1:
                 self.push_undo()
-                self.boxes.append(Box(self.cur_class, min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)))
+                self.boxes.append(
+                    Box(
+                        self.cur_class,
+                        min(x1, x2),
+                        min(y1, y2),
+                        max(x1, x2),
+                        max(y1, y2),
+                    )
+                )
                 self.mark_dirty()
                 self.refresh_box_list()
                 self.select(len(self.boxes) - 1)
                 if self.settings.get("ask_class_after_draw"):
-                    r = ClassPicker(self.root, self.ds.class_names, self.cur_class, e.x_root, e.y_root).show()
+                    r = ClassPicker(
+                        self.root,
+                        self.ds.class_names,
+                        self.cur_class,
+                        e.x_root,
+                        e.y_root,
+                    ).show()
                     if r is not None:
                         self.set_class(r)
                     self.canvas.focus_set()
-                self.set_status("'%s' 박스를 추가했어요. (박스 %d개)" % (self.class_label(self.boxes[-1].cls), len(self.boxes)))
+                self.set_status(
+                    "'%s' 박스를 추가했어요. (박스 %d개)"
+                    % (self.class_label(self.boxes[-1].cls), len(self.boxes))
+                )
             self.render_overlay()
         elif mode in ("move", "resize"):
             b = self.boxes[d["idx"]]
@@ -3088,9 +3896,15 @@ class App(object):
         menu = tk.Menu(self.root, tearoff=0)
         sub = tk.Menu(menu, tearoff=0)
         for i, n in enumerate(self.ds.class_names):
-            sub.add_command(label="%d. %s" % (i + 1, n), command=lambda i=i: self.set_box_class(idx, i))
+            sub.add_command(
+                label="%d. %s" % (i + 1, n),
+                command=lambda i=i: self.set_box_class(idx, i),
+            )
         menu.add_cascade(label="클래스 바꾸기", menu=sub)
-        menu.add_command(label="클래스 검색해서 바꾸기...", command=lambda: self.change_class_dialog(idx))
+        menu.add_command(
+            label="클래스 검색해서 바꾸기...",
+            command=lambda: self.change_class_dialog(idx),
+        )
         menu.add_command(label="박스 복사", command=self.copy_boxes)
         menu.add_separator()
         menu.add_command(label="박스 지우기", command=self.delete_selected)
@@ -3148,9 +3962,16 @@ class App(object):
             key = chr(e.keycode - 48)
 
         if ctrl:
-            actions = {"z": self.redo if shift else self.undo, "y": self.redo, "s": self.cmd_save,
-                       "o": self.ask_open_dataset, "e": self.open_export, "c": self.copy_boxes,
-                       "v": self.paste_prev if shift else self.paste, "g": self.goto_dialog}
+            actions = {
+                "z": self.redo if shift else self.undo,
+                "y": self.redo,
+                "s": self.cmd_save,
+                "o": self.ask_open_dataset,
+                "e": self.open_export,
+                "c": self.copy_boxes,
+                "v": self.paste_prev if shift else self.paste,
+                "g": self.goto_dialog,
+            }
             act = actions.get(key)
             if act:
                 act()
@@ -3165,16 +3986,25 @@ class App(object):
             self.set_class(9 if n == 0 else n - 1)
             return "break"
         actions = {
-            "a": lambda: self.step(-1), "Left": lambda: self.step(-1),
-            "d": lambda: self.step(1), "Right": lambda: self.step(1),
-            "n": self.next_unreviewed, "f": self.fit, "h": self.toggle_hide,
-            "Delete": self.delete_selected, "BackSpace": self.delete_selected,
-            "Escape": self.on_escape, "Tab": lambda: self.cycle_box(-1 if shift else 1),
+            "a": lambda: self.step(-1),
+            "Left": lambda: self.step(-1),
+            "d": lambda: self.step(1),
+            "Right": lambda: self.step(1),
+            "n": self.next_unreviewed,
+            "f": self.fit,
+            "h": self.toggle_hide,
+            "Delete": self.delete_selected,
+            "BackSpace": self.delete_selected,
+            "Escape": self.on_escape,
+            "Tab": lambda: self.cycle_box(-1 if shift else 1),
             "ISO_Left_Tab": lambda: self.cycle_box(-1),
-            "plus": lambda: self.zoom_center(1.25), "equal": lambda: self.zoom_center(1.25),
+            "plus": lambda: self.zoom_center(1.25),
+            "equal": lambda: self.zoom_center(1.25),
             "KP_Add": lambda: self.zoom_center(1.25),
-            "minus": lambda: self.zoom_center(0.8), "KP_Subtract": lambda: self.zoom_center(0.8),
-            "F1": self.show_help, "F5": self.reload_dataset,
+            "minus": lambda: self.zoom_center(0.8),
+            "KP_Subtract": lambda: self.zoom_center(0.8),
+            "F1": self.show_help,
+            "F5": self.reload_dataset,
         }
         if IS_WIN and e.keycode == 187:
             key = "plus"
@@ -3222,6 +4052,7 @@ def _enable_dpi_awareness():
         return
     try:
         import ctypes
+
         try:
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:  # noqa: BLE001
@@ -3235,7 +4066,10 @@ def main():
     root = tk.Tk()
     root.withdraw()
     if sys.version_info < (3, 8):
-        messagebox.showerror(APP_NAME, "Python 3.8 이상이 필요해요. 지금 버전: %s" % sys.version.split()[0])
+        messagebox.showerror(
+            APP_NAME,
+            "Python 3.8 이상이 필요해요. 지금 버전: %s" % sys.version.split()[0],
+        )
         root.destroy()
         return
     if not ensure_pillow(root):
@@ -3245,7 +4079,9 @@ def main():
         App(root)
     except Exception:  # noqa: BLE001
         log_error(traceback.format_exc())
-        messagebox.showerror(APP_NAME, "프로그램을 시작하지 못했어요.\n\n자세한 내용: %s" % LOG_PATH)
+        messagebox.showerror(
+            APP_NAME, "프로그램을 시작하지 못했어요.\n\n자세한 내용: %s" % LOG_PATH
+        )
         root.destroy()
         return
     root.deiconify()

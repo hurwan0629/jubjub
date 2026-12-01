@@ -17,8 +17,8 @@ import core
 import sample
 
 DEFAULT_SETTINGS = {
-    "theme": "system",                 # system | dark | light
-    "export_format": "yolo",           # 기본 내보내기 형식
+    "theme": "system",  # system | dark | light
+    "export_format": "yolo",  # 기본 내보내기 형식
     "export_include": core.INCLUDE_LABELED,
     "copy_images_on_export": True,
     "export_dir": "",
@@ -39,7 +39,9 @@ def app_home():
     base = os.environ.get("JUPJUP_HOME")
     if not base:
         if os.name == "nt":
-            base = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "JupJupLabeler")
+            base = os.path.join(
+                os.environ.get("APPDATA") or os.path.expanduser("~"), "JupJupLabeler"
+            )
         else:
             base = os.path.join(os.path.expanduser("~"), ".config", "jupjup-labeler")
     os.makedirs(base, exist_ok=True)
@@ -49,8 +51,16 @@ def app_home():
 def log_error(text):
     try:
         import datetime
+
         with open(os.path.join(app_home(), "error.log"), "a", encoding="utf-8") as f:
-            f.write("\n[%s] v%s\n%s\n" % (datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), core.APP_VERSION, text))
+            f.write(
+                "\n[%s] v%s\n%s\n"
+                % (
+                    datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    core.APP_VERSION,
+                    text,
+                )
+            )
     except OSError:
         pass
 
@@ -67,6 +77,7 @@ def _err(message, **data):
 
 def _guard(fn):
     """예상하지 못한 오류도 화면에 메시지로 돌려주고 error.log 에 남깁니다."""
+
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
         try:
@@ -76,6 +87,7 @@ def _guard(fn):
         except Exception as e:  # noqa: BLE001
             log_error("%s%r\n%s" % (fn.__name__, args, traceback.format_exc()))
             return _err("예상하지 못한 오류가 났어요: %s" % e)
+
     return wrapper
 
 
@@ -107,7 +119,10 @@ class Api(object):
 
     def _save_settings(self):
         try:
-            core.atomic_write_text(self._settings_path, json.dumps(self._settings, ensure_ascii=False, indent=2))
+            core.atomic_write_text(
+                self._settings_path,
+                json.dumps(self._settings, ensure_ascii=False, indent=2),
+            )
         except OSError as e:
             log_error("settings save failed: %s" % e)
 
@@ -122,23 +137,36 @@ class Api(object):
     def _summary(self):
         ds = self._ds
         return {
-            "root": ds.root, "name": ds.name, "gen": self._gen,
-            "class_names": ds.class_names, "class_source": ds.class_source,
+            "root": ds.root,
+            "name": ds.name,
+            "gen": self._gen,
+            "class_names": ds.class_names,
+            "class_source": ds.class_source,
             "coco": os.path.basename(ds.coco_path) if ds.coco_path else None,
-            "warnings": ds.warnings, "last": ds.last,
+            "warnings": ds.warnings,
+            "last": ds.last,
             "images": [[r, ds.counts.get(r), r in ds.reviewed] for r in ds.images],
-            "images_dir": ds.images_dir, "labels_dir": ds.labels_dir,
+            "images_dir": ds.images_dir,
+            "labels_dir": ds.labels_dir,
         }
 
     def _remember(self, root):
-        recent = [p for p in self._settings.get("recent", []) if os.path.normcase(p) != os.path.normcase(root)]
+        recent = [
+            p
+            for p in self._settings.get("recent", [])
+            if os.path.normcase(p) != os.path.normcase(root)
+        ]
         self._settings["recent"] = [root] + recent[:7]
         self._settings["last_dataset"] = root
         self._save_settings()
 
     def _dialog(self, kind, directory="", multiple=False, file_types=()):
-        res = self._window.create_file_dialog(kind, directory=directory or "", allow_multiple=multiple,
-                                              file_types=tuple(file_types))
+        res = self._window.create_file_dialog(
+            kind,
+            directory=directory or "",
+            allow_multiple=multiple,
+            file_types=tuple(file_types),
+        )
         if not res:
             return []
         return [res] if isinstance(res, str) else list(res)
@@ -146,11 +174,13 @@ class Api(object):
     def _on_closing(self):
         if self._export and not self._export["finished"]:
             self._export["cancel"].set()
-        with self._lock:      # 저장 중이던 작업이 끝날 때까지 기다림
+        with self._lock:  # 저장 중이던 작업이 끝날 때까지 기다림
             try:
                 w = self._window
                 if w is not None and not self._settings["window"].get("maximized"):
-                    self._settings["window"].update(width=int(w.width), height=int(w.height))
+                    self._settings["window"].update(
+                        width=int(w.width), height=int(w.height)
+                    )
             except Exception:  # noqa: BLE001
                 pass
             self._save_settings()
@@ -162,11 +192,22 @@ class Api(object):
     # ----- 시작 / 설정 -----
     @_guard
     def boot(self):
-        recent = [{"path": p, "name": os.path.basename(p.rstrip("\\/")) or p, "exists": os.path.isdir(p)}
-                  for p in self._settings.get("recent", [])]
-        return _ok(version=core.APP_VERSION, settings=self._settings, recent=recent,
-                   token=self._server.token if self._server else "", home=self._home,
-                   frozen=bool(getattr(sys, "frozen", False)))
+        recent = [
+            {
+                "path": p,
+                "name": os.path.basename(p.rstrip("\\/")) or p,
+                "exists": os.path.isdir(p),
+            }
+            for p in self._settings.get("recent", [])
+        ]
+        return _ok(
+            version=core.APP_VERSION,
+            settings=self._settings,
+            recent=recent,
+            token=self._server.token if self._server else "",
+            home=self._home,
+            frozen=bool(getattr(sys, "frozen", False)),
+        )
 
     @_guard
     def save_settings(self, patch):
@@ -178,7 +219,9 @@ class Api(object):
 
     @_guard
     def forget_recent(self, path):
-        self._settings["recent"] = [p for p in self._settings.get("recent", []) if p != path]
+        self._settings["recent"] = [
+            p for p in self._settings.get("recent", []) if p != path
+        ]
         self._save_settings()
         return _ok()
 
@@ -186,14 +229,24 @@ class Api(object):
     @_guard
     def pick_folder(self, initial=""):
         import webview
-        init = initial or (os.path.dirname(self._settings.get("last_dataset") or "") or os.path.expanduser("~"))
-        paths = self._dialog(webview.FileDialog.FOLDER, init if os.path.isdir(init) else "")
+
+        init = initial or (
+            os.path.dirname(self._settings.get("last_dataset") or "")
+            or os.path.expanduser("~")
+        )
+        paths = self._dialog(
+            webview.FileDialog.FOLDER, init if os.path.isdir(init) else ""
+        )
         return _ok(path=paths[0] if paths else None)
 
     @_guard
     def pick_images(self):
         import webview
-        types = ("이미지 (*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.tif;*.tiff)", "모든 파일 (*.*)")
+
+        types = (
+            "이미지 (*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.tif;*.tiff)",
+            "모든 파일 (*.*)",
+        )
         paths = self._dialog(webview.FileDialog.OPEN, "", True, types)
         return _ok(paths=paths)
 
@@ -253,7 +306,10 @@ class Api(object):
         with self._lock:
             ds = self._need_ds()
             n = ds.save_labels(rel, entries or [])
-            return _ok(count=n, path=os.path.relpath(ds.label_path(rel), ds.root).replace(os.sep, "/"))
+            return _ok(
+                count=n,
+                path=os.path.relpath(ds.label_path(rel), ds.root).replace(os.sep, "/"),
+            )
 
     @_guard
     def set_reviewed(self, rel, flag):
@@ -295,7 +351,9 @@ class Api(object):
     @_guard
     def default_export_dir(self):
         ds = self._need_ds()
-        return _ok(path=self._settings.get("export_dir") or os.path.join(ds.root, "export"))
+        return _ok(
+            path=self._settings.get("export_dir") or os.path.join(ds.root, "export")
+        )
 
     @_guard
     def export_start(self, fmt, include, copy_images, out_parent):
@@ -307,10 +365,23 @@ class Api(object):
         out_parent = (out_parent or "").strip() or os.path.join(ds.root, "export")
         os.makedirs(out_parent, exist_ok=True)
         default_out = os.path.join(ds.root, "export")
-        self._settings.update(export_format=fmt, export_include=include, copy_images_on_export=bool(copy_images),
-                              export_dir="" if os.path.normcase(out_parent) == os.path.normcase(default_out) else out_parent)
+        self._settings.update(
+            export_format=fmt,
+            export_include=include,
+            copy_images_on_export=bool(copy_images),
+            export_dir=""
+            if os.path.normcase(out_parent) == os.path.normcase(default_out)
+            else out_parent,
+        )
         self._save_settings()
-        st = {"done": 0, "total": 1, "finished": False, "error": None, "result": None, "cancel": threading.Event()}
+        st = {
+            "done": 0,
+            "total": 1,
+            "finished": False,
+            "error": None,
+            "result": None,
+            "cancel": threading.Event(),
+        }
         self._export = st
 
         def progress(d, t):
@@ -318,7 +389,15 @@ class Api(object):
 
         def work():
             try:
-                out, summary = core.export_dataset(ds, fmt, out_parent, include, bool(copy_images), progress, st["cancel"])
+                out, summary = core.export_dataset(
+                    ds,
+                    fmt,
+                    out_parent,
+                    include,
+                    bool(copy_images),
+                    progress,
+                    st["cancel"],
+                )
                 st["result"] = {"path": out, "summary": summary}
             except core.ExportCancelled:
                 st["error"] = "내보내기를 취소했어요."
@@ -338,7 +417,13 @@ class Api(object):
         st = self._export
         if not st:
             return _ok(finished=True, done=0, total=0, error=None, result=None)
-        return _ok(done=st["done"], total=st["total"], finished=st["finished"], error=st["error"], result=st["result"])
+        return _ok(
+            done=st["done"],
+            total=st["total"],
+            finished=st["finished"],
+            error=st["error"],
+            result=st["result"],
+        )
 
     @_guard
     def export_cancel(self):

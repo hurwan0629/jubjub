@@ -4,14 +4,15 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Detection, PatrolPoint, RobotTaskPoint
+from app.models import Detection, PatrolPoint, RobotTask, RobotTaskPoint
 from app.services.parks import distance_meters
 
 KST = timezone(timedelta(hours=9))
 MATERIALS = ("plastic", "can", "glass", "general")
 HOURS = range(0, 24, 2)  # 2시간 간격
 NEAR_POINT_METERS = 30  # 순찰지점 반경
-STATUS = ("completed","stopped",'aborted','missed','running') # 로봇 현재 상태. running은 진행중으로 DB에선 null
+# 순찰 결과. running은 아직 진행 중(DB에서는 null)
+PATROL_RESULTS = ("completed", "stopped", "aborted", "missed", "running")
 
 
 def day_range_kst(day: date) -> tuple[datetime, datetime]:  # day:date(2026, 11, 30)
@@ -76,16 +77,23 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
 
     # 순찰 횟수
     tasks = db.scalars(
-            select(RobotTaskPoint).where(
-                RobotTaskPoint.park_id == park_id, RobotTaskPoint.detected_at >= start, RobotTaskPoint.detected_at < end
-            )
-        ).all()
-    patrols = [t.task_type=='patrol' for t in tasks]
-    station_moves = [t.task_type=='station_move' for t in tasks]
+        select(RobotTask).where(RobotTask.park_id == park_id, RobotTask.started_at >= start, RobotTask.started_at < end)
+    ).all()
+    patrols = [t for t in tasks if t.task_type == "patrol"]
+    station_moves = [t for t in tasks if t.task_type == "station_move"]
 
-    results = [t.result for t in tasks]
+    results = [t.result if t.result is not None else "running" for t in patrols]
     result_counter = Counter(results)
-    by_result = []
+    by_result = {r: result_counter[r] for r in PATROL_RESULTS}
+
+    # # 건너뛴 지점들
+    # patrol_ids = [t.id for t in patrols]
+    # skipped_points = db.scalars(
+    #     select(PatrolPoint).where(
+    #         RobotTaskPoint.patrol_id.in_(patrol_ids),
+    #         ),
+    #     )
+    # ).all()
 
 
     return {
@@ -96,4 +104,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
         "hourly": by_hour,
         "by_point": by_point,
         "outside_points": outside,
+        "patrols": len(patrols),
+        "station_visits": len(station_moves),
+        "patrol_results": by_result,
     }

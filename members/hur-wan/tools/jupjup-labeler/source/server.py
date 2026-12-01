@@ -23,10 +23,18 @@ from PIL import Image, ImageOps
 from core import BROWSER_EXTS
 
 CONTENT_TYPES = {
-    ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png",
-    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".bmp": "image/bmp",
-    ".woff2": "font/woff2", ".json": "application/json", ".txt": "text/plain; charset=utf-8",
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+    ".woff2": "font/woff2",
+    ".json": "application/json",
+    ".txt": "text/plain; charset=utf-8",
 }
 THUMB_SIZE = 192
 
@@ -99,7 +107,9 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) >= 5 and parts[1] in ("img", "thumb"):
                 if not secrets.compare_digest(parts[2], self.server.token):
                     return self._send(403, b"forbidden")
-                return self._image(parts[1], parts[3], urllib.parse.unquote("/".join(parts[4:])))
+                return self._image(
+                    parts[1], parts[3], urllib.parse.unquote("/".join(parts[4:]))
+                )
             if path in ("/", ""):
                 return self._send(302, b"", headers={"Location": "/app/index.html"})
             return self._not_found()
@@ -110,12 +120,18 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, rel):
         rel = urllib.parse.unquote(rel) or "index.html"
         full = os.path.realpath(os.path.join(self.server.web_dir, *rel.split("/")))
-        if not full.startswith(self.server.web_dir + os.sep) or not os.path.isfile(full):
+        if not full.startswith(self.server.web_dir + os.sep) or not os.path.isfile(
+            full
+        ):
             return self._not_found()
         with open(full, "rb") as f:
             body = f.read()
         ext = os.path.splitext(full)[1].lower()
-        ctype = CONTENT_TYPES.get(ext) or mimetypes.guess_type(full)[0] or "application/octet-stream"
+        ctype = (
+            CONTENT_TYPES.get(ext)
+            or mimetypes.guess_type(full)[0]
+            or "application/octet-stream"
+        )
         self._send(200, body, ctype, {"Cache-Control": "no-cache"})
 
     # ----- 데이터 이미지 -----
@@ -147,7 +163,9 @@ class Handler(BaseHTTPRequestHandler):
         if ext in BROWSER_EXTS:
             with open(full, "rb") as f:
                 body = f.read()
-            return self._send(200, body, CONTENT_TYPES.get(ext, "application/octet-stream"), hdr)
+            return self._send(
+                200, body, CONTENT_TYPES.get(ext, "application/octet-stream"), hdr
+            )
         key = (full, st.st_mtime_ns, st.st_size)
         body = self.server.converted.get(key)
         if body is None:
