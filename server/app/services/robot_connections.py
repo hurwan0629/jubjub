@@ -10,6 +10,7 @@ from uuid import uuid4
 from fastapi import WebSocket
 
 from app.core.errors import AppError
+from app.services.robot_debug import DebugTelemetry
 
 
 @dataclass
@@ -19,6 +20,7 @@ class Connection:
     last_seen: float = field(default_factory=time.monotonic)
     pending: dict = field(default_factory=dict)
     command_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    debug: DebugTelemetry = field(default_factory=DebugTelemetry)
 
 
 class RobotConnections:
@@ -29,6 +31,7 @@ class RobotConnections:
         previous = self.connections.get(robot_id)
         current = Connection(socket)
         self.connections[robot_id] = current
+        current.debug.record("local", "connected")
         if previous:
             await self._close(previous, 4001)
         return current
@@ -71,8 +74,10 @@ class RobotConnections:
                 await connection.socket.send_json(
                     {"type": kind, "message_id": request_id, "occurred_at": datetime.now(UTC).isoformat(), "data": data}
                 )
+                connection.debug.record("tx", kind, request_id)
                 return await asyncio.wait_for(future, timeout)
             except TimeoutError:
+                connection.debug.record("local", "command_timeout", request_id)
                 raise AppError(504, "로봇의 명령 응답을 받지 못했어요", code="robot_command_timeout") from None
             except (RuntimeError, OSError):
                 raise AppError(409, "로봇 연결이 끊겼어요", code="robot_disconnected") from None

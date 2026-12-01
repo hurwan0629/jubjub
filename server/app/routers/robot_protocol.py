@@ -107,6 +107,7 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
         if not raw_id.isdecimal() or not 0 < int(raw_id) <= 9223372036854775807:
             raise AppError(401, "로봇 인증 정보를 확인해 주세요", code="robot_unauthorized")
         robot_id = int(raw_id)
+        # print(f"robot_id:{robot_id}, token: {token}")
         robot_protocol.authenticate(db, robot_id, token)
         db.rollback()
     except AppError:
@@ -129,23 +130,38 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                 db.expire_all()
                 robot_protocol.authenticate(db, robot_id, token)
                 db.rollback()
-                message = RobotMessage.model_validate(json.loads(raw))
+                decoded = json.loads(raw)
+                if isinstance(decoded, dict) and decoded.get("type") == "debug_frame":
+                    # Best-effort developer telemetry: no ACK, DB write or heartbeat extension.
+                    if get_settings().robot_debug_enabled and connection.ready:
+                        try:
+                            connection.debug.accept_frame(decoded)
+                        except (ValueError, AppError):
+                            connection.debug.dropped_frames += 1
+                            connection.debug.record("local", "debug_frame_invalid")
+                    continue
+                message = RobotMessage.model_validate(decoded)
                 if not connection.ready and message.type != "hello":
                     raise AppError(409, "hello 메시지를 먼저 보내 주세요", code="robot_hello_required")
                 if message.type == "ack":
                     if connections.resolve(connection, message):
                         connection.last_seen = time.monotonic()
+                        connection.debug.record("rx", "ack", message.request_id)
                     continue
                 response = robot_protocol.process_message(db, robot_id, message)
+                connection.debug.record("rx", message.type, message.message_id)
                 connection.last_seen = time.monotonic()
                 if message.type == "hello":
                     connection.ready = True
                 if response:
                     await socket.send_json(response)
+                    connection.debug.record("tx", "ack", message.message_id)
             except (ValidationError, ValueError):
+                connection.debug.record("local", "robot_message_invalid")
                 db.rollback()
                 await socket.send_json(error_body(422, "로봇 메시지 형식을 확인해 주세요", "robot_message_invalid"))
             except AppError as exc:
+                connection.debug.record("local", exc.code)
                 db.rollback()
                 await socket.send_json(error_body(exc.status, exc.message, exc.code))
                 if exc.status == 401:

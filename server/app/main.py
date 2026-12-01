@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
-from app.routers import api, auth, health, parks
+from app.routers import api, auth, health, parks, robot_debug
 from app.routers.robot_protocol import socket_router
 from app.schemas.common import ErrorResponse
 from app.services.robot_connections import RobotConnections
@@ -61,6 +61,7 @@ def create_app() -> FastAPI:
     app.include_router(parks.router)
     app.include_router(api.router)
     app.include_router(socket_router)
+    app.include_router(robot_debug.router)
 
     return app
 

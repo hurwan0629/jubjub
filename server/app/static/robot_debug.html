@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jubjub / Robot Debug</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#19222e;--line:#303d4c;--muted:#a1b0c2;--accent:#66dfb2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf2f8;font:14px system-ui,sans-serif}main{max-width:1400px;margin:auto;padding:24px}h1{font-size:24px;margin:0}h2{font-size:15px;margin:0 0 12px}small,.muted{color:var(--muted)}header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;gap:12px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}form,.controls{display:flex;gap:8px;align-items:end;flex-wrap:wrap}label{display:grid;gap:4px;color:var(--muted)}input,button{font:inherit;border:1px solid var(--line);border-radius:6px;padding:9px;background:#10151d;color:#edf2f8}button{cursor:pointer;background:#315e53}button:disabled{opacity:.5;cursor:default}input{max-width:220px}#robot{width:90px}
+#notice{margin:12px 0;min-height:20px;color:#f2c879}.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:10px;margin-bottom:14px}.metric{font-size:20px;margin-top:6px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:14px}.wide{grid-column:1/-1}canvas{display:block;width:100%;height:auto;background:#090e15;border-radius:6px}#frameInfo{margin-top:8px;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:12px}td,th{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}th{color:var(--muted)}.scroll{overflow:auto;max-height:370px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12px ui-monospace,monospace;margin:0;max-height:260px;overflow:auto}.ok{color:var(--accent)}.bad{color:#ff9c9c}
+@media(max-width:850px){main{padding:12px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<header><div><h1>Jubjub Robot Debug</h1><small>개발 전용 · 읽기 전용 · 최신 프레임 및 연결 세션</small></div><span id="connection" class="muted">로그인 필요</span></header>
+<section class="panel">
+<form id="login"><label>관리자 ID<input id="loginId" autocomplete="username" required></label><label>비밀번호<input id="password" type="password" autocomplete="current-password" required></label><button>로그인</button></form>
+<div class="controls" style="margin-top:10px"><label>Robot ID<input id="robot" inputmode="numeric" value="3" pattern="[1-9][0-9]*"></label><button id="start" disabled>모니터링 시작</button><button id="stop" disabled>중지 / 로그아웃</button><small>JWT는 메모리에만 유지됩니다. 개발 PC의 localhost에서 사용하세요.</small></div>
+</section>
+<div id="notice" role="status">관리자 계정으로 로그인하세요.</div>
+<section class="metrics">
+<div class="panel"><small>DB 로봇 상태</small><div class="metric" id="state">—</div></div>
+<div class="panel"><small>배터리 (V)</small><div class="metric" id="battery">—</div></div>
+<div class="panel"><small>map x / y (m)</small><div class="metric" id="pose">—</div></div>
+<div class="panel"><small>yaw (rad)</small><div class="metric" id="yaw">—</div></div>
+<div class="panel"><small>마지막 heartbeat 경과 (s)</small><div class="metric" id="heartbeat">—</div></div>
+<div class="panel"><small>프레임 수 / 오류 폐기</small><div class="metric" id="count">—</div></div>
+</section>
+<div class="grid">
+<section class="panel"><h2>Camera / observed tracks</h2><canvas id="canvas" width="640" height="360"></canvas><div id="frameInfo" class="muted">프레임 대기 중</div></section>
+<section class="panel"><h2>Track 정보 (frame 좌표계)</h2><div class="scroll"><table><thead><tr><th>ID</th><th>Class</th><th>Conf.</th><th>Depth m</th><th>XYZ m</th><th>Observed</th></tr></thead><tbody id="tracks"></tbody></table></div></section>
+<section class="panel wide"><h2>WebSocket 통신 기록 <small>현재 연결의 최근 100건 · payload / credential 제외</small></h2><div class="scroll"><table><thead><tr><th>서버 수신/처리 시각 (local)</th><th>방향</th><th>종류</th><th>메시지 / 요청 ID</th></tr></thead><tbody id="events"></tbody></table></div></section>
+<section class="panel wide"><h2>기존 상태 API 응답</h2><pre id="rawState">—</pre></section>
+</div>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const canvas = $("canvas"), ctx = canvas.getContext("2d");
+let token = "", generation = 0, timer, latest = null, lastState = 0;
+const fmt = (v, n=3) => typeof v === "number" && Number.isFinite(v) ? v.toFixed(n) : "—";
+const localTime = v => v ? new Date(v).toLocaleTimeString() : "—";
+function cellRow(body, values) {
+  const row = body.insertRow();
+  for (const value of values) row.insertCell().textContent = String(value ?? "—");
+}
+function clearFrame() {
+  latest = null;
+  ctx.fillStyle = "#090e15"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  $("tracks").replaceChildren(); $("frameInfo").textContent = "프레임 대기 중";
+}
+function resetDisplay() {
+  clearFrame(); $("events").replaceChildren();
+  for (const id of ["state","battery","pose","yaw","heartbeat","count","rawState"]) $(id).textContent = "—";
+  $("connection").textContent = "연결 확인 전"; $("connection").className = "muted";
+}
+async function api(path, opts={}) {
+  const response = await fetch(path, {...opts, cache:"no-store",
+    headers:{...(opts.headers || {}), ...(token ? {Authorization:"Bearer "+token} : {})}});
+  if (!response.ok) {
+    const err = new Error("HTTP " + response.status + " " + path); err.status = response.status; throw err;
+  }
+  return response.json();
+}
+$("login").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.target.querySelector("button"); button.disabled = true;
+  try {
+    const result = await api("/auth/login", {method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({loginId:$("loginId").value,password:$("password").value})});
+    token = result.accessToken;
+    if (!token) throw new Error("로그인 응답에 accessToken이 없습니다.");
+    $("start").disabled = false; $("stop").disabled = false;
+    $("notice").textContent = "로그인 성공. 모니터링을 시작하세요.";
+  } catch(err) { $("notice").textContent = err.message; }
+  finally { $("password").value = ""; button.disabled = false; }
+});
+function stop() {
+  generation++; clearTimeout(timer); token = ""; lastState = 0;
+  $("start").disabled = true; $("stop").disabled = true;
+  resetDisplay(); $("notice").textContent = "로그아웃됨";
+}
+$("stop").addEventListener("click",stop);
+async function drawFrame(frame, gen) {
+  const image = new Image();
+  image.src = "data:image/jpeg;base64," + frame.data.jpeg;
+  await image.decode();
+  if (gen !== generation) return;
+  canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+  ctx.drawImage(image,0,0);
+  const data = frame.data;
+  $("tracks").replaceChildren();
+  for (const track of data.tracks) {
+    const p = track.position;
+    cellRow($("tracks"), [track.track_id,track.class_name,fmt(track.confidence,2),fmt(track.depth_m),
+      [p.x,p.y,p.z].map(v=>fmt(v,2)).join(", "),track.observed]);
+    if (!track.observed) continue;
+    const [x1,y1,x2,y2] = track.bbox;
+    const active = track.track_id === data.active_track_id;
+    ctx.strokeStyle = active ? "#ffd166" : "#66dfb2"; ctx.lineWidth = 2;
+    ctx.strokeRect(x1,y1,x2-x1,y2-y1);
+    const label = "#" + track.track_id + " " + track.class_name + " " + fmt(track.confidence,2);
+    ctx.font = "13px sans-serif"; const y = Math.max(15,y1);
+    ctx.fillStyle = ctx.strokeStyle; ctx.fillRect(x1,y-15,ctx.measureText(label).width+6,16);
+    ctx.fillStyle = "#10151d"; ctx.fillText(label,x1+3,y-2);
+  }
+  latest = frame;
+}
+async function poll(gen, id) {
+  if (gen !== generation) return;
+  try {
+    const after = latest ? "?after="+encodeURIComponent(latest.message_id) : "";
+    const d = await api("/debug/robots/"+id+"/telemetry"+after);
+    if (gen !== generation) return;
+    $("connection").textContent = d.connected ? "WebSocket READY" : "WebSocket OFFLINE / 초기화 중";
+    $("connection").className = d.connected ? "ok" : "bad";
+    $("heartbeat").textContent = fmt(d.heartbeat_age_seconds,1);
+    $("count").textContent = d.frame_count + " / " + d.dropped_frames;
+    if (!d.connected || !d.frame_id) clearFrame();
+    if (d.frame) await drawFrame(d.frame,gen);
+    if (gen !== generation) return;
+    if (latest) {
+      $("frameInfo").textContent = "수신 "+localTime(latest.received_at)+" · age "+fmt(d.frame_age_seconds,1)+
+        "s · "+latest.data.frame_id+" / "+latest.data.image_frame_id+
+        " · active="+(latest.data.active_track_id ?? "—");
+      $("frameInfo").className = d.frame_age_seconds > 5 ? "bad" : "muted";
+    }
+    $("events").replaceChildren();
+    for (const e of [...d.events].reverse()) cellRow($("events"),[localTime(e.at),e.direction,e.type,e.message_id]);
+    if (Date.now()-lastState >= 2000) {
+      const state = await api("/robots/"+id+"/state");
+      if (gen !== generation) return;
+      $("state").textContent = state.status ?? "—"; $("battery").textContent = fmt(state.batteryVoltage);
+      $("pose").textContent = fmt(state.slamX)+" / "+fmt(state.slamY);
+      $("yaw").textContent = fmt(state.slamYaw);
+      $("rawState").textContent = JSON.stringify(state,null,2);
+      lastState = Date.now();
+    }
+    $("notice").textContent = d.connected ? "모니터링 중 · 마지막 상태 수신 "+localTime(d.last_status_at) : "로봇 연결 대기 중";
+  } catch(err) {
+    if (gen !== generation) return;
+    $("notice").textContent = err.message;
+    $("connection").textContent = "조회 실패"; $("connection").className = "bad";
+    if (err.status === 401 || err.status === 403 || err.status === 404) {
+      resetDisplay(); $("notice").textContent = err.message+" · 권한 및 ID를 확인하세요."; return;
+    }
+  }
+  if (gen === generation) timer = setTimeout(()=>poll(gen,id),500);
+}
+$("start").addEventListener("click",()=>{
+  const id = $("robot").value.trim();
+  if (!/^[1-9][0-9]*$/.test(id)) { $("notice").textContent="Robot ID를 확인하세요.";return; }
+  clearTimeout(timer); generation++; lastState=0; resetDisplay(); poll(generation,id);
+});
+</script>
+</body></html>

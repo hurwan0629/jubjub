@@ -15,6 +15,8 @@ def issue_token(robot: Robot) -> str:
 
 
 def token_matches(robot: Robot, token: str) -> bool:
+    # print(f"[robot_tokens] [token_matches] db auth_token_hash: {robot.auth_token_hash}")
+    # print(f"[robot_tokens] [token_matches] robot token hashed: {hashlib.sha256(token.encode()).hexdigest()}")
     return bool(robot.auth_token_hash) and secrets.compare_digest(
         robot.auth_token_hash, hashlib.sha256(token.encode()).hexdigest()
     )
