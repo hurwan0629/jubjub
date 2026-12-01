@@ -11,6 +11,7 @@ import type { Station } from '@/api/stations';
 import type { LatLng } from '@/api/types';
 import { Button, Header, Icon, MapHint, ParkMap, PointNameSheet, Text } from '@/components';
 import type { ParkMapMarker } from '@/components';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { usePatrolRobots, useRouteConfig } from '@/hooks/useRoute';
 import { useStations, useStationUsers } from '@/hooks/useStations';
 import { icons } from '@/icons';
@@ -20,8 +21,9 @@ import { colors, layout, radius, softShadow, space, typography } from '@/theme';
 type Props = NativeStackScreenProps<RootParams, 'Stations'>;
 
 export function StationsScreen({ navigation }: Props) {
-  const { data: stations, error, reload } = useStations();
-  const { data: usage, reload: reloadUsage } = useStationUsers();
+  const { data: stations, error, reload, refresh } = useStations();
+  const { data: usage, reload: reloadUsage, refresh: refreshUsage } = useStationUsers();
+  const refreshControl = usePullRefresh(() => Promise.all([refresh(), refreshUsage()]));
   const { data: robots } = usePatrolRobots();
   // 공원 범위 · 경계 · 이름은 경로 설정과 같은 곳에서 가져와요
   const { data: config } = useRouteConfig(robots?.[0]?.id);
@@ -86,7 +88,7 @@ export function StationsScreen({ navigation }: Props) {
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title="분리수거장 관리" onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={{ paddingBottom: 100 }}>
+      <ScrollView contentContainerStyle={{ paddingBottom: 100 }} refreshControl={refreshControl}>
         <View style={s.head}>
           <Text variant="18-bold">
             {config?.parkName ?? '공원'} 분리수거장 {stations?.length ?? 0}곳

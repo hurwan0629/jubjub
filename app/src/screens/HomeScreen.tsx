@@ -3,7 +3,7 @@ import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import { useFocusEffect } from '@react-navigation/native';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -13,6 +13,7 @@ import { useProfile } from '@/hooks/useAccount';
 import { useDecisions } from '@/hooks/useDecisions';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useManagedPark } from '@/hooks/useParkChange';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { useHomeRobots, useTodaySummary } from '@/hooks/useRobot';
 import { usePendingRobotRequest } from '@/hooks/useRobotRequests';
 import { useRobotRouteSummaries } from '@/hooks/useRoute';
@@ -50,11 +51,21 @@ type Props = CompositeScreenProps<
 >;
 
 export function HomeScreen({ navigation }: Props) {
-  const { data: robots, error: robotError, reload: reloadRobots } = useHomeRobots();
-  const { data: managedPark, reload: reloadPark } = useManagedPark();
-  const { data: profile, reload: reloadProfile } = useProfile();
-  const { data: pending, reload: reloadPending } = usePendingRobotRequest();
-  const { data: routes, reload: reloadRoutes } = useRobotRouteSummaries(robots?.map((r) => r.id));
+  const { data: robots, error: robotError, reload: reloadRobots, refresh: refreshRobots } = useHomeRobots();
+  const { data: managedPark, reload: reloadPark, refresh: refreshPark } = useManagedPark();
+  const { data: profile, reload: reloadProfile, refresh: refreshProfile } = useProfile();
+  const { data: pending, reload: reloadPending, refresh: refreshPending } = usePendingRobotRequest();
+  const {
+    data: routes,
+    reload: reloadRoutes,
+    refresh: refreshRoutes,
+  } = useRobotRouteSummaries(robots?.map((r) => r.id));
+  // 당겨서 새로고침할 때마다 올려서 아래 HomeContent의 요약 · 알림 · 기록도 다시 불러와요
+  const [refreshToken, setRefreshToken] = useState(0);
+  const refreshControl = usePullRefresh(() => {
+    setRefreshToken((n) => n + 1);
+    return Promise.all([refreshRobots(), refreshPark(), refreshProfile(), refreshPending(), refreshRoutes()]);
+  });
   useFocusEffect(
     useCallback(() => {
       reloadRobots();
@@ -98,7 +109,11 @@ export function HomeScreen({ navigation }: Props) {
         </Pressable>
       </View>
 
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+      >
         <Text variant="24-bold" color="brandDeep">
           {'안녕하세요!\n공원 관리자님'}
         </Text>
@@ -129,6 +144,7 @@ export function HomeScreen({ navigation }: Props) {
                 : undefined
             }
             onStartSetup={startSetup}
+            refreshToken={refreshToken}
           />
         )}
       </ScrollView>
@@ -177,16 +193,34 @@ type HomeContentProps = {
   /** 경로를 정한 로봇이 있고, 아직 경로가 없는 로봇이 남았을 때 (A-01 홈 - 남은 로봇 경로 설정) */
   nextSetup?: { robot: HomeRobotStatus; order: number; total: number };
   onStartSetup: (robotId: string) => void;
+  /** 홈을 당겨서 새로고침할 때마다 바뀌어요 */
+  refreshToken: number;
 };
 
 /** 경로를 정한 뒤의 홈: 알림 → 로봇 선택 → 로봇 상태 → (남은 로봇 경로 설정) → 오늘 요약 → 칸별 적재율 → 에이전트가 방금 한 일 */
-function HomeContent({ navigation, robots, robotError, reloadRobots, nextSetup, onStartSetup }: HomeContentProps) {
+function HomeContent({
+  navigation,
+  robots,
+  robotError,
+  reloadRobots,
+  nextSetup,
+  onStartSetup,
+  refreshToken,
+}: HomeContentProps) {
   // 로봇 목록(A-13)에서 카드를 누르면 홈이 그 로봇 기준으로 바뀌어요
   const selectedRobotId = useSelectedRobot();
   const robot = robots?.find((item) => item.id === selectedRobotId) ?? robots?.[0];
-  const { data: today } = useTodaySummary();
-  const { data: notifications } = useNotifications();
-  const { data: decisions } = useDecisions({ limit: 3 });
+  const { data: today, reload: reloadToday } = useTodaySummary();
+  const { data: notifications, reload: reloadNotifications } = useNotifications();
+  const { data: decisions, reload: reloadDecisions } = useDecisions({ limit: 3 });
+
+  // 홈을 당겨서 새로고침하면 요약 · 알림 · 기록도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요)
+  useEffect(() => {
+    if (refreshToken === 0) return;
+    reloadToday();
+    reloadNotifications();
+    reloadDecisions();
+  }, [refreshToken, reloadToday, reloadNotifications, reloadDecisions]);
 
   const unread = notifications?.filter((n) => n.status === 'new') ?? [];
   const latest = unread.find((n) => !n.pinned) ?? unread[0];

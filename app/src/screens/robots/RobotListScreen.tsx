@@ -10,6 +10,7 @@ import { renamePatrolRobot } from '@/api/route';
 import type { HomeRobotStatus, RobotRequest } from '@/api/types';
 import { Button, Header, Icon, RobotRequestSheet, ROBOT_STATE, StatusBadge, Text } from '@/components';
 import { useManagedPark } from '@/hooks/useParkChange';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { useHomeRobots } from '@/hooks/useRobot';
 import { usePendingRobotRequest } from '@/hooks/useRobotRequests';
 import { useRobotRouteSummaries } from '@/hooks/useRoute';
@@ -47,10 +48,17 @@ function batteryText(robot: HomeRobotStatus) {
 type Props = NativeStackScreenProps<RootParams, 'RobotList'>;
 
 export function RobotListScreen({ navigation }: Props) {
-  const { data: robots, error, reload } = useHomeRobots();
-  const { data: park } = useManagedPark();
-  const { data: pending, reload: reloadPending } = usePendingRobotRequest();
-  const { data: routes, reload: reloadRoutes } = useRobotRouteSummaries(robots?.map((r) => r.id));
+  const { data: robots, error, reload, refresh } = useHomeRobots();
+  const { data: park, refresh: refreshPark } = useManagedPark();
+  const { data: pending, reload: reloadPending, refresh: refreshPending } = usePendingRobotRequest();
+  const {
+    data: routes,
+    reload: reloadRoutes,
+    refresh: refreshRoutes,
+  } = useRobotRouteSummaries(robots?.map((r) => r.id));
+  const refreshControl = usePullRefresh(() =>
+    Promise.all([refresh(), refreshPark(), refreshPending(), refreshRoutes()]),
+  );
   const selectedId = useSelectedRobot();
   const [editingId, setEditingId] = useState<string>();
   const [requestOpen, setRequestOpen] = useState(false);
@@ -108,7 +116,7 @@ export function RobotListScreen({ navigation }: Props) {
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title="로봇 목록" onBack={() => navigation.goBack()} />
-      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" refreshControl={refreshControl}>
         <Text variant="13-regular" color="textSub">
           {parkName} · 로봇 {robots?.length ?? 0}대
         </Text>

@@ -11,6 +11,7 @@ import { logout, updateNotificationSettings } from '@/api/account';
 import type { NotificationSettings } from '@/api/types';
 import { Header, Icon, Text, Toggle } from '@/components';
 import { useNotificationSettings, useProfile } from '@/hooks/useAccount';
+import { usePullRefresh } from '@/hooks/usePullRefresh';
 import { icons } from '@/icons';
 import type { HomeStackParams, RootParams, TabParams } from '@/navigation';
 import { colors, layout, radius, space } from '@/theme';
@@ -26,8 +27,9 @@ const NOTIFY_ROWS: { key: keyof NotificationSettings; label: string }[] = [
 ];
 
 export function SettingsScreen({ navigation }: Props) {
-  const { data: profile, reload: reloadProfile } = useProfile();
-  const { data: settings, reload } = useNotificationSettings();
+  const { data: profile, reload: reloadProfile, refresh: refreshProfile } = useProfile();
+  const { data: settings, reload, refresh } = useNotificationSettings();
+  const refreshControl = usePullRefresh(() => Promise.all([refreshProfile(), refresh()]));
   useFocusEffect(
     useCallback(() => {
       reloadProfile();
@@ -52,7 +54,11 @@ export function SettingsScreen({ navigation }: Props) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title="설정" onBack={() => navigation.goBack()} />
 
-      <ScrollView contentContainerStyle={s.content} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={s.content}
+        showsVerticalScrollIndicator={false}
+        refreshControl={refreshControl}
+      >
         {/* 계정 */}
         <View style={s.section}>
           <Text variant="16-bold">계정</Text>
