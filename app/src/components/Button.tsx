@@ -20,6 +20,8 @@ type ButtonProps = {
   icon?: ImageSource;
   disabled?: boolean;
   onPress?: () => void;
+  /** small: 좁은 곳에서 고르는 버튼 (높이 40 · 글자 14). 기본은 높이 52예요. */
+  size?: 'default' | 'small';
 };
 
 const VARIANT: Record<Variant, { bg: ColorName; fg: ColorName }> = {
@@ -29,7 +31,8 @@ const VARIANT: Record<Variant, { bg: ColorName; fg: ColorName }> = {
 };
 
 /** 버튼 (Figma 구성표/06: 높이 52 · 모서리 14 · 아이콘 간격 8) */
-export function Button({ label, variant = 'primary', icon, disabled, onPress }: ButtonProps) {
+export function Button({ label, variant = 'primary', icon, disabled, onPress, size = 'default' }: ButtonProps) {
+  const small = size === 'small';
   const v = disabled ? ({ bg: 'bgDisabled', fg: 'textDisabled' } as const) : VARIANT[variant];
   return (
     <Pressable
@@ -37,10 +40,14 @@ export function Button({ label, variant = 'primary', icon, disabled, onPress }: 
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
-      style={({ pressed }) => [s.button, { backgroundColor: colors[v.bg], opacity: pressed ? 0.85 : 1 }]}
+      style={({ pressed }) => [
+        s.button,
+        small ? s.small : null,
+        { backgroundColor: colors[v.bg], opacity: pressed ? 0.85 : 1 },
+      ]}
     >
       {icon ? <Icon source={icon} size={19} /> : null}
-      <Text variant="15-bold" color={v.fg}>
+      <Text variant={small ? '14-bold' : '15-bold'} color={v.fg}>
         {label}
       </Text>
     </Pressable>
@@ -56,4 +63,5 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     gap: space[8],
   },
+  small: { height: 40, borderRadius: 12, paddingHorizontal: space[16] },
 });

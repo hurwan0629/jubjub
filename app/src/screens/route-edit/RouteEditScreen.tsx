@@ -36,7 +36,11 @@ const TOAST_MS = 1600;
 
 export function RouteEditScreen(props: Props) {
   return (
-    <PatrolRobotScope fixedRobotId={props.route.params?.robotId} onMissing={() => props.navigation.goBack()}>
+    <PatrolRobotScope
+      fixedRobotId={props.route.params?.robotId}
+      onMissing={() => props.navigation.goBack()}
+      header={<Header title="순찰 경로 편집" onBack={() => props.navigation.goBack()} />}
+    >
       {(robotId, setBusy) => <RobotRouteEdit {...props} robotId={robotId} setBusy={setBusy} />}
     </PatrolRobotScope>
   );
@@ -51,7 +55,7 @@ function RobotRouteEdit({
 
   return (
     <SafeAreaView style={s.screen} edges={[]}>
-      <Header title="순찰 경로 편집" onBack={() => navigation.goBack()} />
+      {/* 제목은 PatrolRobotScope가 "설정할 로봇"보다 위에 그려요 */}
       {/* 불러온 경로를 고쳐 쓰는 편집기. 처음 불러온 값으로 한 번만 시작해요. */}
       {data && !error ? (
         <RouteEditor initial={data} onDone={() => navigation.goBack()} setBusy={setBusy} />
