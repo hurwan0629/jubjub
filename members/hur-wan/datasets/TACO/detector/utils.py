@@ -1077,9 +1077,7 @@ def compute_ap_range(
         AP.append(ap)
     AP = np.array(AP).mean()
     if verbose:
-        print(
-            f"AP @{iou_thresholds[0]:.2f}-{iou_thresholds[-1]:.2f}:\t {AP:.3f}"
-        )
+        print(f"AP @{iou_thresholds[0]:.2f}-{iou_thresholds[-1]:.2f}:\t {AP:.3f}")
     return AP
 
 

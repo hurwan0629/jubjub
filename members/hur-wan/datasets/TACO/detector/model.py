@@ -2082,9 +2082,7 @@ def data_generator(
             raise
         except:
             # Log it and skip the image
-            logging.exception(
-                f"Error processing image {dataset.image_info[image_id]}"
-            )
+            logging.exception(f"Error processing image {dataset.image_info[image_id]}")
             error_count += 1
             if error_count > 5:
                 raise

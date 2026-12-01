@@ -15,7 +15,12 @@ NEAR_POINT_METERS = 30  # 순찰지점 반경
 PATROL_RESULTS = ("completed", "stopped", "aborted", "missed", "running")
 
 
-def day_range_kst(day: date) -> tuple[datetime, datetime]:  # day:date(2026, 11, 30)
+def utc(value: datetime) -> datetime:
+    """DB에서 꺼낸 시각을 UTC로 맞춰요. SQLite(테스트)는 시간대 없이 UTC 값을 돌려줘서 UTC를 붙여요."""
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def day_range_kst(day: date) -> tuple[datetime, datetime]:
     """그날 0시~다음날 0시 (한국 시간)를 UTC로 돌려줘요."""
     start = datetime.combine(day, time(0, 0), tzinfo=KST).astimezone(UTC)
     end = start + timedelta(days=1)
@@ -28,9 +33,9 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
     start, end = day_range_kst(day)
 
     rows = db.scalars(
-        select(Detection).where(
-            Detection.park_id == park_id, Detection.detected_at >= start, Detection.detected_at < end
-        ).order_by(Detection.detected_at)
+        select(Detection)
+        .where(Detection.park_id == park_id, Detection.detected_at >= start, Detection.detected_at < end)
+        .order_by(Detection.detected_at)
     ).all()
 
     # 수거 성공/실패
@@ -45,8 +50,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
     by_material = {m: counts[m] for m in MATERIALS}
 
     # 2시간별 집계
-    # detected_at은 Postgres에서 시간대가 붙어 와 SQLite(시간대 없음)에서는 9시간 틀어짐
-    hourly_times = [d.detected_at.astimezone(KST).hour // 2 * 2 for d in collected]  # 수집 성공했을 때의 시간
+    hourly_times = [utc(d.detected_at).astimezone(KST).hour // 2 * 2 for d in collected]  # 수집 성공했을 때의 시간
     hour_counts = Counter(hourly_times)
     by_hour = [{"range": f"{h:02d}–{h + 2:02d}", "count": hour_counts[h]} for h in HOURS]
 
@@ -103,7 +107,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
             "point_id": p.point_id,
             "name": point_names.get(p.point_id, "삭제된 지점"),
             "reason": p.reason,
-            "time": p.occurred_at.astimezone(KST).strftime("%H:%M:%S"),
+            "time": utc(p.occurred_at).astimezone(KST).strftime("%H:%M:%S"),
         }
         for p in skipped_points
     ]
@@ -123,7 +127,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
             "code": e.code,
             "action": e.action,
             "detail": e.detail,
-            "time": e.occurred_at.astimezone(KST).strftime("%H:%M:%S"),
+            "time": utc(e.occurred_at).astimezone(KST).strftime("%H:%M:%S"),
         }
         for e in errors
     ]
@@ -135,7 +139,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
             "reason": d.pickup_fail_reason or "사유 없음",
             "lat": d.lat,
             "lng": d.lng,
-            "time": d.detected_at.astimezone(KST).strftime("%H:%M:%S"),
+            "time": utc(d.detected_at).astimezone(KST).strftime("%H:%M:%S"),
         }
         for d in failed
     ]

@@ -1,0 +1,325 @@
+"""일일 보고(GET /reports/{day})와 하루 집계(collect_day)를 검증해요.
+
+준비 함수(아래 "테스트 데이터 준비")가 공원·로봇·경로·기록을 만들고,
+각 테스트는 그 기록으로 나온 숫자와 문장을 확인해요.
+"""
+
+from datetime import UTC, date, datetime, timedelta, timezone
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from app.agent.stats import collect_day
+from app.core.security import create_access_token
+from app.models import Detection, PatrolPoint, Robot, RobotError, RobotTask, RobotTaskPoint
+from app.models.patrol import Route
+from tests import patrol_fixtures
+from tests.patrol_fixtures import choose, config
+
+setup_client = patrol_fixtures.setup_client
+
+KST = timezone(timedelta(hours=9))
+DAY = date(2026, 11, 30)
+
+# patrol_fixtures.config()의 두 지점 (잔디광장 37.501, 127.001 / 벤치 37.502, 127.002)
+GRASS = (37.501, 127.001)
+BENCH = (37.502, 127.002)
+
+
+# ---------- 테스트 데이터 준비 ----------
+
+
+def kst(hour: int, minute: int = 0, day: date = DAY) -> datetime:
+    """한국 시간으로 적고 UTC로 바꿔서 돌려줘요.
+
+    서버는 시각을 UTC로 저장해요(Postgres가 바꿔 줘요). SQLite는 시간대를 버리고 적힌 숫자만 저장해서,
+    한국 시간 그대로 넣으면 9시간 틀어져요. 그래서 넣기 전에 UTC로 바꿔요.
+    """
+    return datetime(day.year, day.month, day.day, hour, minute, tzinfo=KST).astimezone(UTC)
+
+
+def near(position: tuple[float, float], meters: float) -> tuple[float, float]:
+    """지점에서 북쪽으로 meters만큼 떨어진 좌표예요. 위도 1도는 약 111km예요."""
+    return position[0] + meters / 111_000, position[1]
+
+
+def setup_park(client, db) -> dict:
+    """공원 승인 → 로봇 1대 배정 → 경로(지점 2개) 저장까지 해 두고, id들을 돌려줘요."""
+    park_id = int(choose(client)["id"])
+    db.add(Robot(id=1, name="로봇 1", serial_no="robot-1", park_id=park_id, assigned_at=datetime.now(UTC)))
+    db.commit()
+    response = client.put("/route?robotId=1", json=config())
+    assert response.status_code == 200, response.text
+
+    route_id = db.scalar(select(Route.id).where(Route.robot_id == 1, Route.is_active.is_(True)))
+    points = {p.name: p.id for p in db.scalars(select(PatrolPoint).where(PatrolPoint.park_id == park_id))}
+    return {"park_id": park_id, "robot_id": 1, "route_id": route_id, "points": points}
+
+
+def add_task(db, ctx: dict, started_at: datetime, *, task_type="patrol", result="completed") -> RobotTask:
+    """순찰(patrol) 또는 분리수거장 이동(station_move) 작업 하나. result=None이면 진행 중이에요."""
+    patrol = task_type == "patrol"
+    task = RobotTask(
+        park_id=ctx["park_id"],
+        robot_id=ctx["robot_id"],
+        task_type=task_type,
+        route_id=ctx["route_id"] if patrol else None,
+        trigger="schedule" if patrol else None,
+        started_at=started_at,
+        ended_at=started_at + timedelta(minutes=30) if result else None,
+        result=result,
+    )
+    db.add(task)
+    db.commit()
+    return task
+
+
+def add_detection(
+    db,
+    ctx: dict,
+    task: RobotTask,
+    at: datetime,
+    position: tuple[float, float] = GRASS,
+    *,
+    material="can",
+    result="collected",
+    reason=None,
+) -> Detection:
+    """탐지 하나. result는 'collected'(주움) / 'failed'(실패) / None(시도 안 함)이에요."""
+    detection = Detection(
+        park_id=ctx["park_id"],
+        robot_id=ctx["robot_id"],
+        task_id=task.id,
+        client_detection_id=uuid4(),
+        confidence=0.9,
+        material=material,
+        slam_x=0.0,
+        slam_y=0.0,
+        lat=position[0],
+        lng=position[1],
+        image_path="test/detection.jpg",
+        detected_at=at,
+        pickup_result=result,
+        pickup_fail_reason=reason,
+    )
+    db.add(detection)
+    db.commit()
+    return detection
+
+
+def add_point_record(db, task: RobotTask, point_id: int, at: datetime, *, seq=0, reason=None) -> RobotTaskPoint:
+    """순찰 중 지점 기록. reason이 있으면 건너뜀(skipped), 없으면 도착(arrived)이에요."""
+    record = RobotTaskPoint(
+        task_id=task.id,
+        seq=seq,
+        point_id=point_id,
+        result="skipped" if reason else "arrived",
+        reason=reason,
+        occurred_at=at,
+    )
+    db.add(record)
+    db.commit()
+    return record
+
+
+def add_error(
+    db, ctx: dict, task: RobotTask | None, at: datetime, *, code="path_blocked", action="returning", detail=None
+) -> RobotError:
+    """로봇 오류 하나."""
+    error = RobotError(
+        park_id=ctx["park_id"],
+        robot_id=ctx["robot_id"],
+        task_id=task.id if task else None,
+        code=code,
+        action=action,
+        slam_x=0.0,
+        slam_y=0.0,
+        lat=GRASS[0],
+        lng=GRASS[1],
+        detail=detail,
+        occurred_at=at,
+    )
+    db.add(error)
+    db.commit()
+    return error
+
+
+def get_report(client, day: date | str = DAY):
+    return client.get(f"/reports/{day}")
+
+
+# ---------- 테스트 (assert는 직접 채워요) ----------
+
+
+def test_empty_day(setup_client):
+    """기록이 하나도 없는 날."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    response = get_report(client)
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    assert body["date"] == "2026-11-30"
+    assert body["summary"] == "오늘은 순찰 기록이 없어요."
+    assert body["pickups"] == 0
+    assert body["pickSuccessRate"] == 0.0
+    assert body["patrols"] == 0
+    assert body["stationVisits"] == 0
+    # 0인 재질·시간대도 빠지지 않아야 화면 막대 자리가 고정돼요
+    assert body["byMaterial"] == [
+        {"material": "plastic", "count": 0},
+        {"material": "can", "count": 0},
+        {"material": "glass", "count": 0},
+        {"material": "general", "count": 0},
+    ]
+    assert len(body["hourly"]) == 12
+    assert body["hourly"][0] == {"range": "00–02", "count": 0}
+    assert body["hourly"][-1] == {"range": "22–24", "count": 0}
+    assert all(h["count"] == 0 for h in body["hourly"])
+    assert body["unresolved"] == []
+
+
+def test_mixed_day(setup_client):
+    """여러 기록이 섞인 날.
+
+    - 순찰 2번: 10:00 완료, 14:00 시작 못 함(missed)
+    - 분리수거장 이동 1번
+    - 탐지 4개 (10:30 캔 주움, 11:00 페트 주움, 11:30 유리 실패 '너무 무거움', 12:00 시도 안 함)
+    - 10:00 순찰에서 벤치 건너뜀 '사람이 많아요'
+    - 10:40 오류 path_blocked (detail '나뭇가지')
+    """
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    morning = add_task(db, ctx, kst(10))
+    add_task(db, ctx, kst(14), result="missed")
+    add_task(db, ctx, kst(12), task_type="station_move")
+    add_detection(db, ctx, morning, kst(10, 30), material="can")
+    add_detection(db, ctx, morning, kst(11), material="plastic")
+    add_detection(db, ctx, morning, kst(11, 30), material="glass", result="failed", reason="너무 무거움")
+    add_detection(db, ctx, morning, kst(12), result=None)
+    add_point_record(db, morning, ctx["points"]["벤치"], kst(10, 20), seq=1, reason="사람이 많아요")
+    add_error(db, ctx, morning, kst(10, 40), detail="나뭇가지")
+
+    response = get_report(client)
+    assert response.status_code == 200, response.text
+    body = response.json()
+
+    # 시도 안 한 12:00 탐지는 성공률 분모에서 빠져요 → 2 / (2 + 1)
+    assert body["pickups"] == 2
+    assert body["pickSuccessRate"] == 66.7
+    # 순찰은 시작 못 한(missed) 것도 세요. 분리수거장 이동은 따로 세요
+    assert body["patrols"] == 2
+    assert body["stationVisits"] == 1
+    # 재질·시간대는 주운 것만 세요
+    assert {m["material"]: m["count"] for m in body["byMaterial"]} == {
+        "plastic": 1,
+        "can": 1,
+        "glass": 0,
+        "general": 0,
+    }
+    hourly = {h["range"]: h["count"] for h in body["hourly"]}
+    assert hourly["10–12"] == 2
+    assert sum(hourly.values()) == 2
+    # 탐지 4개가 모두 잔디광장 위치라 가장 많은 지점은 4개예요 (지점별은 못 주운 것도 세요)
+    assert body["summary"] == (
+        "오늘은 2번 순찰하며 쓰레기 2개를 주웠어요(성공률 66.7%). "
+        "분리수거장에 1번 다녀왔어요. "
+        "잔디광장에서 쓰레기가 가장 많았어요(4개)."
+    )
+    assert body["unresolved"] == [
+        {"kind": "unpickable", "title": "줍지 못한 쓰레기 1개", "body": "11:30:00 유리 · 너무 무거움"},
+        {"kind": "robotError", "title": "로봇 오류 1번", "body": "10:40:00 길이 막힘 · 나뭇가지"},
+        {"kind": "missedPoint", "title": "돌지 못한 순찰 지점 1곳", "body": "10:20:00 벤치 · 사람이 많아요"},
+    ]
+
+
+def test_kst_day_boundary(setup_client):
+    """한국 날짜 경계.
+
+    - 11/30 23:30 (KST) 탐지 → 11/30 보고서에 들어가야 해요
+    - 12/1 00:00 (KST) 탐지 → 11/30에는 없고 12/1 보고서에 들어가야 해요
+    """
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(23))
+    add_detection(db, ctx, task, kst(23, 30))
+    add_detection(db, ctx, task, kst(0, day=date(2026, 12, 1)))
+
+    nov30 = get_report(client, DAY)
+    dec1 = get_report(client, date(2026, 12, 1))
+    assert nov30.status_code == 200, nov30.text
+    assert dec1.status_code == 200, dec1.text
+    nov30, dec1 = nov30.json(), dec1.json()
+
+    assert nov30["pickups"] == 1
+    assert {h["range"]: h["count"] for h in nov30["hourly"]}["22–24"] == 1
+    assert nov30["patrols"] == 1  # 11/30 23:00에 시작한 순찰
+    assert dec1["pickups"] == 1
+    assert {h["range"]: h["count"] for h in dec1["hourly"]}["00–02"] == 1
+    assert dec1["patrols"] == 0  # 순찰은 시작한 날(11/30)에만 세요
+
+
+def test_points_within_30m(setup_client):
+    """지점 배정 (API 응답에는 없어서 collect_day를 직접 불러요).
+
+    - 잔디광장에서 10m, 29m → 잔디광장 2개
+    - 벤치에서 20m → 벤치 1개
+    - 벤치에서 31m, 잔디광장에서 남쪽 100m → 어느 지점과도 30m 넘게 떨어져서 바깥 2개
+    """
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 10), near(GRASS, 10))
+    add_detection(db, ctx, task, kst(10, 15), near(GRASS, 29))
+    add_detection(db, ctx, task, kst(10, 20), near(BENCH, 20))
+    add_detection(db, ctx, task, kst(10, 25), near(BENCH, 31))
+    add_detection(db, ctx, task, kst(10, 30), near(GRASS, -100))
+
+    stats = collect_day(db, ctx["park_id"], DAY)
+
+    assert [(p["name"], p["count"]) for p in stats["by_point"]] == [("잔디광장", 2), ("벤치", 1)]
+    assert stats["outside_points"] == 2
+
+
+# ---------- 권한·입력 ----------
+
+
+def test_report_requires_approved_registration(setup_client):
+    """가입(공원 포함) 승인 전이면 로그인 확인 단계(services/auth.py)에서 403이에요."""
+    client, _ = setup_client
+
+    response = get_report(client)
+
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "registration_pending"
+
+
+def test_report_requires_park(setup_client):
+    """공원 없이 만들어진 관리자는 로그인 확인 단계에서 403이에요."""
+    client, _ = setup_client
+    token, _ = create_access_token(2)
+
+    response = client.get(f"/reports/{DAY}", headers={"Authorization": f"Bearer {token}"})
+
+    assert response.status_code == 403, response.text
+    assert response.json()["code"] == "registration_incomplete"
+
+
+def test_report_rejects_bad_date(setup_client):
+    """날짜 형식이 틀리면 422예요."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    assert get_report(client, "abc").status_code == 422
+    assert get_report(client, "2026-13-01").status_code == 422
+
+
+def test_report_requires_login(setup_client):
+    """토큰이 없으면 401이에요."""
+    client, _ = setup_client
+    client.headers.pop("Authorization")
+
+    response = get_report(client)
+
+    assert response.status_code == 401, response.text
