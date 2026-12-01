@@ -18,6 +18,7 @@ import wandb
 import yaml
 from ultralytics import YOLO
 
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CLASSES = ["general", "plastic", "can", "glass"]
@@ -60,30 +61,13 @@ def main() -> None:
                 if not directory.is_dir():
                     raise FileNotFoundError(directory)
                 for path in sorted(directory.iterdir()):
-                    if path.is_file() and path.suffix.lower() in (
-                        {".jpg", ".jpeg", ".png"} if kind == "images" else {".txt"}
-                    ):
-                        print(
-                            split,
-                            kind,
-                            path.name,
-                            path.stat().st_size,
-                            sep="\t",
-                            file=file,
-                        )
+                    if path.is_file() and path.suffix.lower() in ({".jpg", ".jpeg", ".png"} if kind == "images" else {".txt"}):
+                        print(split, kind, path.name, path.stat().st_size, sep="\t", file=file)
 
     # 학습 결과는 이 실험의 run/에 저장하고, 실행 시점의 Git 커밋도 기록한다.
-    train_args = {
-        **config,
-        "data": str(data),
-        "project": str(HERE),
-        "name": "run",
-        "exist_ok": False,
-    }
+    train_args = {**config, "data": str(data), "project": str(HERE), "name": "run", "exist_ok": False}
     try:
-        commit = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True
-        ).strip()
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     except (OSError, subprocess.CalledProcessError):
         commit = "unknown"
     run_config = {
@@ -104,30 +88,12 @@ def main() -> None:
         "train/args": train_args,
         "train/seed": config["seed"],
         "code/commit": commit,
-        "env/versions": {
-            "python": platform.python_version(),
-            "ultralytics": ultralytics.__version__,
-            "torch": torch.__version__,
-            "cuda": torch.version.cuda,
-        },
+        "env/versions": {"python": platform.python_version(), "ultralytics": ultralytics.__version__, "torch": torch.__version__, "cuda": torch.version.cuda},
         "eval/protocol_id": "taco-yolo-val-v2",
-        "eval/args": {
-            "split": "val",
-            "imgsz": config["imgsz"],
-            "conf": 0.001,
-            "nms_iou": 0.7,
-            "match_iou": "0.50:0.95",
-            "max_det": 300,
-        },
+        "eval/args": {"split": "val", "imgsz": config["imgsz"], "conf": 0.001, "nms_iou": 0.7, "match_iou": "0.50:0.95", "max_det": 300},
     }
 
-    with wandb.init(
-        project="jupjup",
-        name=HERE.name,
-        group=HERE.name.rsplit("__s", 1)[0],
-        config=run_config,
-        job_type="train",
-    ) as run:
+    with wandb.init(project="jupjup", name=HERE.name, group=HERE.name.rsplit("__s", 1)[0], config=run_config, job_type="train") as run:
         model = YOLO(str(weights))
         results_file = run_dir / "results.csv"
         # 중단된 학습도 results.csv에 기록된 에포크까지 W&B에 올린다.
@@ -137,18 +103,8 @@ def main() -> None:
             if results_file.is_file():
                 with results_file.open(newline="", encoding="utf-8") as file:
                     for row in csv.DictReader(file):
-                        values = {
-                            key.strip(): float(value)
-                            for key, value in row.items()
-                            if key not in {"epoch", "time"} and value
-                        }
-                        values.update(
-                            {
-                                alias: values[source]
-                                for source, alias in METRIC_NAMES.items()
-                                if source in values
-                            }
-                        )
+                        values = {key.strip(): float(value) for key, value in row.items() if key not in {"epoch", "time"} and value}
+                        values.update({alias: values[source] for source, alias in METRIC_NAMES.items() if source in values})
                         run.log({"epoch": int(row["epoch"]), **values})
 
         args_file = run_dir / "args.yaml"
@@ -159,42 +115,27 @@ def main() -> None:
         effective_args["lr0"] = float(model.trainer.args.lr0)
         effective_args["batch"] = int(model.trainer.batch_size)
         effective_file = run_dir / "effective_args.yaml"
-        effective_file.write_text(
-            yaml.safe_dump(effective_args, allow_unicode=True, sort_keys=False),
-            encoding="utf-8",
-        )
+        effective_file.write_text(yaml.safe_dump(effective_args, allow_unicode=True, sort_keys=False), encoding="utf-8")
         run.config.update({"train/args": effective_args}, allow_val_change=True)
         run.summary["train/optimizer"] = effective_args["optimizer"]
         run.summary["train/lr0"] = effective_args["lr0"]
 
         # best.pt를 별도로 불러와 TACO val의 최종 지표를 계산한다.
         evaluation = YOLO(str(best)).val(
-            data=str(data),
-            split="val",
-            imgsz=config["imgsz"],
-            conf=0.001,
-            iou=0.7,
-            max_det=300,
-            project=str(HERE),
-            name="eval",
-            exist_ok=False,
-            plots=True,
+            data=str(data), split="val", imgsz=config["imgsz"], conf=0.001, iou=0.7,
+            max_det=300, project=str(HERE), name="eval", exist_ok=False, plots=True,
         )
-        run.summary.update(
-            {
-                "eval/precision": float(evaluation.box.mp),
-                "eval/recall": float(evaluation.box.mr),
-                "eval/map50": float(evaluation.box.map50),
-                "eval/map50_95": float(evaluation.box.map),
-                "model/weights_mb": best.stat().st_size / 1_000_000,
-            }
-        )
+        run.summary.update({
+            "eval/precision": float(evaluation.box.mp),
+            "eval/recall": float(evaluation.box.mr),
+            "eval/map50": float(evaluation.box.map50),
+            "eval/map50_95": float(evaluation.box.map),
+            "model/weights_mb": best.stat().st_size / 1_000_000,
+        })
         per_class = wandb.Table(columns=["class", "ap50_95", "objects"])
         for class_id, ap in zip(evaluation.box.ap_class_index, evaluation.box.ap):
             class_id = int(class_id)
-            per_class.add_data(
-                CLASSES[class_id], float(ap), int(evaluation.nt_per_class[class_id])
-            )
+            per_class.add_data(CLASSES[class_id], float(ap), int(evaluation.nt_per_class[class_id]))
         run.log({"eval/per_class_ap": per_class})
 
         confusion = HERE / "eval" / "confusion_matrix.png"
@@ -202,25 +143,13 @@ def main() -> None:
             run.log({"eval/confusion_matrix_image": wandb.Image(str(confusion))})
         # 재현에 필요한 가중치·설정과 데이터 목록을 W&B 아티팩트로 묶는다.
         model_artifact = wandb.Artifact(f"model-{run.id}", type="model")
-        for path in (
-            best,
-            config_path,
-            args_file,
-            effective_file,
-            results_file,
-            confusion,
-        ):
+        for path in (best, config_path, args_file, effective_file, results_file, confusion):
             if path.is_file():
                 model_artifact.add_file(str(path))
         run.log_artifact(model_artifact, aliases=["best"])
 
         data_artifact = wandb.Artifact("data-taco_yolo-v2", type="dataset")
-        for path in (
-            data,
-            manifest,
-            data.parent / "classes.txt",
-            data.parent / "export_info.txt",
-        ):
+        for path in (data, manifest, data.parent / "classes.txt", data.parent / "export_info.txt"):
             data_artifact.add_file(str(path))
         run.log_artifact(data_artifact)
 
