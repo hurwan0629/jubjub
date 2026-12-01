@@ -26,7 +26,6 @@ DFINE_ROOT = ROOT / "members/hur-wan/models/D-FINE"
 sys.path.insert(0, str(DFINE_ROOT))
 from src.core import YAMLConfig
 
-
 CELL_W, CELL_H, HEADER_H = 480, 640, 32
 COLORS = ("#e53935", "#1e88e5", "#43a047", "#fb8c00")
 FONT = ImageFont.load_default(size=16)

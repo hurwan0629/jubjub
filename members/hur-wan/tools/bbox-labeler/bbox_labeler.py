@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 BBox Labeler - 사람이 직접 클래스와 bbox(사각형 박스)를 그리는 라벨링 프로그램.
 
@@ -248,7 +247,9 @@ def center_on(win, parent):
 # ---------------------------------------------------------------------------
 def _import_pillow():
     global Image, ImageOps, ImageTk
-    from PIL import Image as _Image, ImageOps as _ImageOps, ImageTk as _ImageTk
+    from PIL import Image as _Image
+    from PIL import ImageOps as _ImageOps
+    from PIL import ImageTk as _ImageTk
 
     Image, ImageOps, ImageTk = _Image, _ImageOps, _ImageTk
     Image.MAX_IMAGE_PIXELS = 400_000_000
@@ -462,10 +463,10 @@ def read_json(path):
 # ---------------------------------------------------------------------------
 # 라벨 데이터
 # ---------------------------------------------------------------------------
-class Box(object):
+class Box:
     """이미지 픽셀 좌표의 박스 (x1, y1) ~ (x2, y2)."""
 
-    __slots__ = ("cls", "x1", "y1", "x2", "y2")
+    __slots__ = ("cls", "x1", "x2", "y1", "y2")
 
     def __init__(self, cls, x1, y1, x2, y2):
         self.cls, self.x1, self.y1, self.x2, self.y2 = (
@@ -499,7 +500,7 @@ class Box(object):
         return x1 <= x <= x2 and y1 <= y <= y2
 
 
-class LabelRead(object):
+class LabelRead:
     def __init__(self, entries=None, source=None, bad=0, polygon=False):
         self.entries = entries or []  # [(cls, nx1, ny1, nx2, ny2)] 0~1 비율
         self.source = source  # "txt" | "coco" | None
@@ -548,7 +549,7 @@ class DatasetError(Exception):
     pass
 
 
-class Dataset(object):
+class Dataset:
     """데이터 폴더 하나 (images/, labels/, 클래스 파일, COCO 파일, 작업 상태)."""
 
     def __init__(self, root):
@@ -1937,7 +1938,7 @@ class HelpWindow(tk.Toplevel):
 # ---------------------------------------------------------------------------
 # 메인 화면
 # ---------------------------------------------------------------------------
-class App(object):
+class App:
     def __init__(self, root):
         self.root = root
         self.settings = load_settings()
@@ -3943,7 +3944,6 @@ class App(object):
         if self.space_down:
             self.space_down = False
             self.set_cursor("crosshair")
-        return None
 
     def on_key(self, e):
         if not self._key_allowed(e):
@@ -4091,6 +4091,6 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except Exception:  # noqa: BLE001
+    except Exception:
         log_error(traceback.format_exc())
         raise

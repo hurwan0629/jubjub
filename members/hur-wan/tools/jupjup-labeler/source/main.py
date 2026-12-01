@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """줍줍 라벨러 시작점.
 
 화면은 web/ 의 HTML·CSS·JS 로 그리고, 파일 읽기·쓰기는 api.py 가 맡습니다.
@@ -98,6 +97,7 @@ def main():
         return
 
     import webview
+
     from server import start_server
 
     api = Api()

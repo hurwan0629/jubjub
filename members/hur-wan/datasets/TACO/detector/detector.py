@@ -37,24 +37,23 @@ Usage:
 
 """
 
-import os
-import time
-import numpy as np
-import json
 import csv
+import json
+import os
 import random
-from imgaug import augmenters as iaa
+import time
 
-from dataset import Taco
-import model as modellib
-from model import MaskRCNN
-from config import Config
-import visualize
-import utils
 import matplotlib.pyplot as plt
-
-from pycocotools.cocoeval import COCOeval
+import model as modellib
+import numpy as np
+import utils
+import visualize
+from config import Config
+from dataset import Taco
+from imgaug import augmenters as iaa
+from model import MaskRCNN
 from pycocotools import mask as maskUtils
+from pycocotools.cocoeval import COCOeval
 
 # Root directory of the models
 ROOT_DIR = os.path.abspath("./models")
@@ -224,9 +223,7 @@ def evaluate_coco(model, dataset, coco, eval_type="bbox", limit=0, image_ids=Non
     cocoEval.summarize()
 
     print(
-        "Prediction time: {}. Average {}/image".format(
-            t_prediction, t_prediction / len(image_ids)
-        )
+        f"Prediction time: {t_prediction}. Average {t_prediction / len(image_ids)}/image"
     )
     print("Total time: ", time.time() - t_start)
 
@@ -454,7 +451,7 @@ if __name__ == "__main__":
 
     elif args.command == "evaluate":
         nr_eval_images = len(dataset_test.image_ids)
-        print("Running COCO evaluation on {} images.".format(nr_eval_images))
+        print(f"Running COCO evaluation on {nr_eval_images} images.")
         evaluate_coco(model, dataset_test, taco, "segm", limit=0)
 
         # Binary problem (litter/not litter)
@@ -466,4 +463,4 @@ if __name__ == "__main__":
     elif args.command == "test":
         test_dataset(model, dataset_test, len(dataset_test.image_ids))
     else:
-        print("'{}' is not recognized. Use 'train' or 'evaluate'".format(args.command))
+        print(f"'{args.command}' is not recognized. Use 'train' or 'evaluate'")

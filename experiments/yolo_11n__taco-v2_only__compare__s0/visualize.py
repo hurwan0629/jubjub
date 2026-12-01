@@ -14,7 +14,6 @@ import yaml
 from PIL import Image, ImageDraw, ImageFont
 from ultralytics import YOLO
 
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 DATASETS = {

@@ -11,19 +11,18 @@ Licensed under the MIT License (see LICENSE for details)
 Written by Waleed Abdulla
 """
 
-import sys
 import os
-import math
 import random
+import shutil
+import urllib.request
+import warnings
+
 import numpy as np
-import tensorflow as tf
 import scipy
 import skimage.color
 import skimage.io
 import skimage.transform
-import urllib.request
-import shutil
-import warnings
+import tensorflow as tf
 
 # from pycocotools.cocoeval import COCOeval
 from pycocotools import mask as maskUtils
@@ -243,7 +242,7 @@ def box_refinement(box, gt_box):
 ############################################################
 
 
-class Dataset(object):
+class Dataset:
     """The base class for dataset classes.
     To use it, create a new class that adds functions specific to the dataset
     you want to use. For example:
@@ -548,7 +547,7 @@ def resize_image(image, min_dim=None, max_dim=None, min_scale=None, mode="square
         image = image[y : y + min_dim, x : x + min_dim]
         window = (0, 0, min_dim, min_dim)
     else:
-        raise Exception("Mode {} not supported".format(mode))
+        raise Exception(f"Mode {mode} not supported")
     return image.astype(image_dtype), window, scale, padding, crop
 
 
@@ -1074,14 +1073,12 @@ def compute_ap_range(
             iou_threshold=iou_threshold,
         )
         if verbose:
-            print("AP @{:.2f}:\t {:.3f}".format(iou_threshold, ap))
+            print(f"AP @{iou_threshold:.2f}:\t {ap:.3f}")
         AP.append(ap)
     AP = np.array(AP).mean()
     if verbose:
         print(
-            "AP @{:.2f}-{:.2f}:\t {:.3f}".format(
-                iou_thresholds[0], iou_thresholds[-1], AP
-            )
+            f"AP @{iou_thresholds[0]:.2f}-{iou_thresholds[-1]:.2f}:\t {AP:.3f}"
         )
     return AP
 

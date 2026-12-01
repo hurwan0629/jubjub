@@ -1,10 +1,7 @@
-import os.path
-import json
 import argparse
-import numpy as np
-import random
-import datetime as dt
 import copy
+import json
+import random
 
 parser = argparse.ArgumentParser(description="User args")
 parser.add_argument("--dataset_dir", required=True, help="Path to dataset annotations")

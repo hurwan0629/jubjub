@@ -11,7 +11,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 HERE = Path(__file__).resolve().parent
 DFINE_ROOT = HERE.parents[1] / "members/hur-wan/models/D-FINE"
 CONFIG = DFINE_ROOT / "configs/dfine/custom/dfine_hgnetv2_n_custom.yml"

@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, time, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Detection, PatrolPoint, RobotTask, RobotTaskPoint
+from app.models import Detection, PatrolPoint, RobotError, RobotTask, RobotTaskPoint
 from app.services.parks import distance_meters
 
 KST = timezone(timedelta(hours=9))
@@ -30,7 +30,7 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
     rows = db.scalars(
         select(Detection).where(
             Detection.park_id == park_id, Detection.detected_at >= start, Detection.detected_at < end
-        )
+        ).order_by(Detection.detected_at)
     ).all()
 
     # 수거 성공/실패
@@ -89,11 +89,13 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
     # 건너뛴 지점들
     patrol_ids = [t.id for t in patrols]
     skipped_points = db.scalars(
-        select(RobotTaskPoint).where(
+        select(RobotTaskPoint)
+        .where(
             RobotTaskPoint.task_id.in_(patrol_ids),
             RobotTaskPoint.result == "skipped",
-            ).order_by(RobotTaskPoint.occurred_at)
-        ).all()
+        )
+        .order_by(RobotTaskPoint.occurred_at)
+    ).all()
     point_names = {p.id: p.name for p in points}
 
     skipped_points_info = [
@@ -106,7 +108,37 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
         for p in skipped_points
     ]
 
+    # 순찰 중 발생한 에러
+    errors = db.scalars(
+        select(RobotError)
+        .where(
+            RobotError.park_id == park_id,
+            RobotError.occurred_at >= start,
+            RobotError.occurred_at < end,
+        )
+        .order_by(RobotError.occurred_at)
+    ).all()
+    error_info = [
+        {
+            "code": e.code,
+            "action": e.action,
+            "detail": e.detail,
+            "time": e.occurred_at.astimezone(KST).strftime("%H:%M:%S"),
+        }
+        for e in errors
+    ]
 
+    # 못 주운 쓰레기
+    failed_pickups = [
+        {
+            "material": d.material,
+            "reason": d.pickup_fail_reason or "사유 없음",
+            "lat": d.lat,
+            "lng": d.lng,
+            "time": d.detected_at.astimezone(KST).strftime("%H:%M:%S"),
+        }
+        for d in failed
+    ]
 
     return {
         "pickups": len(collected),
@@ -120,4 +152,6 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
         "station_visits": len(station_moves),
         "patrol_results": by_result,
         "skipped_points": skipped_points_info,
+        "errors": error_info,
+        "failed_pickups": failed_pickups,
     }

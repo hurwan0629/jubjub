@@ -4,11 +4,12 @@ Images are saved exactly as served (original JPEG quality).
 Code written by Pedro F. Proenza, 2019
 """
 
-import os
 import argparse
 import json
-import requests
+import os
 import sys
+
+import requests
 
 parser = argparse.ArgumentParser(description="")
 parser.add_argument(

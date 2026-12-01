@@ -12,7 +12,6 @@ from pathlib import Path
 import yaml
 from ultralytics import YOLO
 
-
 HERE = Path(__file__).resolve().parent
 
 

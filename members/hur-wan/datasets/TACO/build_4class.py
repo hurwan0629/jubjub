@@ -13,7 +13,6 @@ from collections import Counter
 from pathlib import Path
 
 from PIL import Image, ImageOps
-
 from remap_to_4class import CLASS_MAP, NAMES
 
 HERE = Path(__file__).resolve().parent

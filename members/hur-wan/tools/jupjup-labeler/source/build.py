@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """줍줍 라벨러를 exe 한 개로 묶습니다.
 
     python build.py            # ../jupjup-labeler.exe 를 만듭니다
@@ -13,7 +12,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from core import APP_VERSION  # noqa: E402
+from core import APP_VERSION
 
 NAME = "jupjup-labeler"
 DIST = os.path.dirname(HERE)  # 결과 exe 는 source/ 의 한 단계 위(도구 폴더)에 놓입니다.

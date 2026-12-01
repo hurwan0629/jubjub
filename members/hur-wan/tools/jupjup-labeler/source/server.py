@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """127.0.0.1 전용 작은 HTTP 서버.
 
 - /app/...                          화면(HTML/CSS/JS/글꼴)
@@ -18,9 +17,8 @@ import urllib.parse
 from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from PIL import Image, ImageOps
-
 from core import BROWSER_EXTS
+from PIL import Image, ImageOps
 
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -39,7 +37,7 @@ CONTENT_TYPES = {
 THUMB_SIZE = 192
 
 
-class _Cache(object):
+class _Cache:
     def __init__(self, limit):
         self.limit, self.data, self.lock = limit, OrderedDict(), threading.Lock()
 

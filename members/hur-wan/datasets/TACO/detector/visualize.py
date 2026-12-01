@@ -7,19 +7,18 @@ Licensed under the MIT License (see LICENSE for details)
 Written by Waleed Abdulla
 """
 
-import os
-import sys
-import logging
-import random
-import itertools
 import colorsys
+import itertools
+import os
+import random
+import sys
 
-import numpy as np
-from skimage.measure import find_contours
-import matplotlib.pyplot as plt
-from matplotlib import patches, lines
-from matplotlib.patches import Polygon
 import IPython.display
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib import lines, patches
+from matplotlib.patches import Polygon
+from skimage.measure import find_contours
 
 # Root directory of the project
 ROOT_DIR = os.path.abspath("../")
@@ -27,7 +26,6 @@ ROOT_DIR = os.path.abspath("../")
 # Import Mask RCNN
 sys.path.append(ROOT_DIR)  # To find local version of the library
 import utils
-
 
 ############################################################
 #  Visualization
@@ -162,7 +160,7 @@ def display_instances(
             score = scores[i] if scores is not None else None
             label = class_names[class_id]
             x = random.randint(x1, (x1 + x2) // 2)
-            caption = "{} {:.3f}".format(label, score) if score else label
+            caption = f"{label} {score:.3f}" if score else label
         else:
             caption = captions[i]
         ax.text(x1, y1 + 8, caption, color="w", size=11, backgroundcolor="none")
@@ -270,9 +268,9 @@ def draw_rois(image, rois, refined_rois, mask, class_ids, class_names, limit=10)
 
     fig, ax = plt.subplots(1, figsize=(12, 12))
     if rois.shape[0] > limit:
-        plt.title("Showing {} random ROIs out of {}".format(len(ids), rois.shape[0]))
+        plt.title(f"Showing {len(ids)} random ROIs out of {rois.shape[0]}")
     else:
-        plt.title("{} ROIs".format(len(ids)))
+        plt.title(f"{len(ids)} ROIs")
 
     # Show area outside image boundaries.
     ax.set_ylim(image.shape[0] + 20, -20)
@@ -314,7 +312,7 @@ def draw_rois(image, rois, refined_rois, mask, class_ids, class_names, limit=10)
             ax.text(
                 rx1,
                 ry1 + 8,
-                "{}".format(label),
+                f"{label}",
                 color="w",
                 size=11,
                 backgroundcolor="none",
@@ -330,9 +328,7 @@ def draw_rois(image, rois, refined_rois, mask, class_ids, class_names, limit=10)
     print("Positive ROIs: ", class_ids[class_ids > 0].shape[0])
     print("Negative ROIs: ", class_ids[class_ids == 0].shape[0])
     print(
-        "Positive Ratio: {:.2f}".format(
-            class_ids[class_ids > 0].shape[0] / class_ids.shape[0]
-        )
+        f"Positive Ratio: {class_ids[class_ids > 0].shape[0] / class_ids.shape[0]:.2f}"
     )
 
 
@@ -354,7 +350,7 @@ def display_top_masks(image, mask, class_ids, class_names, limit=4):
     to_display = []
     titles = []
     to_display.append(image)
-    titles.append("H x W={}x{}".format(image.shape[0], image.shape[1]))
+    titles.append(f"H x W={image.shape[0]}x{image.shape[1]}")
     # Pick top prominent classes in this image
     unique_class_ids = np.unique(class_ids)
     mask_area = [
@@ -387,7 +383,7 @@ def plot_precision_recall(AP, precisions, recalls):
     """
     # Plot the Precision-Recall curve
     _, ax = plt.subplots(1)
-    ax.set_title("Precision-Recall Curve. AP@50 = {:.3f}".format(AP))
+    ax.set_title(f"Precision-Recall Curve. AP@50 = {AP:.3f}")
     ax.set_ylim(0, 1.1)
     ax.set_xlim(0, 1.1)
     _ = ax.plot(recalls, precisions)
@@ -412,7 +408,7 @@ def plot_overlaps(
     plt.yticks(
         np.arange(len(pred_class_ids)),
         [
-            "{} ({:.2f})".format(class_names[int(id)], pred_scores[i])
+            f"{class_names[int(id)]} ({pred_scores[i]:.2f})"
             for i, id in enumerate(pred_class_ids)
         ],
     )
@@ -437,7 +433,7 @@ def plot_overlaps(
         plt.text(
             j,
             i,
-            "{:.3f}\n{}".format(overlaps[i, j], text),
+            f"{overlaps[i, j]:.3f}\n{text}",
             horizontalalignment="center",
             verticalalignment="center",
             fontsize=9,
@@ -587,7 +583,7 @@ def display_table(table):
     for row in table:
         row_html = ""
         for col in row:
-            row_html += "<td>{:40}</td>".format(str(col))
+            row_html += f"<td>{col!s:40}</td>"
         html += "<tr>" + row_html + "</tr>"
     html = "<table>" + html + "</table>"
     IPython.display.display(IPython.display.HTML(html))
@@ -615,9 +611,9 @@ def display_weight_stats(model):
                 [
                     weight_name + alert,
                     str(w.shape),
-                    "{:+9.4f}".format(w.min()),
-                    "{:+10.4f}".format(w.max()),
-                    "{:+9.4f}".format(w.std()),
+                    f"{w.min():+9.4f}",
+                    f"{w.max():+10.4f}",
+                    f"{w.std():+9.4f}",
                 ]
             )
     display_table(table)

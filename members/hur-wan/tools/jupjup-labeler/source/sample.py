@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """'예제로 체험하기'용 샘플 데이터 폴더를 만듭니다.
 
 공원 잔디 위에 페트병·캔·종이·포장재가 떨어진 그림을 그려서 images/ 에 저장하고,
@@ -9,9 +8,8 @@ import math
 import os
 import random
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter
-
 from core import atomic_write_text, unique_path
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 SS = 2  # 안티에일리어싱용 슈퍼샘플링 배율
 W, H = 1280, 960

@@ -12,7 +12,6 @@ from pathlib import Path
 
 from PIL import Image
 
-
 HERE = Path(__file__).resolve().parent
 SOURCE = next((HERE / "inside_classifier").glob("*/01-1.*"))
 DATA = Path(__file__).resolve().parents[4] / "data"

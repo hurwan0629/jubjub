@@ -13,26 +13,26 @@ CHANGES:
 - Return RPN score
 """
 
-import os
-import random
 import datetime
-import re
-import math
 import logging
-from collections import OrderedDict
+import math
 import multiprocessing
-import numpy as np
-import skimage.transform
-import tensorflow as tf
-import keras
-import keras.backend as K
-import keras.layers as KL
-import keras.engine as KE
-import keras.models as KM
-import utils
+import os
+import re
+from collections import OrderedDict
 
 # Requires TensorFlow 1.3+ and Keras 2.0.8+.
 from distutils.version import LooseVersion
+
+import keras
+import keras.backend as K
+import keras.engine as KE
+import keras.layers as KL
+import keras.models as KM
+import numpy as np
+import skimage.transform
+import tensorflow as tf
+import utils
 
 assert LooseVersion(tf.__version__) >= LooseVersion("1.3")
 assert LooseVersion(keras.__version__) >= LooseVersion("2.0.8")
@@ -320,7 +320,7 @@ class ProposalLayer(KE.Layer):
     """
 
     def __init__(self, proposal_count, nms_threshold, config=None, **kwargs):
-        super(ProposalLayer, self).__init__(**kwargs)
+        super().__init__(**kwargs)
         self.config = config
         self.proposal_count = proposal_count
         self.nms_threshold = nms_threshold
@@ -433,7 +433,7 @@ class PyramidROIAlign(KE.Layer):
     """
 
     def __init__(self, pool_shape, **kwargs):
-        super(PyramidROIAlign, self).__init__(**kwargs)
+        super().__init__(**kwargs)
         self.pool_shape = tuple(pool_shape)
 
     def call(self, inputs):
@@ -739,7 +739,7 @@ class DetectionTargetLayer(KE.Layer):
     """
 
     def __init__(self, config, **kwargs):
-        super(DetectionTargetLayer, self).__init__(**kwargs)
+        super().__init__(**kwargs)
         self.config = config
 
     def call(self, inputs):
@@ -924,7 +924,7 @@ class DetectionLayer(KE.Layer):
     """
 
     def __init__(self, config=None, **kwargs):
-        super(DetectionLayer, self).__init__(**kwargs)
+        super().__init__(**kwargs)
         self.config = config
 
     def call(self, inputs):
@@ -1551,11 +1551,9 @@ def build_detection_targets(rpn_rois, gt_class_ids, gt_boxes, gt_masks, config):
            to bbox boundaries and resized to neural network output size.
     """
     assert rpn_rois.shape[0] > 0
-    assert gt_class_ids.dtype == np.int32, "Expected int but got {}".format(
-        gt_class_ids.dtype
-    )
-    assert gt_boxes.dtype == np.int32, "Expected int but got {}".format(gt_boxes.dtype)
-    assert gt_masks.dtype == np.bool_, "Expected bool but got {}".format(gt_masks.dtype)
+    assert gt_class_ids.dtype == np.int32, f"Expected int but got {gt_class_ids.dtype}"
+    assert gt_boxes.dtype == np.int32, f"Expected int but got {gt_boxes.dtype}"
+    assert gt_masks.dtype == np.bool_, f"Expected bool but got {gt_masks.dtype}"
 
     # It's common to add GT Boxes to ROIs but we don't do that here because
     # according to XinLei Chen's paper, it doesn't help.
@@ -1627,9 +1625,7 @@ def build_detection_targets(rpn_rois, gt_class_ids, gt_boxes, gt_masks, config):
             keep_extra_ids = np.random.choice(keep_bg_ids, remaining, replace=True)
             keep = np.concatenate([keep, keep_extra_ids])
     assert keep.shape[0] == config.TRAIN_ROIS_PER_IMAGE, (
-        "keep doesn't match ROI batch size {}, {}".format(
-            keep.shape[0], config.TRAIN_ROIS_PER_IMAGE
-        )
+        f"keep doesn't match ROI batch size {keep.shape[0]}, {config.TRAIN_ROIS_PER_IMAGE}"
     )
 
     # Reset the gt boxes assigned to BG ROIs.
@@ -2087,7 +2083,7 @@ def data_generator(
         except:
             # Log it and skip the image
             logging.exception(
-                "Error processing image {}".format(dataset.image_info[image_id])
+                f"Error processing image {dataset.image_info[image_id]}"
             )
             error_count += 1
             if error_count > 5:
@@ -2668,12 +2664,12 @@ class MaskRCNN:
             self.epoch = 0
             now = datetime.datetime.now()
             self.log_dir = os.path.join(
-                self.model_dir, "{}{:%Y%m%dT%H%M}".format(self.config.NAME.lower(), now)
+                self.model_dir, f"{self.config.NAME.lower()}{now:%Y%m%dT%H%M}"
             )
 
         # Path to save after each epoch. Include placeholders that get filled by Keras.
         self.checkpoint_path = os.path.join(
-            self.log_dir, "mask_rcnn_{}_*epoch*.h5".format(self.config.NAME.lower())
+            self.log_dir, f"mask_rcnn_{self.config.NAME.lower()}_*epoch*.h5"
         )
         self.checkpoint_path = self.checkpoint_path.replace("*epoch*", "{epoch:04d}")
 
@@ -2726,7 +2722,7 @@ class MaskRCNN:
             # All layers
             "all": ".*",
         }
-        if layers in layer_regex.keys():
+        if layers in layer_regex:
             layers = layer_regex[layers]
 
         # Data generators
@@ -2755,15 +2751,15 @@ class MaskRCNN:
         ]
 
         # Train
-        log("\nStarting at epoch {}. LR={}\n".format(self.epoch, learning_rate))
-        log("Checkpoint Path: {}".format(self.checkpoint_path))
+        log(f"\nStarting at epoch {self.epoch}. LR={learning_rate}\n")
+        log(f"Checkpoint Path: {self.checkpoint_path}")
         self.set_trainable(layers)
         self.compile(learning_rate, self.config.LEARNING_MOMENTUM)
 
         # Work-around for Windows: Keras fails on Windows when using
         # multiprocessing workers. See discussion here:
         # https://github.com/matterport/Mask_RCNN/issues/13#issuecomment-353124009
-        if os.name is "nt":
+        if os.name == "nt":
             workers = 0
         else:
             workers = multiprocessing.cpu_count()
@@ -2917,7 +2913,7 @@ class MaskRCNN:
         )
 
         if verbose:
-            log("Processing {} images".format(len(images)))
+            log(f"Processing {len(images)} images")
             for image in images:
                 log("image", image)
 
@@ -2994,7 +2990,7 @@ class MaskRCNN:
         )
 
         if verbose:
-            log("Processing {} images".format(len(molded_images)))
+            log(f"Processing {len(molded_images)} images")
             for image in molded_images:
                 log("image", image)
 
@@ -3027,7 +3023,7 @@ class MaskRCNN:
                     detections[i],
                     mrcnn_mask[i],
                     image.shape,
-                    molded_images[i].shape,
+                    image.shape,
                     window,
                 )
             )

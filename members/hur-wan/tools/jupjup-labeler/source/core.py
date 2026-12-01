@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """데이터 폴더(images/labels/클래스 파일/COCO) 읽기·쓰기와 YOLO/COCO 내보내기.
 
 BBox Labeler(이전 버전)와 같은 규격·같은 상태 파일(.bbox_labeler/state.json)을 써서
@@ -286,7 +285,7 @@ def yolo_lines(entries, nc=None):
     return lines, skipped
 
 
-class Dataset(object):
+class Dataset:
     """데이터 폴더 하나."""
 
     def __init__(self, root):

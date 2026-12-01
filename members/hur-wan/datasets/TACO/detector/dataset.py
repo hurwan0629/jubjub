@@ -4,14 +4,13 @@ Author: Pedro F. Proenza
 
 """
 
-import os
-import json
-import numpy as np
 import copy
+import json
+import os
+
+import numpy as np
 import utils
-
-from PIL import Image, ExifTags
-
+from PIL import Image
 from pycocotools.coco import COCO
 
 
@@ -237,7 +236,7 @@ class Taco(utils.Dataset):
             return mask, class_ids
         else:
             # Call super class to return an empty mask
-            return super(Taco, self).load_mask(image_id)
+            return super().load_mask(image_id)
 
     def replace_dataset_classes(self, dataset, class_map):
         """Replaces classes of dataset based on a dictionary"""

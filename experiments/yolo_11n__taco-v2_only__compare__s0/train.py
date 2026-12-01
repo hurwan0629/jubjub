@@ -18,7 +18,6 @@ import wandb
 import yaml
 from ultralytics import YOLO
 
-
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 CLASSES = ["general", "plastic", "can", "glass"]

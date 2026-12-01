@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """화면(JavaScript)에서 window.pywebview.api.<이름>(...) 으로 부르는 기능들.
 
 pywebview 는 호출마다 별도 스레드에서 실행하므로, 데이터 폴더를 건드리는 부분은 잠금(lock)으로 감쌉니다.
@@ -91,7 +90,7 @@ def _guard(fn):
     return wrapper
 
 
-class Api(object):
+class Api:
     def __init__(self):
         self._window = None
         self._server = None
