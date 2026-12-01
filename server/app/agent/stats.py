@@ -86,14 +86,26 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
     result_counter = Counter(results)
     by_result = {r: result_counter[r] for r in PATROL_RESULTS}
 
-    # # 건너뛴 지점들
-    # patrol_ids = [t.id for t in patrols]
-    # skipped_points = db.scalars(
-    #     select(PatrolPoint).where(
-    #         RobotTaskPoint.patrol_id.in_(patrol_ids),
-    #         ),
-    #     )
-    # ).all()
+    # 건너뛴 지점들
+    patrol_ids = [t.id for t in patrols]
+    skipped_points = db.scalars(
+        select(RobotTaskPoint).where(
+            RobotTaskPoint.task_id.in_(patrol_ids),
+            RobotTaskPoint.result == "skipped",
+            ).order_by(RobotTaskPoint.occurred_at)
+        ).all()
+    point_names = {p.id: p.name for p in points}
+
+    skipped_points_info = [
+        {
+            "point_id": p.point_id,
+            "name": point_names.get(p.point_id, "삭제된 지점"),
+            "reason": p.reason,
+            "time": p.occurred_at.astimezone(KST).strftime("%H:%M:%S"),
+        }
+        for p in skipped_points
+    ]
+
 
 
     return {
@@ -107,4 +119,5 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
         "patrols": len(patrols),
         "station_visits": len(station_moves),
         "patrol_results": by_result,
+        "skipped_points": skipped_points_info,
     }
