@@ -1,5 +1,6 @@
 from datetime import date
 
+
 MATERIAL_LABELS = {"plastic": "페트", "can": "캔", "glass": "유리", "general": "일반"}
 ERROR_LABELS = {
     "path_blocked": "길이 막힘",
@@ -9,6 +10,9 @@ ERROR_LABELS = {
     "device_failure": "장치 고장",
 }
 
+# class ReportText(BaseModel):
+#     summary: str             # 하루 요약 2~3문장
+#     check_points: list[str]  # 관리자가 확인할 것 (0~3개)
 
 def template_summary(stats: dict) -> str:
     """그날 숫자로 한두 문장 요약을 만들어요. LLM이 없거나 실패해도 이 문장을 써요."""
@@ -86,7 +90,7 @@ def build_unresolved(stats: dict) -> list[dict]:
     return cards
 
 
-def build_daily_report(stats: dict, day: date, summary: str | None = None) -> dict:
+def build_daily_report(stats: dict, day: date, summary:str | None = None) -> dict:
     """collect_day 결과를 앱 DailyReport 모양(snake_case)으로 바꿔요. camelCase는 스키마에서 바꿔요."""
     return {
         "date": day.isoformat(),
@@ -99,3 +103,9 @@ def build_daily_report(stats: dict, day: date, summary: str | None = None) -> di
         "hourly": stats["hourly"],
         "unresolved": build_unresolved(stats),
     }
+
+def llm_report_text(stats: dict) -> ReportText | None:
+    # ask_json 호출 → None이면 None
+    # 숫자 검사 실패 → None
+    # 통과 → ReportText
+    pass

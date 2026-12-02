@@ -46,8 +46,9 @@ class Settings(BaseSettings):
     photo_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1, le=20 * 1024 * 1024)
 
     # 운영 에이전트 LLM
-    llm_api_key: str = ""
+    llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
+    llm_timeout_seconds: float = Field(default=20, gt=0, le=60)
 
     # Expo 푸시. 실제 발송은 운영 설정에서 명시적으로 켜요.
     expo_push_enabled: bool = False
