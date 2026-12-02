@@ -3151,7 +3151,12 @@ DELETE /push-tokens
 
 ### GET /reports/{date}
 
-기능: 로그인한 manager의 승인된 공원에서 그날(한국 시간 0시~다음 날 0시) 기록을 모아 숫자와 요약 문장으로 돌려줍니다. 탐지(detections)·작업(robot_tasks)·지점 기록(robot_task_points)·오류(robot_errors)를 요청 시점에 집계합니다. 요약 문장은 템플릿으로 만들며 LLM 요약은 아직 연결하지 않았습니다. daily_reports 테이블(마이그레이션 20261201_0016)은 생성만 했고 이 API는 아직 저장·조회에 쓰지 않습니다.
+기능: 로그인한 manager의 승인된 공원에서 그날(한국 시간 0시~다음 날 0시) 기록을 모아 숫자와 요약 문장으로 돌려줍니다. 탐지(detections)·작업(robot_tasks)·지점 기록(robot_task_points)·오류(robot_errors)를 요청 시점에 집계합니다. 요약 문장은 템플릿으로 만들며 LLM 요약은 아직 연결하지 않았습니다.
+
+저장 규칙 (daily_reports):
+- 미래 날짜(한국 날짜 기준 오늘 이후): 400 report_date_in_future.
+- 오늘: 매번 집계하고 저장하지 않습니다. 기록이 계속 쌓이는 중이기 때문입니다.
+- 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. source는 template입니다.
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3202,7 +3207,7 @@ GET /reports/2026-11-30
 - patrols: 그날 시작한 순찰(task_type patrol) 수. 완료·중지·중단·시작 못 함(missed)·진행 중을 모두 셉니다. stationVisits는 분리수거장 이동(station_move) 수입니다.
 - unresolved: 못 주운 쓰레기·로봇 오류·건너뛴 순찰 지점이 있을 때만 종류별 카드 1개. body는 첫 기록이며 나머지는 "외 N개"로 줄입니다.
 
-주요 업무 오류: 가입·공원 승인 전 계정은 공통 인증 단계에서 403 registration_pending·registration_incomplete. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+주요 업무 오류: 400 report_date_in_future, 503 report_unavailable(보고서 저장 실패). 가입·공원 승인 전 계정은 공통 인증 단계에서 403 registration_pending·registration_incomplete. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
 
 ## 4. 공통 데이터 계약 — 모든 요청·응답 필드
 
@@ -3737,6 +3742,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 
 | HTTP | code | 발생 조건·안내 |
 | --- | --- | --- |
+| 400 | report_date_in_future | 아직 오지 않은 날의 보고는 볼 수 없어요 |
 | 401 | invalid_credentials | 아이디 또는 비밀번호를 확인해 주세요 |
 | 401 | invalid_token | 로그인이 필요하거나 인증이 만료됐어요. 다시 로그인해 주세요 |
 | 403 | manager_required | 하위관리자 계정으로 공원을 신청해 주세요 |
@@ -3808,6 +3814,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 503 | photo_storage_not_configured | R2 사진 저장소 설정을 확인해 주세요 |
 | 503 | photo_storage_unavailable | 사진 주소를 만들지 못했어요 |
 | 503 | registration_unavailable | 재신청을 저장하지 못했어요. 다시 시도해 주세요 |
+| 503 | report_unavailable | 보고서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요 |
 
 공통 인증: 401 invalid_token(누락·만료·변조·잘못된 용도), 403 registration_pending/rejected/incomplete(가입 승인 상태), 403 manager_required 또는 super_admin_required(역할), 503 auth_not_configured(JWT 설정). 순찰·운영·승인 서비스의 DB 오류는 503 patrol_unavailable, DB 유일 제약 등의 저장 충돌은 409 settings_conflict로 변환될 수 있습니다. 네트워크 연결 실패의 status=0/network_error는 앱·웹 클라이언트 자체 오류로 HTTP 응답 코드가 아닙니다.
 
@@ -3831,7 +3838,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 구현된 HTTP API | 위에 전부 작성한 57개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
 | 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. agent_runs, agent_steps 테이블과 해당 서버 사용 코드도 제거됨. |
-| 일일 보고 | GET /reports/{date}는 요청 시 집계(템플릿 요약). daily_reports 테이블은 마이그레이션 20261201_0016으로 다시 생성했고, 저장·재사용과 LLM 요약은 별도 구현 예정입니다. |
+| 일일 보고 | GET /reports/{date}는 요청 시 집계(템플릿 요약). 지난 날 보고서는 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 저장된 문장을 재사용합니다. LLM 요약과 매일 자동 생성은 별도 구현 예정입니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
