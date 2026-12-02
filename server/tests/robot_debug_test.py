@@ -76,3 +76,63 @@ def test_debug_frame_and_ownership(setup_client, monkeypatch):
             RobotMessageReceipt.message_id == frame["message_id"]
         )) is None
     assert client.get(path).json()["frame"] is None
+
+
+def test_slam_debug_patrol_without_anchors(setup_client, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.models import Park, RobotTask, RobotTaskPoint, Route, RoutePoint
+
+    client, db = setup_client
+    robot = prepare(client, db)
+    robot_id = robot.id
+    park = db.get(Park, robot.park_id)
+    park.anchor_points = []
+    db.commit()
+    settings = get_settings()
+    monkeypatch.setattr(settings, "robot_debug_enabled", True)
+    monkeypatch.setattr(settings, "robot_debug_control_enabled", False)
+    token, _ = create_access_token(10)
+    headers = {"Authorization": f"Bearer {token}"}
+    path = f"/debug/robots/{robot_id}/patrol"
+    assert client.get(path + "/plan", headers=headers).status_code == 404
+    monkeypatch.setattr(settings, "robot_debug_control_enabled", True)
+    assert client.get(path + "/plan").status_code == 403
+    with client.websocket_connect(
+        "/ws/robots", headers={"X-Robot-Id": str(robot_id), "Authorization": "Bearer robot-test-token"}
+    ) as ws:
+        ws.send_json(message("hello", {
+            "state": "idle", "position": {"x": 1, "y": 2, "yaw": 0},
+            "battery_voltage": 12, "pending_count": 0,
+        }))
+        assert ws.receive_json()["data"]["result"] == "ok"
+        response = client.get(path + "/plan", headers=headers)
+        assert response.status_code == 200, response.text
+        plan = response.json()
+        points = [{"seq": 0, "x": 1.5, "y": 2.0}, {"seq": 1, "x": 7.0, "y": 3.0}]
+        body = {"routeId": plan["routeId"], "home": {"x": 7.0, "y": 2.0}, "points": points}
+        bad = {**body, "points": [points[0], points[0]]}
+        assert client.post(path + "/start", headers=headers, json=bad).status_code == 422
+        with ThreadPoolExecutor() as executor:
+            future = executor.submit(client.post, path + "/start", headers=headers, json=body)
+            command = ws.receive_json()
+            assert command["type"] == "patrol_start"
+            assert command["data"]["home"] == body["home"]
+            assert command["data"]["points"] == points
+            reply = message("ack", {"result": "accepted"})
+            reply["request_id"] = command["message_id"]
+            ws.send_json(reply)
+            response = future.result(timeout=10)
+        assert response.status_code == 200, response.text
+        assert response.json()["accepted"] is True
+        task_id = command["data"]["patrol_id"]
+        task = db.get(RobotTask, task_id)
+        assert task.route_id != int(plan["routeId"])
+        assert db.get(Route, task.route_id).is_active is False
+        assert list(db.scalars(select(RoutePoint.seq).where(RoutePoint.route_id == task.route_id).order_by(RoutePoint.seq))) == [0, 1]
+        for point in points:
+            ws.send_json(message("point_arrived", {"patrol_id": task_id, "seq": point["seq"], "result": "arrived"}))
+            assert ws.receive_json()["data"]["result"] == "ok"
+        ws.send_json(message("patrol_end", {"patrol_id": task_id, "result": "completed"}))
+        assert ws.receive_json()["data"]["result"] == "ok"
+        assert len(list(db.scalars(select(RobotTaskPoint).where(RobotTaskPoint.task_id == task_id)))) == 2

@@ -11,6 +11,7 @@ setup(
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
+        ("share/" + package_name + "/config", glob("config/*.yaml")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -23,6 +24,7 @@ setup(
             "trash_detector = jubjub_robot.trash_detector:main",
             "trash_tracker = jubjub_robot.trash_tracker:main",
             "client = jubjub_robot.main:cli",
+            "lidar_watchdog = jubjub_robot.lidar_watchdog:main",
         ],
     },
 )

@@ -2,7 +2,7 @@
   "expo": {
     "name": "jubjub",
     "slug": "jubjub",
-    "owner": "baesungwook",
+    "owner": "hurwan0629",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -38,7 +38,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "e51576fe-45e5-44be-85e9-a30979c0f799"
+        "projectId": "91512724-b5b3-4769-8f44-d3898a2f718e"
       }
     }
   }
