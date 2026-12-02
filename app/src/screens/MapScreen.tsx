@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { LatLng, MapDetection, SavedRobotRoute, SavedRouteMap } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
 import type { ParkMapHandle, ParkMapMarker } from '@/components';
+import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
 import { useSavedRouteMap } from '@/hooks/useMap';
 import { selectRobot } from '@/hooks/useSelectedRobot';
 import { icons } from '@/icons';
@@ -18,6 +19,7 @@ import { colors, layout, radius, softShadow, space } from '@/theme';
 import { formatTime } from '@/utils/date';
 import { distanceMeters } from '@/utils/geo';
 
+import { ClassroomMapScreen } from './map/ClassroomMapScreen';
 import { MapSheet } from './map/MapSheet';
 import type { MapSelection } from './map/MapSheet';
 
@@ -124,7 +126,21 @@ const LEGEND = [
 
 type Props = CompositeScreenProps<BottomTabScreenProps<TabParams, 'Map'>, NativeStackScreenProps<RootParams>>;
 
-export function MapScreen({ navigation }: Props) {
+export function MapScreen(props: Props) {
+  const park = useClassroomDemoPark();
+  return park ? (
+    <ClassroomMapScreen
+      key={`${park.id}:${park.catalogId}`}
+      park={park}
+      onBack={() => props.navigation.navigate('Home')}
+      onEditRoute={() => props.navigation.navigate('RouteEdit')}
+    />
+  ) : (
+    <OutdoorMapScreen {...props} />
+  );
+}
+
+function OutdoorMapScreen({ navigation }: Props) {
   const [layer, setLayer] = useState<'live' | 'heat'>('live');
   const { data, error, reload } = useSavedRouteMap();
   const map = useRef<ParkMapHandle>(null);

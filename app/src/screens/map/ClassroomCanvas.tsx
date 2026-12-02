@@ -1,0 +1,183 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, StyleSheet, View } from 'react-native';
+import Svg, { Circle, G, Image as SvgImage, Line, Text as SvgText } from 'react-native-svg';
+
+import type { AssignedRobot, LatLng, ParkBounds } from '@/api/types';
+import { classroomDemo as map } from '@/config/classroomDemo';
+import { colors } from '@/theme';
+import { geoToCanvas, isRobotFresh } from '@/utils/classroomCoordinates';
+import type { ReferenceTarget } from '@/utils/classroomCoordinates';
+import { registeredImageTiles } from '@/utils/classroomImageRegistration';
+import { distanceMeters } from '@/utils/geo';
+type Props = {
+  bounds: ParkBounds;
+  robots: AssignedRobot[];
+  selectedRobotId?: string;
+  markers: ReferenceTarget[];
+  detections?: { id: string; position: LatLng }[];
+  now: number;
+};
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+const AnimatedLine = Animated.createAnimatedComponent(Line);
+const AnimatedText = Animated.createAnimatedComponent(SvgText);
+const unit = map.width / 234;
+const imageTiles = registeredImageTiles(map.imageRegistration);
+function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: ParkBounds; now: number }) {
+  const position = useMemo(() => ({ latitude: robot.lat!, longitude: robot.lng! }), [robot.lat, robot.lng]);
+  const point = geoToCanvas(bounds, map, position);
+  const [x] = useState(() => new Animated.Value(point.x));
+  const [y] = useState(() => new Animated.Value(point.y));
+  const previous = useRef(position);
+  const fresh = isRobotFresh(robot, now);
+  useEffect(() => {
+    const animate = fresh && distanceMeters(previous.current, position) <= 2;
+    previous.current = position;
+    if (!animate) {
+      x.setValue(point.x);
+      y.setValue(point.y);
+      return;
+    }
+    const animation = Animated.parallel([
+      Animated.timing(x, { toValue: point.x, duration: map.animationMs, useNativeDriver: false }),
+      Animated.timing(y, { toValue: point.y, duration: map.animationMs, useNativeDriver: false }),
+    ]);
+    animation.start();
+    return () => animation.stop();
+  }, [point.x, point.y, position, fresh, x, y]);
+  const color = fresh ? colors.brandText : colors.textDisabled;
+  return (
+    <G>
+      <AnimatedCircle cx={x} cy={y} r={4 * unit} fill={color} stroke={colors.card} strokeWidth={unit} />
+      {robot.slamYaw != null && (
+        <AnimatedLine
+          x1={x}
+          y1={y}
+          x2={Animated.add(x, Math.cos(robot.slamYaw) * 8 * unit)}
+          y2={Animated.add(y, -Math.sin(robot.slamYaw) * 8 * unit)}
+          stroke={color}
+          strokeWidth={1.5 * unit}
+        />
+      )}
+      <AnimatedText x={Animated.add(x, 6 * unit)} y={Animated.add(y, -6 * unit)} fontSize={5 * unit} fill={color}>
+        {robot.name}
+      </AnimatedText>
+    </G>
+  );
+}
+export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, detections = [], now }: Props) {
+  const start = { x: map.width * map.startRatio.fx, y: map.height * map.startRatio.fy };
+  const pixels = markers.map((marker) => ({ ...marker, pixel: geoToCanvas(bounds, map, marker.position) }));
+  return (
+    <View style={s.root}>
+      <Svg
+        style={s.overlay}
+        width="100%"
+        height="100%"
+        preserveAspectRatio="xMidYMid meet"
+        viewBox={`0 0 ${map.width} ${map.height}`}
+        accessibilityLabel="Classroom map"
+      >
+        {imageTiles.map((tile) => (
+          <Svg
+            key={tile.id}
+            x={tile.x}
+            y={tile.y}
+            width={tile.width + 2}
+            height={tile.height + 2}
+            viewBox={`${tile.sx} ${tile.sy} ${tile.sw + (2 * tile.sw) / tile.width} ${tile.sh + (2 * tile.sh) / tile.height}`}
+            preserveAspectRatio="none"
+            style={{ overflow: 'hidden' }}
+          >
+            <SvgImage
+              href={map.floorplanImage}
+              width={map.imageRegistration.width}
+              height={map.imageRegistration.height}
+              preserveAspectRatio="none"
+            />
+          </Svg>
+        ))}
+        {pixels
+          .filter((marker) => marker.pixel.inside)
+          .map((marker, index) => (
+            <G key={marker.id}>
+              <Circle
+                cx={marker.pixel.x}
+                cy={marker.pixel.y}
+                r={3.8 * unit}
+                fill={marker.kind === 'station' ? colors.done : colors.card}
+                stroke={colors.brandText}
+                strokeWidth={unit}
+              />
+              <SvgText
+                x={marker.pixel.x}
+                y={marker.pixel.y + 1.6 * unit}
+                textAnchor="middle"
+                fontSize={4.5 * unit}
+                fill={marker.kind === 'station' ? colors.card : colors.brandText}
+              >
+                {marker.kind === 'station' ? 'S' : index}
+              </SvgText>
+              <SvgText
+                x={marker.pixel.x + 5 * unit}
+                y={marker.pixel.y + 6 * unit}
+                fontSize={4.5 * unit}
+                fill={colors.text}
+              >
+                {marker.name}
+              </SvgText>
+            </G>
+          ))}
+        {detections.map((item) => {
+          const p = geoToCanvas(bounds, map, item.position);
+          return p.inside ? (
+            <Circle
+              key={item.id}
+              cx={p.x}
+              cy={p.y}
+              r={2.5 * unit}
+              fill={colors.error}
+              stroke={colors.card}
+              strokeWidth={unit}
+            />
+          ) : null;
+        })}
+        <G id="slam-start-point">
+          <Circle
+            cx={start.x}
+            cy={start.y}
+            r={2.4 * unit}
+            fill={colors.card}
+            stroke={colors.error}
+            strokeWidth={1.5 * unit}
+          />
+          <Circle cx={start.x} cy={start.y} r={1.5 * unit} fill={colors.error} />
+          <SvgText
+            x={start.x + 7 * unit}
+            y={start.y + 8 * unit}
+            fontSize={6 * unit}
+            fontWeight="bold"
+            fill={colors.error}
+          >
+            시작점 (0, 0)
+          </SvgText>
+        </G>
+        {robots
+          .filter(
+            (robot) =>
+              robot.id === selectedRobotId &&
+              robot.lat != null &&
+              robot.lng != null &&
+              geoToCanvas(bounds, map, { latitude: robot.lat, longitude: robot.lng }).inside,
+          )
+          .map((robot) => (
+            <RobotMarker key={robot.id} robot={robot} bounds={bounds} now={now} />
+          ))}
+      </Svg>
+    </View>
+  );
+}
+const s = StyleSheet.create({
+  root: { flex: 1, minHeight: 0, minWidth: 0, backgroundColor: colors.bgPhoto, overflow: 'hidden' },
+  // 절대 배치된 배경 이미지보다 앞에서 모든 마커를 그려요.
+  overlay: { ...StyleSheet.absoluteFillObject, position: 'absolute', zIndex: 1 },
+});
