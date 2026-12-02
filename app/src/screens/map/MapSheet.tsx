@@ -8,6 +8,7 @@ import { Button, Icon, ROBOT_STATE, Text } from '@/components';
 import { useApi } from '@/hooks/useApi';
 import { icons } from '@/icons';
 import { colors, radius, softShadow, space } from '@/theme';
+import { batteryPercent } from '@/utils/battery';
 import { formatTime } from '@/utils/date';
 
 /** 로봇 판단 재질 이름 */
@@ -168,6 +169,7 @@ function RobotBody({
   onRobotHome: (robotId: string) => void;
 }) {
   const state = ROBOT_STATE[ROBOT_STATUS_STATE[route.status ?? 'idle']];
+  const battery = batteryPercent(route.batteryVoltage);
   return (
     <>
       <TitleRow title={`${route.robotName}${subjectParticle(route.robotName)} ${state.sentence}`} onClose={onClose} />
@@ -175,7 +177,7 @@ function RobotBody({
         <Icon source={icons.bot} size={22} />
         <View style={s.flex1}>
           <Text variant="20-bold" color="brandText">
-            {route.batteryVoltage != null ? `배터리 ${route.batteryVoltage.toFixed(1)}V` : '배터리 수신 대기'}
+            {battery != null ? `배터리 ${battery}%` : '배터리 수신 대기'}
           </Text>
           <Text variant="12-regular" color="textSub">
             순찰 지점 {route.points.length}곳

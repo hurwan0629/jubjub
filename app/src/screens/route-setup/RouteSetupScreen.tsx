@@ -34,12 +34,6 @@ const LABEL: Record<StepKey, string> = {
   schedule: '순찰 시간표',
   done: '설정 완료',
 };
-const DEFAULT_SLOTS: PatrolSlot[] = [
-  { id: '1', time: '10:00', label: '매일 순찰', on: true, repeat: 'daily' },
-  { id: '2', time: '13:00', label: '점심 시간 순찰', on: true, repeat: 'daily' },
-  { id: '3', time: '17:00', label: '저녁 시간 순찰', on: true, repeat: 'daily' },
-  { id: '4', time: '21:10', label: '야간 점검', on: true, repeat: 'daily' },
-];
 
 /** C-03 승인된 공원의 순찰 경로 처음 설정 (5단계). */
 type Props = NativeStackScreenProps<RootParams, 'RouteSetup'>;
@@ -134,7 +128,7 @@ function SetupWizard({
   const chosen = stations.find((st) => st.id === stationId);
   const recycle: LatLng | null = chosen?.position ?? null;
   const [points, setPoints] = useState<PatrolPoint[]>(initial.points);
-  const [slots, setSlots] = useState<PatrolSlot[]>(initial.schedule.length ? initial.schedule : DEFAULT_SLOTS);
+  const [slots, setSlots] = useState<PatrolSlot[]>(initial.schedule);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
   const park = managed ? { ...managed, id: managed.catalogId, distance: '' } : null;

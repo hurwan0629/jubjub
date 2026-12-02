@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import * as api from '../api/admin';
+import { batteryPercent } from '../utils/battery';
 
 const REJECT_REASONS = ['남는 로봇이 없어요', '공원 규모에 비해 많아요'];
 const REASON_MAX = 200;
@@ -261,7 +262,8 @@ function AssignDialog({
                   <strong>{r.name}</strong>
                   <small>
                     S/N {r.serialNo}
-                    {r.batteryVoltage != null ? ` · 배터리 ${r.batteryVoltage}V` : ''} · {STATUS[r.status]}
+                    {r.batteryVoltage != null ? ` · 배터리 ${batteryPercent(r.batteryVoltage)}%` : ''} ·{' '}
+                    {STATUS[r.status]}
                   </small>
                 </span>
               </label>

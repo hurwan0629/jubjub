@@ -104,6 +104,7 @@ Authorization: Bearer <accessToken>
 | 54 | 내 알림 읽음 처리 | PATCH | /notifications/{notification_id}/read | 승인된 하위·총관리자 |
 | 55 | Expo 기기 토큰 등록·갱신 | PUT | /push-tokens | 승인된 하위·총관리자 |
 | 56 | 현재 기기 토큰 해제 | DELETE | /push-tokens | 승인된 하위·총관리자 |
+| 57 | 내 공원 일일 보고 | GET | /reports/{date} | 승인된 하위관리자 |
 
 ## 3.01. 서버·DB 상태 확인
 
@@ -3146,6 +3147,63 @@ DELETE /push-tokens
 
 주요 오류: 503 notifications_unavailable. 공통 인증·입력 검증 오류를 함께 적용합니다.
 
+## 3.57. 내 공원 일일 보고
+
+### GET /reports/{date}
+
+기능: 로그인한 manager의 승인된 공원에서 그날(한국 시간 0시~다음 날 0시) 기록을 모아 숫자와 요약 문장으로 돌려줍니다. 탐지(detections)·작업(robot_tasks)·지점 기록(robot_task_points)·오류(robot_errors)를 요청 시점에 집계합니다. 요약 문장은 템플릿으로 만들며 LLM 요약은 아직 연결하지 않았습니다. daily_reports 테이블(마이그레이션 20261201_0016)은 생성만 했고 이 API는 아직 저장·조회에 쓰지 않습니다.
+
+권한: 승인된 manager Bearer 토큰
+
+#### 요청
+
+```http
+GET /reports/2026-11-30
+```
+
+경로 변수 date: YYYY-MM-DD 한국 날짜. 형식이 틀리면 422 validation_error. 요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · DailyReportResponse
+
+```json
+{
+  "date": "2026-11-30",
+  "summary": "오늘은 2번 순찰하며 쓰레기 2개를 주웠어요(성공률 66.7%). 분리수거장에 1번 다녀왔어요. 잔디광장에서 쓰레기가 가장 많았어요(4개).",
+  "pickups": 2,
+  "pickSuccessRate": 66.7,
+  "patrols": 2,
+  "stationVisits": 1,
+  "byMaterial": [
+    { "material": "plastic", "count": 1 },
+    { "material": "can", "count": 1 },
+    { "material": "glass", "count": 0 },
+    { "material": "general", "count": 0 }
+  ],
+  "hourly": [
+    { "range": "00–02", "count": 0 },
+    { "range": "10–12", "count": 2 },
+    { "range": "22–24", "count": 0 }
+  ],
+  "unresolved": [
+    { "kind": "unpickable", "title": "줍지 못한 쓰레기 1개", "body": "11:30:00 유리 · 너무 무거움" },
+    { "kind": "robotError", "title": "로봇 오류 1번", "body": "10:40:00 길이 막힘 · 나뭇가지" },
+    { "kind": "missedPoint", "title": "돌지 못한 순찰 지점 1곳", "body": "10:20:00 벤치 · 사람이 많아요" }
+  ]
+}
+```
+
+예시의 hourly는 일부만 적었습니다. 실제 응답은 00–02부터 22–24까지 12칸을 모두 포함하고, byMaterial도 0개인 재질을 포함한 4개를 항상 반환합니다.
+
+집계 기준:
+- pickups·byMaterial·hourly: 수거 성공(collected)만 셉니다.
+- pickSuccessRate: 성공 ÷ (성공 + 실패) × 100, 소수 첫째 자리. 시도가 없으면 0.0. 시도하지 않은 탐지(pickup_result null)는 제외합니다.
+- patrols: 그날 시작한 순찰(task_type patrol) 수. 완료·중지·중단·시작 못 함(missed)·진행 중을 모두 셉니다. stationVisits는 분리수거장 이동(station_move) 수입니다.
+- unresolved: 못 주운 쓰레기·로봇 오류·건너뛴 순찰 지점이 있을 때만 종류별 카드 1개. body는 첫 기록이며 나머지는 "외 N개"로 줄입니다.
+
+주요 업무 오류: 가입·공원 승인 전 계정은 공통 인증 단계에서 403 registration_pending·registration_incomplete. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
 ## 4. 공통 데이터 계약 — 모든 요청·응답 필드
 
 각 API의 요청·응답 타입 이름은 이 표의 객체를 가리킵니다. 필수는 JSON 키 존재 조건이며 null 허용 여부는 타입에 별도 표기합니다. 응답의 기본값이 있는 필드도 FastAPI 기본 직렬화에서는 일반적으로 포함됩니다. 가입·재신청·배정 요청·배정 요청 승인·푸시 토큰 입력은 추가 필드를 거부하며, 나머지는 기본적으로 정의되지 않은 필드를 무시합니다.
@@ -3200,6 +3258,42 @@ DELETE /push-tokens
 | station | LatLng / null | 필수 | - | 공원 공유 분리수거장 좌표 |
 | points | PointResponse[] | 필수 | - | 순찰 순서대로 정렬된 지점 목록 |
 | schedule | ScheduleResponse[] | 필수 | - | 로봇별 시간표 목록 |
+
+### DailyReportResponse
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| date | string | 필수 | YYYY-MM-DD | 보고 날짜 (한국 날짜) |
+| summary | string | 필수 | - | 하루 요약 문장 (현재 템플릿) |
+| pickups | integer | 필수 | 최솟값: 0 | 수거 성공 개수 |
+| pickSuccessRate | number | 필수 | 0~100, 소수 첫째 자리 | 수거 성공률. 시도가 없으면 0.0 |
+| patrols | integer | 필수 | 최솟값: 0 | 그날 시작한 순찰 수 |
+| stationVisits | integer | 필수 | 최솟값: 0 | 분리수거장 이동 수 |
+| byMaterial | MaterialCount[] | 필수 | 항상 4개 | 재질별 수거 성공 개수 |
+| hourly | HourlyCount[] | 필수 | 항상 12개 | 2시간 단위 수거 성공 개수 (한국 시간) |
+| unresolved | UnresolvedItem[] | 필수 | 0~3개 | 관리자가 확인할 항목 |
+
+### MaterialCount (DailyReportResponse.byMaterial)
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| material | string | 필수 | 허용: plastic, can, glass, general | 재질 (detections.material과 같은 값) |
+| count | integer | 필수 | 최솟값: 0 | 개수 |
+
+### HourlyCount (DailyReportResponse.hourly)
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| range | string | 필수 | "00–02" … "22–24" (엔 대시) | 한국 시간 2시간 구간 |
+| count | integer | 필수 | 최솟값: 0 | 개수 |
+
+### UnresolvedItem (DailyReportResponse.unresolved)
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| kind | string | 필수 | 허용: unpickable, robotError, missedPoint | 못 주운 쓰레기 · 로봇 오류 · 건너뛴 지점 |
+| title | string | 필수 | - | 카드 제목 (개수 포함) |
+| body | string | 필수 | - | 첫 기록 내용. 여러 개면 "외 N개" |
 
 ### ErrorResponse
 
@@ -3734,9 +3828,10 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 
 | 구분 | 현재 상태 |
 | --- | --- |
-| 구현된 HTTP API | 위에 전부 작성한 56개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청. |
+| 구현된 HTTP API | 위에 전부 작성한 57개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
-| 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. daily_reports, agent_runs, agent_steps 테이블과 해당 서버 사용 코드도 제거됨. |
+| 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. agent_runs, agent_steps 테이블과 해당 서버 사용 코드도 제거됨. |
+| 일일 보고 | GET /reports/{date}는 요청 시 집계(템플릿 요약). daily_reports 테이블은 마이그레이션 20261201_0016으로 다시 생성했고, 저장·재사용과 LLM 요약은 별도 구현 예정입니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
