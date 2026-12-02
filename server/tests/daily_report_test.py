@@ -178,6 +178,7 @@ def test_empty_day(setup_client):
     assert body["hourly"][-1] == {"range": "22–24", "count": 0}
     assert all(h["count"] == 0 for h in body["hourly"])
     assert body["unresolved"] == []
+    assert body["checkPoints"] == []
 
 
 def test_mixed_day(setup_client):
@@ -454,6 +455,8 @@ def test_llm_summary_is_saved(setup_client, monkeypatch):
     assert row.source == "llm"
     assert row.summary == "오늘 1번 순찰하며 1개를 주웠어요."
     assert row.check_points == ["잔디광장 주변을 확인해 주세요."]
+    # 확인할 것은 응답에도 실려 나가요 (앱 화면용)
+    assert response.json()["checkPoints"] == ["잔디광장 주변을 확인해 주세요."]
     # GPT에는 그날 집계(stats)를 넘겨요
     assert len(calls) == 1 and '"pickups": 1' in calls[0]
 
@@ -462,13 +465,14 @@ def test_llm_is_not_called_again_when_numbers_match(setup_client, monkeypatch):
     """저장된 보고서의 숫자가 그대로면 GPT를 다시 부르지 않아요 (비용이 한 번만 들어요)."""
     client, db = setup_client
     add_one_pickup(client, db)
-    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.")
+    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
 
     first = get_report(client).json()
     second = get_report(client).json()
 
     assert len(calls) == 1
     assert second["summary"] == first["summary"] == "오늘 1번 순찰하며 1개를 주웠어요."
+    assert second["checkPoints"] == first["checkPoints"] == ["잔디광장 주변을 확인해 주세요."]
 
 
 def test_llm_failure_falls_back_to_template(setup_client, monkeypatch):

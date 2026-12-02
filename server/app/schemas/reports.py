@@ -36,3 +36,4 @@ class DailyReportResponse(ReportSchema):
     by_material: list[MaterialCount]
     hourly: list[HourlyCount]
     unresolved: list[UnresolvedItem]
+    check_points: list[str]

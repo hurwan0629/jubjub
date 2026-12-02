@@ -3156,7 +3156,7 @@ DELETE /push-tokens
 저장 규칙 (daily_reports):
 - 미래 날짜(한국 날짜 기준 오늘 이후): 400 report_date_in_future.
 - 오늘: 매번 집계하고 저장하지 않습니다. 기록이 계속 쌓이는 중이기 때문입니다.
-- 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. LLM 문장이면 source=llm이고 관리자가 확인할 것(check_points)도 저장하며, 템플릿이면 source=template, check_points=[]입니다. 숫자가 같으면 LLM을 다시 부르지 않습니다. check_points는 아직 응답에 포함하지 않습니다.
+- 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. LLM 문장이면 source=llm이고 관리자가 확인할 것(check_points)도 저장하며, 템플릿이면 source=template, check_points=[]입니다. 숫자가 같으면 LLM을 다시 부르지 않습니다. check_points는 응답의 checkPoints로 돌려주며, 템플릿 문장이거나 오늘이면 빈 목록입니다.
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3195,11 +3195,15 @@ GET /reports/2026-11-30
     { "kind": "unpickable", "title": "줍지 못한 쓰레기 1개", "body": "11:30:00 유리 · 너무 무거움" },
     { "kind": "robotError", "title": "로봇 오류 1번", "body": "10:40:00 길이 막힘 · 나뭇가지" },
     { "kind": "missedPoint", "title": "돌지 못한 순찰 지점 1곳", "body": "10:20:00 벤치 · 사람이 많아요" }
+  ],
+  "checkPoints": [
+    "10시 40분에 나뭇가지로 길이 막혔어요. 해당 구간을 치워 주세요.",
+    "10시 20분에 벤치를 사람이 많아 건너뛰었어요. 그 시간대 벤치 주변을 살펴봐 주세요."
   ]
 }
 ```
 
-예시의 hourly는 일부만 적었습니다. 실제 응답은 00–02부터 22–24까지 12칸을 모두 포함하고, byMaterial도 0개인 재질을 포함한 4개를 항상 반환합니다.
+예시의 summary는 템플릿 문장이고, checkPoints는 같은 날이 LLM 요약일 때 나오는 모양을 보여 주려고 함께 적었습니다(템플릿이면 빈 목록). 예시의 hourly는 일부만 적었습니다. 실제 응답은 00–02부터 22–24까지 12칸을 모두 포함하고, byMaterial도 0개인 재질을 포함한 4개를 항상 반환합니다.
 
 집계 기준:
 - pickups·byMaterial·hourly: 수거 성공(collected)만 셉니다.
@@ -3277,6 +3281,7 @@ GET /reports/2026-11-30
 | byMaterial | MaterialCount[] | 필수 | 항상 4개 | 재질별 수거 성공 개수 |
 | hourly | HourlyCount[] | 필수 | 항상 12개 | 2시간 단위 수거 성공 개수 (한국 시간) |
 | unresolved | UnresolvedItem[] | 필수 | 0~3개 | 관리자가 확인할 항목 |
+| checkPoints | string[] | 필수 | 0~3개, 없으면 [] | 관리자가 현장에서 확인할 일 문장 (LLM 요약일 때만, 템플릿·오늘은 빈 목록) |
 
 ### MaterialCount (DailyReportResponse.byMaterial)
 

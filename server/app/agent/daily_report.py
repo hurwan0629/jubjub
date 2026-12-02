@@ -176,7 +176,9 @@ def build_unresolved(stats: dict) -> list[dict]:
     return cards
 
 
-def build_daily_report(stats: dict, day: date, summary: str | None = None) -> dict:
+def build_daily_report(
+    stats: dict, day: date, summary: str | None = None, check_points: list[str] | None = None
+) -> dict:
     """collect_day 결과를 앱 DailyReport 모양(snake_case)으로 바꿔요. camelCase는 스키마에서 바꿔요."""
     return {
         "date": day.isoformat(),
@@ -188,4 +190,5 @@ def build_daily_report(stats: dict, day: date, summary: str | None = None) -> di
         "by_material": [{"material": m, "count": n} for m, n in stats["by_material"].items()],
         "hourly": stats["hourly"],
         "unresolved": build_unresolved(stats),
+        "check_points": check_points or [],
     }
