@@ -7,11 +7,11 @@
 from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.agent.stats import collect_day
 from app.core.security import create_access_token
-from app.models import Detection, PatrolPoint, Robot, RobotError, RobotTask, RobotTaskPoint
+from app.models import DailyReport, Detection, PatrolPoint, Robot, RobotError, RobotTask, RobotTaskPoint
 from app.models.patrol import Route
 from tests import patrol_fixtures
 from tests.patrol_fixtures import choose, config
@@ -323,3 +323,95 @@ def test_report_requires_login(setup_client):
     response = get_report(client)
 
     assert response.status_code == 401, response.text
+
+
+# ---------- 저장·재사용 (daily_reports) ----------
+
+
+def today_kst() -> date:
+    return datetime.now(KST).date()
+
+
+def saved_reports(db) -> list[DailyReport]:
+    db.expire_all()  # API가 같은 세션으로 커밋한 최신 값을 다시 읽어요
+    return list(db.scalars(select(DailyReport)))
+
+
+def test_past_day_is_saved_once(setup_client):
+    """지난 날은 처음 조회할 때 저장하고, 다시 조회해도 새로 만들지 않아요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+
+    first = get_report(client)
+    assert first.status_code == 200, first.text
+    rows = saved_reports(db)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.park_id, row.report_date, row.source) == (ctx["park_id"], DAY, "template")
+    assert row.summary == first.json()["summary"]
+    assert row.metrics["pickups"] == 1
+    assert row.check_points == []
+
+    second = get_report(client)
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+    assert db.scalar(select(func.count()).select_from(DailyReport)) == 1
+
+
+def test_saved_summary_is_reused_when_numbers_match(setup_client):
+    """숫자가 그대로면 저장된 문장을 그대로 돌려줘요 (나중에 LLM 문장을 다시 만들지 않게)."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    add_task(db, ctx, kst(10))
+    assert get_report(client).status_code == 200
+
+    row = saved_reports(db)[0]
+    row.summary = "저장된 문장이에요."
+    db.commit()
+
+    assert get_report(client).json()["summary"] == "저장된 문장이에요."
+
+
+def test_late_records_update_saved_report(setup_client):
+    """저장한 뒤 그날 기록이 늦게 들어오면(로봇 재연결 등) 같은 줄을 새 숫자·문장으로 고쳐요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+    before = get_report(client).json()
+
+    add_detection(db, ctx, task, kst(11), material="plastic")
+    after = get_report(client)
+
+    assert after.status_code == 200, after.text
+    assert after.json()["pickups"] == before["pickups"] + 1
+    rows = saved_reports(db)
+    assert len(rows) == 1
+    assert rows[0].metrics["pickups"] == 2
+    assert rows[0].summary == after.json()["summary"] != before["summary"]
+
+
+def test_today_is_not_saved(setup_client):
+    """오늘은 기록이 계속 쌓이는 중이라 계산만 하고 저장하지 않아요."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    response = get_report(client, today_kst())
+
+    assert response.status_code == 200, response.text
+    assert response.json()["date"] == today_kst().isoformat()
+    assert saved_reports(db) == []
+
+
+def test_future_day_is_rejected(setup_client):
+    """아직 오지 않은 날은 400이에요."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    response = get_report(client, today_kst() + timedelta(days=1))
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "report_date_in_future"
+    assert saved_reports(db) == []
