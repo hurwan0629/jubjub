@@ -4,6 +4,7 @@ import os
 
 # app을 import 하기 전에 넣어야 .env 가 없어도 설정이 만들어져요
 os.environ.setdefault("DATABASE_URL", "postgresql://test:test@localhost:5432/test")
+os.environ["LLM_API_KEY"] = ""  # 테스트는 진짜 LLM을 부르지 않아요 (.env 키보다 이 값이 우선)
 
 from collections.abc import Iterator  # noqa: E402
 

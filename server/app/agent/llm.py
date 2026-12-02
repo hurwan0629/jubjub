@@ -1,4 +1,5 @@
 """LLM 호출을 한 곳에서 해요. 키가 없거나 실패하면 None을 돌려줘요."""
+
 import logging
 from typing import TypeVar
 

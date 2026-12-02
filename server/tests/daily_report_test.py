@@ -415,3 +415,95 @@ def test_future_day_is_rejected(setup_client):
     assert response.status_code == 400, response.text
     assert response.json()["code"] == "report_date_in_future"
     assert saved_reports(db) == []
+
+
+# ---------- GPT 요약 (진짜 LLM 대신 가짜 함수) ----------
+# conftest가 LLM_API_KEY를 비워서 기본은 템플릿이에요. 여기서는 daily_report가 가져간 ask_json만 바꿔 끼워요.
+
+
+def fake_llm(monkeypatch, summary: str | None, check_points: list[str] | None = None) -> list[str]:
+    """ask_json을 정해진 답으로 바꿔요. summary=None이면 실패(None)를 흉내 내요. 받은 자료를 calls에 모아요."""
+    calls: list[str] = []
+
+    def fake_ask_json(instructions, data, schema):
+        calls.append(data)
+        return None if summary is None else schema(summary=summary, check_points=check_points or [])
+
+    monkeypatch.setattr("app.agent.daily_report.ask_json", fake_ask_json)
+    return calls
+
+
+def add_one_pickup(client, db) -> dict:
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))  # 잔디광장, 캔 1개 주움
+    return ctx
+
+
+def test_llm_summary_is_saved(setup_client, monkeypatch):
+    """GPT가 성공하면 그 문장과 확인할 것을 source=llm으로 저장해요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["summary"] == "오늘 1번 순찰하며 1개를 주웠어요."
+    row = saved_reports(db)[0]
+    assert row.source == "llm"
+    assert row.summary == "오늘 1번 순찰하며 1개를 주웠어요."
+    assert row.check_points == ["잔디광장 주변을 확인해 주세요."]
+    # GPT에는 그날 집계(stats)를 넘겨요
+    assert len(calls) == 1 and '"pickups": 1' in calls[0]
+
+
+def test_llm_is_not_called_again_when_numbers_match(setup_client, monkeypatch):
+    """저장된 보고서의 숫자가 그대로면 GPT를 다시 부르지 않아요 (비용이 한 번만 들어요)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.")
+
+    first = get_report(client).json()
+    second = get_report(client).json()
+
+    assert len(calls) == 1
+    assert second["summary"] == first["summary"] == "오늘 1번 순찰하며 1개를 주웠어요."
+
+
+def test_llm_failure_falls_back_to_template(setup_client, monkeypatch):
+    """GPT가 실패하면(None) 템플릿 문장으로 저장해요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, None)
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["summary"].startswith("오늘은 1번 순찰하며 쓰레기 1개를 주웠어요")
+    row = saved_reports(db)[0]
+    assert (row.source, row.check_points) == ("template", [])
+
+
+def test_llm_made_up_number_falls_back_to_template(setup_client, monkeypatch):
+    """GPT 문장에 집계에 없는 숫자가 있으면 버리고 템플릿을 써요 (숫자는 코드가 책임져요)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, "오늘 쓰레기 99개를 주웠어요.", ["확인할 것 없음"])
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert "99" not in response.json()["summary"]
+    row = saved_reports(db)[0]
+    assert (row.source, row.check_points) == ("template", [])
+
+
+def test_today_never_calls_llm(setup_client, monkeypatch):
+    """오늘은 조회할 때마다 숫자가 바뀌어서 GPT를 부르지 않아요."""
+    client, db = setup_client
+    setup_park(client, db)
+    calls = fake_llm(monkeypatch, "부르면 안 되는 문장이에요.")
+
+    assert get_report(client, today_kst()).status_code == 200
+    assert calls == []
