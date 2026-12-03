@@ -1,4 +1,6 @@
 // 알림 API (A-05 알림 목록, A-06 알림 상세). 서버: server/app/routers/notifications.py
+import { localizeRobotErrors } from '@/utils/labels';
+
 import { ApiError, mockFor, mockResponse, request } from './client';
 import { mockNotifications } from './mock/notifications';
 import type { AppNotification, LatLng, NotificationStatus, NotificationType } from './types';
@@ -40,13 +42,15 @@ function displayTime(iso: string, now = new Date()) {
 
 export function toAppNotification(n: ServerNotification): AppNotification {
   const type = SERVER_TYPE[n.type] ?? 'other';
+  // 로봇 오류 알림은 서버가 본문에 오류 코드(path_blocked 등)를 그대로 넣어서 한국어로 바꿔요
+  const body = localizeRobotErrors(n.body);
   return {
     id: n.id,
     type,
     status: n.isRead ? 'acked' : 'new',
-    title: n.title,
-    place: n.body,
-    body: n.body,
+    title: localizeRobotErrors(n.title),
+    place: body,
+    body,
     time: displayTime(n.occurredAt),
     // 확인하지 않은 로봇 오류는 맨 위에 고정해요
     pinned: type === 'robotError' && !n.isRead,
