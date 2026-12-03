@@ -1,5 +1,21 @@
 // 서버 값(영문 코드) → 화면에 보여 줄 한국어 이름
+import type { RobotErrorCode } from '@/api/robotProtocol';
 import type { NotificationType, Slot } from '@/api/types';
+
+/** 로봇 오류 코드 (robot_errors.code) */
+export const ROBOT_ERROR_LABEL: Record<RobotErrorCode, string> = {
+  path_blocked: '길이 막혀 멈췄어요',
+  pick_failed_repeatedly: '여러 번 줍지 못해 멈췄어요',
+  low_battery: '배터리가 부족해 멈췄어요',
+  return_failed: '분리수거장으로 돌아가지 못했어요',
+  device_failure: '장치에 문제가 생겼어요',
+};
+
+const ERROR_CODE_PATTERN = new RegExp(`\\b(${Object.keys(ROBOT_ERROR_LABEL).join('|')})\\b`, 'g');
+
+/** 글 안에 섞인 로봇 오류 코드를 한국어로 바꿔요. 예) 'path_blocked' → '길이 막혀 멈췄어요' */
+export const localizeRobotErrors = (text: string) =>
+  text.replace(ERROR_CODE_PATTERN, (code) => ROBOT_ERROR_LABEL[code as RobotErrorCode]);
 
 export const SLOT_LABEL: Record<Slot, string> = {
   pet: '페트',
