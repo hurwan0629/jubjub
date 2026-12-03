@@ -7,11 +7,23 @@
 from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from app.agent.stats import collect_day
 from app.core.security import create_access_token
-from app.models import DailyReport, Detection, PatrolPoint, Robot, RobotError, RobotTask, RobotTaskPoint
+from app.models import (
+    AgentRun,
+    AgentStep,
+    DailyReport,
+    Detection,
+    PatrolPoint,
+    Robot,
+    RobotError,
+    RobotTask,
+    RobotTaskPoint,
+)
 from app.models.patrol import Route
 from tests import patrol_fixtures
 from tests.patrol_fixtures import choose, config
@@ -511,3 +523,126 @@ def test_today_never_calls_llm(setup_client, monkeypatch):
 
     assert get_report(client, today_kst()).status_code == 200
     assert calls == []
+
+
+# ---------- 판단 로그 (agent_runs·agent_steps) ----------
+# 새 문장을 만들 때만 실행(run) 하나와 단계 두 개(collect → report)를 남겨요. 조회(오늘·재사용)는 남기지 않아요.
+
+
+def saved_runs(db) -> list[AgentRun]:
+    db.expire_all()
+    return list(db.scalars(select(AgentRun).order_by(AgentRun.id)))
+
+
+def saved_steps(db, run_id: int) -> list[AgentStep]:
+    db.expire_all()
+    return list(db.scalars(select(AgentStep).where(AgentStep.run_id == run_id).order_by(AgentStep.seq)))
+
+
+def test_new_report_is_logged_as_run(setup_client):
+    """지난 날 보고서를 처음 만들면 done 실행 하나와 단계 두 개를 남기고, 보고서가 그 실행을 가리켜요."""
+    client, db = setup_client
+    ctx = add_one_pickup(client, db)
+
+    assert get_report(client).status_code == 200
+
+    runs = saved_runs(db)
+    assert len(runs) == 1
+    run = runs[0]
+    assert (run.kind, run.trigger, run.status) == ("daily_report", "manual", "done")
+    assert run.park_id == ctx["park_id"]
+    assert run.robot_id is None  # 일일 보고는 공원 단위예요
+    assert run.summary == f"{DAY} 일일 보고를 만들었어요"
+    assert run.ended_at is not None
+
+    steps = saved_steps(db, run.id)
+    assert [(s.seq, s.step_type) for s in steps] == [(0, "collect"), (1, "report")]
+    assert steps[0].title == f"{DAY} 기록을 모았어요"
+    assert steps[0].output == {"pickups": 1, "failed": 0, "patrols": 1, "errors": 0}
+    assert steps[1].title == "템플릿으로 요약 문장을 만들었어요"
+    assert steps[1].output == {"source": "template", "check_points": 0}
+
+    assert saved_reports(db)[0].run_id == run.id
+
+
+def test_llm_report_step_says_gpt(setup_client, monkeypatch):
+    """GPT로 만들면 문장 단계 제목과 결과에 그게 드러나요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
+
+    assert get_report(client).status_code == 200
+
+    report_step = saved_steps(db, saved_runs(db)[0].id)[1]
+    assert report_step.title == "GPT로 요약 문장을 만들었어요"
+    assert report_step.output == {"source": "llm", "check_points": 1}
+
+
+def test_reused_and_today_reports_are_not_logged(setup_client):
+    """저장본을 그대로 쓰거나 오늘 보고를 볼 때는 판단이 없어서 실행을 남기지 않아요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    assert get_report(client).status_code == 200  # 새로 만듦 → 실행 1개
+    assert get_report(client).status_code == 200  # 재사용
+    assert get_report(client, today_kst()).status_code == 200  # 오늘
+
+    assert len(saved_runs(db)) == 1
+
+
+def test_late_records_log_new_run_and_point_report_to_it(setup_client):
+    """늦게 들어온 기록으로 보고서를 다시 만들면 새 실행을 남기고, 보고서는 가장 최근 실행을 가리켜요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+    assert get_report(client).status_code == 200
+
+    add_detection(db, ctx, task, kst(11), material="plastic")
+    assert get_report(client).status_code == 200
+
+    first, second = saved_runs(db)
+    assert first.status == second.status == "done"
+    assert saved_reports(db)[0].run_id == second.id
+    assert saved_steps(db, second.id)[0].output["pickups"] == 2
+
+
+def test_report_bug_marks_run_failed(setup_client, monkeypatch):
+    """DB 말고 다른 오류(코드 버그 등)는 실행을 failed로 남기고 오류를 그대로 올려요 (500)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    def broken_template(stats):
+        raise RuntimeError("템플릿 버그")
+
+    monkeypatch.setattr("app.agent.daily_report.template_summary", broken_template)
+
+    with pytest.raises(RuntimeError, match="템플릿 버그"):
+        get_report(client)
+
+    run = saved_runs(db)[0]
+    assert (run.status, run.summary) == ("failed", "일일 보고를 만들다 실패했어요")
+    assert run.ended_at is not None
+    # 실패 전에 남긴 집계 단계는 그대로 있어요
+    assert [s.step_type for s in saved_steps(db, run.id)] == ["collect"]
+    assert saved_reports(db) == []
+
+
+def test_report_db_error_returns_503_and_marks_run_failed(setup_client, monkeypatch):
+    """저장하다 DB 오류가 나면 503이고, 실행은 failed로 남고, 보고서는 저장되지 않아요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    def db_down(*args, **kwargs):
+        raise OperationalError("COMMIT", {}, Exception("연결이 끊겼어요"))
+
+    monkeypatch.setattr("app.agent.logbook.finish_run", db_down)
+
+    response = get_report(client)
+
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "report_unavailable"
+    run = saved_runs(db)[0]
+    assert run.status == "failed"
+    assert run.ended_at is not None
+    assert saved_reports(db) == []

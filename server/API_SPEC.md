@@ -3157,6 +3157,7 @@ DELETE /push-tokens
 - 미래 날짜(한국 날짜 기준 오늘 이후): 400 report_date_in_future.
 - 오늘: 매번 집계하고 저장하지 않습니다. 기록이 계속 쌓이는 중이기 때문입니다.
 - 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. LLM 문장이면 source=llm이고 관리자가 확인할 것(check_points)도 저장하며, 템플릿이면 source=template, check_points=[]입니다. 숫자가 같으면 LLM을 다시 부르지 않습니다. check_points는 응답의 checkPoints로 돌려주며, 템플릿 문장이거나 오늘이면 빈 목록입니다.
+- 판단 로그: 새 문장을 만들 때만 agent_runs에 실행 하나(kind=daily_report, trigger=manual)와 agent_steps에 단계 두 개(collect: 기록 집계, report: 문장 만들기)를 남기고, daily_reports.run_id가 그 실행을 가리킵니다. 오늘 보고와 저장본 재사용은 남기지 않습니다. 만들다 실패하면 실행은 status=failed로 남습니다(DB 오류면 응답은 503 report_unavailable).
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3844,7 +3845,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
 | 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. 운영 에이전트 1차에서 다시 만들 예정입니다. |
 | 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 별도 구현 예정입니다. |
-| 판단 로그·제안 (DB만 생성됨) | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 기록하는 코드와 조회·제안 API(GET /logs, GET /logs/{run_id}, 제안 목록·생성·적용·무시)는 아직 없습니다. |
+| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회·제안 API(GET /logs, GET /logs/{run_id}, 제안 목록·생성·적용·무시)는 아직 없습니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
