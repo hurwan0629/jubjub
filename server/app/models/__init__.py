@@ -5,6 +5,7 @@
 """
 
 from app.core.db import Base
+from app.models.agent import AgentProposal, AgentRun, AgentStep
 from app.models.daily_report import DailyReport
 from app.models.notification_push import NotificationPushDelivery
 from app.models.operations import ParkChangeRequest
@@ -41,4 +42,7 @@ __all__ = [
     "NotificationPushDelivery",
     "PushToken",
     "DailyReport",
+    "AgentProposal",
+    "AgentRun",
+    "AgentStep",
 ]

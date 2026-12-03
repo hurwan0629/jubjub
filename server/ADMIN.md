@@ -30,7 +30,8 @@ JWT에 역할을 고정하지 않으므로 역할 변경은 다음 요청부터 
 대기·오프라인 로봇만 가능하고, 다른 공원으로 옮길 때 이전 로봇의 활성 경로·시간표를 제거해요.
 다른 로봇의 설정과 과거 경로 이력은 보존해요.
 마이그레이션 `20261118_0008`은 `daily_reports`, `agent_steps`, `agent_runs` 테이블과 데이터를 삭제해요. 다운그레이드는 테이블 구조만 복원해요.
-마이그레이션 `20261201_0016`은 `daily_reports`를 새 구조(park_id, report_date, metrics, summary, check_points, source)로 다시 만들어요. 예전 데이터는 복원하지 않아요. `agent_steps`, `agent_runs`는 아직 없어요.
+마이그레이션 `20261201_0016`은 `daily_reports`를 새 구조(park_id, report_date, metrics, summary, check_points, source)로 다시 만들어요. 예전 데이터는 복원하지 않아요.
+마이그레이션 `20261203_0017`은 운영 에이전트 판단 로그 테이블 `agent_runs`(실행), `agent_steps`(단계·도구 호출), `agent_proposals`(운영 개선 제안)를 만들어요. `agent_runs`, `agent_steps`는 0008에서 지웠던 테이블을 새 구조로 다시 만든 거예요. 아직 이 테이블에 기록하는 코드와 API는 없어요.
 
 ## 기존 테이블 구조
 
