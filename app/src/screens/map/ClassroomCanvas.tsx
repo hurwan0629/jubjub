@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
 import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Line, Rect, Text as SvgText } from 'react-native-svg';
 
@@ -21,6 +22,30 @@ const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
 const AnimatedText = Animated.createAnimatedComponent(SvgText);
 const unit = map.width / 234;
+// 지도는 화면 너비(약 393pt)에 맞춰 늘어나서, 화면 1pt ≈ 234 / 393 unit 이에요.
+const pt = (234 / 393) * unit;
+const MARKER_GROW = pt; // 마커 지름을 2pt 키워요 (반지름 +1pt)
+const TEXT_GROW = 2 * pt; // 글씨를 2pt 키워요
+const LABEL_GAP = 1.5 * unit; // 마커 테두리와 글씨 사이
+/** 글씨 크기 → 세로 가운데에 오도록 기준선을 내리는 값 */
+const middle = (fontSize: number) => fontSize * 0.35;
+const HALO = { stroke: colors.card, strokeWidth: 1.2 * unit, strokeLinejoin: 'round' as const };
+
+const MARKER_R = 3.8 * unit + MARKER_GROW;
+const ROBOT_R = 4 * unit + MARKER_GROW;
+/** 마커 중심 → 이름 시작 x (반지름 + 테두리 절반 + 간격) */
+const LABEL_X = MARKER_R + unit / 2 + LABEL_GAP;
+const labelSize = (kind: ReferenceTarget['kind']) => (kind === 'station' ? 5.1 * unit : 4.5 * unit) + TEXT_GROW;
+
+/** 흰 테두리 글씨: 흰 테두리를 먼저 그리고 그 위에 글자를 그려 배경 위에서도 잘 보여요 */
+function HaloText(props: ComponentProps<typeof SvgText>) {
+  return (
+    <>
+      <SvgText {...props} fill={colors.card} {...HALO} />
+      <SvgText {...props} />
+    </>
+  );
+}
 const imageTiles = registeredImageTiles(map.imageRegistration);
 function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: ParkBounds; now: number }) {
   const position = useMemo(() => ({ latitude: robot.lat!, longitude: robot.lng! }), [robot.lat, robot.lng]);
@@ -47,7 +72,7 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
   const color = fresh ? colors.brandText : colors.textDisabled;
   return (
     <G>
-      <AnimatedCircle cx={x} cy={y} r={4 * unit} fill={color} stroke={colors.card} strokeWidth={unit} />
+      <AnimatedCircle cx={x} cy={y} r={ROBOT_R} fill={color} stroke={colors.card} strokeWidth={unit} />
       {robot.slamYaw != null && (
         <AnimatedLine
           x1={x}
@@ -58,7 +83,21 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
           strokeWidth={1.5 * unit}
         />
       )}
-      <AnimatedText x={Animated.add(x, 6 * unit)} y={Animated.add(y, -6 * unit)} fontSize={5 * unit} fill={color}>
+      <AnimatedText
+        x={Animated.add(x, 6 * unit)}
+        y={Animated.add(y, -6 * unit)}
+        fontSize={5 * unit + TEXT_GROW}
+        fill={colors.card}
+        {...HALO}
+      >
+        {robot.name}
+      </AnimatedText>
+      <AnimatedText
+        x={Animated.add(x, 6 * unit)}
+        y={Animated.add(y, -6 * unit)}
+        fontSize={5 * unit + TEXT_GROW}
+        fill={color}
+      >
         {robot.name}
       </AnimatedText>
     </G>
@@ -104,28 +143,42 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
               <Circle
                 cx={marker.pixel.x}
                 cy={marker.pixel.y}
-                r={3.8 * unit}
+                r={MARKER_R}
                 fill={marker.kind === 'station' ? colors.done : colors.card}
-                stroke={colors.brandText}
+                stroke={marker.kind === 'station' ? colors.card : colors.brandText}
                 strokeWidth={unit}
               />
-              <SvgText
-                x={marker.pixel.x}
-                y={marker.pixel.y + 1.6 * unit}
-                textAnchor="middle"
-                fontSize={4.5 * unit}
-                fill={marker.kind === 'station' ? colors.card : colors.brandText}
-              >
-                {marker.kind === 'station' ? 'S' : index}
-              </SvgText>
-              <SvgText
-                x={marker.pixel.x + 5 * unit}
-                y={marker.pixel.y + 6 * unit}
-                fontSize={4.5 * unit}
+              {marker.kind === 'station' ? (
+                // 초록 동그라미 안의 흰 S는 흰 테두리를 두르면 뭉개져서 테두리 없이 그려요
+                <SvgText
+                  x={marker.pixel.x}
+                  y={marker.pixel.y + 2 * unit}
+                  textAnchor="middle"
+                  fontSize={4.5 * unit + TEXT_GROW}
+                  fill={colors.card}
+                >
+                  S
+                </SvgText>
+              ) : (
+                <HaloText
+                  x={marker.pixel.x}
+                  y={marker.pixel.y + 2 * unit}
+                  textAnchor="middle"
+                  fontSize={4.5 * unit + TEXT_GROW}
+                  fill={colors.brandText}
+                >
+                  {index}
+                </HaloText>
+              )}
+              {/* 이름은 마커 바로 오른쪽, 세로 가운데에 붙여요 */}
+              <HaloText
+                x={marker.pixel.x + LABEL_X}
+                y={marker.pixel.y + middle(labelSize(marker.kind))}
+                fontSize={labelSize(marker.kind)}
                 fill={colors.text}
               >
                 {marker.name}
-              </SvgText>
+              </HaloText>
             </G>
           ))}
         {detections.map((item) => {
@@ -135,7 +188,7 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
               key={item.id}
               cx={p.x}
               cy={p.y}
-              r={2.5 * unit}
+              r={2.5 * unit + MARKER_GROW}
               fill={colors.error}
               stroke={colors.card}
               strokeWidth={unit}
@@ -146,21 +199,12 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
           <Circle
             cx={start.x}
             cy={start.y}
-            r={2.4 * unit}
+            r={2.4 * unit + MARKER_GROW}
             fill={colors.card}
-            stroke={colors.error}
+            stroke={colors.done}
             strokeWidth={1.5 * unit}
           />
-          <Circle cx={start.x} cy={start.y} r={1.5 * unit} fill={colors.error} />
-          <SvgText
-            x={start.x + 7 * unit}
-            y={start.y + 8 * unit}
-            fontSize={6 * unit}
-            fontWeight="bold"
-            fill={colors.error}
-          >
-            시작점 (0, 0)
-          </SvgText>
+          <Circle cx={start.x} cy={start.y} r={1.5 * unit + MARKER_GROW} fill={colors.done} />
         </G>
         {robots
           .filter(
