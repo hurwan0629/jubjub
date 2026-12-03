@@ -24,26 +24,38 @@ def get_daily_report(db: Session, user: User, day: date) -> dict:
     collect_stat = collect_day(db, user_park.id, day)
     # 일일 보고서 빌드
     if day == today:
-        return daily_report.build_daily_report(collect_stat, day, summary=None)
+        return daily_report.build_daily_report(collect_stat, day, summary=None, check_points=[])
 
     # 과거 일일보고 조회
     saved = db.scalar(select(DailyReport).where(DailyReport.park_id == user_park.id, DailyReport.report_date == day))
 
     # 과거 일일보고 존재 시
     if saved and saved.metrics == collect_stat:
-        return daily_report.build_daily_report(collect_stat, day, saved.summary)
+        return daily_report.build_daily_report(collect_stat, day, saved.summary, saved.check_points)
 
     # 저장된 게 없거나 숫자가 바뀌었으면(늦게 들어온 기록) 새 문장을 만들어 저장
-    summary = daily_report.template_summary(collect_stat)
+    text = daily_report.llm_report_text(collect_stat)
+    if text is not None:
+        summary, check_points, source = text.summary, text.check_points, "llm"
+    else:
+        summary, check_points, source = daily_report.template_summary(collect_stat), [], "template"
 
     if saved is None:
         db.add(
-            DailyReport(park_id=user_park.id, report_date=day, metrics=collect_stat, summary=summary, source="template")
+            DailyReport(
+                park_id=user_park.id,
+                report_date=day,
+                metrics=collect_stat,
+                summary=summary,
+                source=source,
+                check_points=check_points,
+            )
         )
     else:
         saved.metrics = collect_stat
         saved.summary = summary
-        saved.source = "template"
+        saved.source = source
+        saved.check_points = check_points
 
     try:
         db.commit()
@@ -52,4 +64,4 @@ def get_daily_report(db: Session, user: User, day: date) -> dict:
         raise AppError(
             503, "보고서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요", code="report_unavailable"
         ) from exc
-    return daily_report.build_daily_report(collect_stat, day, summary)
+    return daily_report.build_daily_report(collect_stat, day, summary, check_points)
