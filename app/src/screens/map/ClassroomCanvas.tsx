@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
-import Svg, { Circle, G, Image as SvgImage, Line, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Line, Rect, Text as SvgText } from 'react-native-svg';
 
 import type { AssignedRobot, LatLng, ParkBounds } from '@/api/types';
 import { classroomDemo as map } from '@/config/classroomDemo';
@@ -65,6 +65,7 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
   );
 }
 export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, detections = [], now }: Props) {
+  const clipPrefix = `classroom-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const start = { x: map.width * map.startRatio.fx, y: map.height * map.startRatio.fy };
   const pixels = markers.map((marker) => ({ ...marker, pixel: geoToCanvas(bounds, map, marker.position) }));
   return (
@@ -77,24 +78,24 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
         viewBox={`0 0 ${map.width} ${map.height}`}
         accessibilityLabel="Classroom map"
       >
-        {imageTiles.map((tile) => (
-          <Svg
-            key={tile.id}
-            x={tile.x}
-            y={tile.y}
-            width={tile.width + 2}
-            height={tile.height + 2}
-            viewBox={`${tile.sx} ${tile.sy} ${tile.sw + (2 * tile.sw) / tile.width} ${tile.sh + (2 * tile.sh) / tile.height}`}
-            preserveAspectRatio="none"
-            style={{ overflow: 'hidden' }}
-          >
+        <Defs>
+          {imageTiles.map((tile, index) => (
+            <ClipPath key={tile.id} id={`${clipPrefix}-${index}`} clipPathUnits="userSpaceOnUse">
+              <Rect x={tile.x} y={tile.y} width={tile.width + 2} height={tile.height + 2} />
+            </ClipPath>
+          ))}
+        </Defs>
+        {imageTiles.map((tile, index) => (
+          <G key={tile.id} clipPath={`url(#${clipPrefix}-${index})`}>
             <SvgImage
               href={map.floorplanImage}
-              width={map.imageRegistration.width}
-              height={map.imageRegistration.height}
+              x={tile.x - (tile.sx * tile.width) / tile.sw}
+              y={tile.y - (tile.sy * tile.height) / tile.sh}
+              width={(map.imageRegistration.width * tile.width) / tile.sw}
+              height={(map.imageRegistration.height * tile.height) / tile.sh}
               preserveAspectRatio="none"
             />
-          </Svg>
+          </G>
         ))}
         {pixels
           .filter((marker) => marker.pixel.inside)

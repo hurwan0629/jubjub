@@ -58,6 +58,9 @@ function scene(props) {
         Polyline: 'polyline',
         Text: 'text',
         Image: 'image',
+        Defs: 'defs',
+        ClipPath: 'clipPath',
+        Rect: 'rect',
       };
     if (name.includes('classroomCoordinates')) return utils;
     if (name.includes('classroomImageRegistration')) return registrationUtils;
@@ -98,6 +101,8 @@ test('original classroom image is displayed without obsolete controls', () => {
   assert.ok(html.includes('position:absolute'));
   assert.ok(html.includes('z-index:1'));
   assert.equal((html.match(/<image /g) ?? []).length, 28);
+  assert.equal((html.match(/<svg[ >]/g) ?? []).length, 1);
+  assert.equal((html.match(/<clipPath /g) ?? []).length, 28);
 });
 
 test('image walls and locker front match SLAM while the origin lies on the floor in front', () => {
