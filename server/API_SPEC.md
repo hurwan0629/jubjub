@@ -3842,8 +3842,9 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | --- | --- |
 | 구현된 HTTP API | 위에 전부 작성한 57개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
-| 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. agent_runs, agent_steps 테이블과 해당 서버 사용 코드도 제거됨. |
-| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points 응답 노출과 매일 자동 생성은 별도 구현 예정입니다. |
+| 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. 운영 에이전트 1차에서 다시 만들 예정입니다. |
+| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 별도 구현 예정입니다. |
+| 판단 로그·제안 (DB만 생성됨) | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 기록하는 코드와 조회·제안 API(GET /logs, GET /logs/{run_id}, 제안 목록·생성·적용·무시)는 아직 없습니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
