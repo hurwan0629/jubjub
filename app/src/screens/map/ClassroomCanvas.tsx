@@ -119,7 +119,7 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
       >
         <Defs>
           {imageTiles.map((tile, index) => (
-            <ClipPath key={tile.id} id={`${clipPrefix}-${index}`} clipPathUnits="userSpaceOnUse">
+            <ClipPath key={tile.id} id={`${clipPrefix}-${index}`}>
               <Rect x={tile.x} y={tile.y} width={tile.width + 2} height={tile.height + 2} />
             </ClipPath>
           ))}
@@ -224,5 +224,5 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
 const s = StyleSheet.create({
   root: { flex: 1, minHeight: 0, minWidth: 0, backgroundColor: colors.bgPhoto, overflow: 'hidden' },
   // 절대 배치된 배경 이미지보다 앞에서 모든 마커를 그려요.
-  overlay: { ...StyleSheet.absoluteFillObject, position: 'absolute', zIndex: 1 },
+  overlay: { ...StyleSheet.absoluteFill, position: 'absolute', zIndex: 1 },
 });

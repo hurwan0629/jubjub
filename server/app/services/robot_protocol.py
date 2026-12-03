@@ -97,6 +97,7 @@ def _coordinates(db, robot, position):
 
 
 def _status(db, robot, message, payload, received):
+    previous_status = robot.status
     if payload.patrol_id is not None:
         task = task_record(db, robot, payload.patrol_id)
         if task.ended_at is not None:
@@ -105,6 +106,26 @@ def _status(db, robot, message, payload, received):
         for task in active_tasks(db, robot.id):
             task.result, task.ended_at = "aborted", max(received, utc(task.started_at))
     robot.status = payload.state
+    if payload.state == "error" and previous_status != "error" and robot.park_id:
+        notify(
+            db,
+            robot.park_id,
+            robot.id,
+            "robot_error",
+            "로봇 오류 상태를 확인해 주세요",
+            "앱에서 로봇의 상태와 오류 기록을 확인해 주세요",
+            received,
+        )
+    if payload.state == "returning" and previous_status not in ("returning", "offline") and robot.park_id:
+        notify(
+            db,
+            robot.park_id,
+            robot.id,
+            "patrol_returning",
+            "로봇이 복귀하고 있어요",
+            "분리수거장으로 돌아가고 있어요",
+            received,
+        )
     robot.slam_x, robot.slam_y = payload.position.x, payload.position.y
     robot.state.slam_yaw = payload.position.yaw
     robot.battery_voltage = payload.battery_voltage
@@ -149,6 +170,18 @@ def _event(db, robot, message, payload, received):
             raise AppError(409, "이미 다른 종료 결과가 저장됐어요", code="robot_task_conflict")
         if task.ended_at is None:
             task.result, task.ended_at = payload.result, max(message.occurred_at, utc(task.started_at))
+            title = {"completed": "순찰이 완료됐어요", "stopped": "순찰이 중지됐어요", "aborted": "순찰이 중단됐어요"}[
+                payload.result
+            ]
+            notify(
+                db,
+                task.park_id,
+                robot.id,
+                "patrol_" + payload.result,
+                title,
+                "앱에서 로봇 상태와 기록을 확인해 주세요",
+                message.occurred_at,
+            )
             db.flush()
             if not active_tasks(db, robot.id) and message.occurred_at >= utc(robot.state.updated_at):
                 robot.status = "idle"
@@ -263,5 +296,15 @@ def process_message(db: Session, robot_id: int, message: RobotMessage):
 
 def mark_offline(db, robot_id):
     robot = robot_record(db, robot_id, lock=True)
+    if robot.status != "offline" and robot.park_id:
+        notify(
+            db,
+            robot.park_id,
+            robot.id,
+            "robot_offline",
+            "로봇 연결이 끊겼어요",
+            "로봇의 전원과 네트워크를 확인해 주세요",
+            datetime.now(UTC),
+        )
     robot.status = "offline"
     db.commit()

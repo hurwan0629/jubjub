@@ -255,7 +255,7 @@ test('경로를 다시 저장할 때 선택한 분리수거장 ID를 유지한�
   assert.equal(body.stations, undefined);
 });
 
-test('홈은 배정된 로봇의 이름과 상태를 각각 표시하고 가짜 배터리 비율을 만들지 않는다', async () => {
+test('홈은 배정된 로봇의 이름과 상태를 표시하고 수신한 전압으로만 배터리 잔량을 계산한다', async () => {
   const robots = require('../src/api/robot.ts');
   const list = [
     { id: '1', name: '로봇 1', status: 'working', batteryVoltage: 11.8, lastSeenAt: '2026-11-17T05:00:00Z' },
@@ -285,7 +285,7 @@ test('홈은 배정된 로봇의 이름과 상태를 각각 표시하고 가짜 
       ['2', '로봇 2', 'idle'],
     ],
   );
-  assert.equal(home[0].battery, null);
+  assert.equal(home[0].battery, 73);
   assert.equal(home[0].batteryVoltage, 11.8);
   assert.equal(home[1].battery, null);
   // 순찰 중인 로봇은 지점 진행과 다음 지점을 서버 상태와 저장된 경로로 보여 줘요

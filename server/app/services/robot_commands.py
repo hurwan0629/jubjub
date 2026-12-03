@@ -126,6 +126,16 @@ async def stop(db, user, robot_id, connections):
     robot = robot_record(db, robot_id, lock=True)
     task = db.get(RobotTask, task_id)
     if result.result == "accepted" and task.ended_at is None:
+        if robot.status != "returning":
+            notify(
+                db,
+                robot.park_id,
+                robot.id,
+                "patrol_returning",
+                "순찰 중지 요청을 수락했어요",
+                "로봇이 복귀 중이에요. 종료 결과를 기다리고 있어요",
+                datetime.now(UTC),
+            )
         robot.status = "returning"
     db.commit()
     return {"taskId": str(task_id), "accepted": result.result == "accepted", "reason": result.reason}
