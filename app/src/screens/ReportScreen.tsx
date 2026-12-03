@@ -6,9 +6,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 
 import type { MaterialKey, PeriodReport } from '@/api/reports';
+import type { DailyReport, ReportMaterial, UnresolvedKind } from '@/api/types';
 import { BottomSheet, Button, Card, FilterChip, Header, Icon, StatRow, Text } from '@/components';
-import { usePeriodReport } from '@/hooks/usePeriodReport';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
+import { useReport } from '@/hooks/useReport';
 import { icons } from '@/icons';
 import type { TabParams } from '@/navigation';
 import { colors, radius, space } from '@/theme';
@@ -37,6 +38,35 @@ const ERROR_TEXT: Record<PeriodReport['errors'][number]['code'], string> = {
   return_failed: '분리수거장으로 돌아가지 못했어요',
   device_failure: '장치에 문제가 생겼어요',
 };
+
+/** 서버 일일 보고 재질 → 화면 재질 */
+const DAILY_MATERIAL: Record<ReportMaterial, MaterialKey> = {
+  plastic: 'pet',
+  can: 'can',
+  glass: 'glass',
+  general: 'general',
+};
+
+const UNRESOLVED_ICON: Record<UnresolvedKind, keyof typeof icons> = {
+  unpickable: 'reportHand',
+  robotError: 'reportAlert',
+  missedPoint: 'reportRoute',
+};
+
+/** 하루 · 기간 보고에 같이 있는 숫자 */
+type ReportView = {
+  pickups: number;
+  pickSuccessRate: number | null;
+  patrols: number;
+  stationVisits: number;
+  byMaterial: PeriodReport['byMaterial'];
+  hourly: PeriodReport['hourly'];
+};
+
+const dailyView = (r: DailyReport): ReportView => ({
+  ...r,
+  byMaterial: r.byMaterial.map((m) => ({ key: DAILY_MATERIAL[m.material], count: m.count })),
+});
 
 const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
 const DAY_MS = 86400000;
@@ -134,7 +164,11 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const [custom, setCustom] = useState<[Date, Date]>([addDays(today, -6), today]);
   const [picking, setPicking] = useState(false);
   const range = rangeOf(period, anchor, custom);
-  const { data: report, error, loading, reload, refresh } = usePeriodReport(range[0], range[1]);
+  const { data, error, loading, reload, refresh } = useReport(range[0], range[1], period === 'day');
+  // 하루는 서버 일일 보고, 여러 날은 앱에서 계산한 기간 보고
+  const daily = data?.kind === 'day' ? data.report : undefined;
+  const periodReport = data?.kind === 'period' ? data.report : undefined;
+  const report: ReportView | undefined = daily ? dailyView(daily) : periodReport;
   const refreshControl = usePullRefresh(refresh);
 
   /** ‹ › : 오늘은 하루, 이번 주는 한 주, 이번 달은 한 달씩 움직여요 */
@@ -150,11 +184,15 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const nextDisabled = range[1] > today;
 
   const change =
-    report && report.previousPickups > 0
-      ? Math.round(((report.pickups - report.previousPickups) / report.previousPickups) * 100)
+    periodReport && periodReport.previousPickups > 0
+      ? Math.round(((periodReport.pickups - periodReport.previousPickups) / periodReport.previousPickups) * 100)
       : null;
   const totalMaterial = report?.byMaterial.reduce((n, m) => n + m.count, 0) ?? 0;
-  const pointTotal = report?.byPoint.reduce((n, p) => n + p.count, 0) ?? 0;
+  const pointTotal = periodReport?.byPoint.reduce((n, p) => n + p.count, 0) ?? 0;
+  const noTodo = daily
+    ? daily.unresolved.length === 0
+    : !periodReport ||
+      (periodReport.unpickable === 0 && periodReport.errors.length === 0 && periodReport.missedPatrols === 0);
   const maxHour = Math.max(1, ...(report?.hourly.map((h) => h.count) ?? [1]));
 
   return (
@@ -220,18 +258,26 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                 {report.pickups}개
               </Text>
               <Text variant="13-regular" lineHeight="relaxed">
-                {change == null
-                  ? `${PREV[period]} 기록이 없어요`
-                  : change === 0
-                    ? `${PREV[period]}과 같아요`
-                    : `${PREV[period]}보다 ${Math.abs(change)}% ${change > 0 ? '늘었어요' : '줄었어요'}`}
+                {daily
+                  ? daily.summary
+                  : change == null
+                    ? `${PREV[period]} 기록이 없어요`
+                    : change === 0
+                      ? `${PREV[period]}과 같아요`
+                      : `${PREV[period]}보다 ${Math.abs(change)}% ${change > 0 ? '늘었어요' : '줄었어요'}`}
               </Text>
             </View>
 
             <StatRow
               compact
               items={[
-                { label: '집기 성공률', value: report.pickSuccessRate == null ? '—' : `${report.pickSuccessRate}%` },
+                {
+                  label: '집기 성공률',
+                  value:
+                    report.pickSuccessRate == null
+                      ? '—'
+                      : `${daily ? report.pickSuccessRate.toFixed(1) : report.pickSuccessRate}%`,
+                },
                 { label: '순찰', value: `${report.patrols}회` },
                 { label: '분리수거장', value: `${report.stationVisits}회` },
               ]}
@@ -256,42 +302,44 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
               </View>
             </Card>
 
-            {/* 순찰 지점별 비율 */}
-            <Card style={s.gap12}>
-              <Text variant="16-bold">순찰 지점별 비율</Text>
-              {pointTotal === 0 ? (
-                <Text variant="12-regular" color="textSub">
-                  이 기간에 순찰 지점 근처에서 찾은 쓰레기가 없어요
-                </Text>
-              ) : (
-                report.byPoint.slice(0, 5).map((p) => {
-                  const pct = Math.round((p.count / pointTotal) * 100);
-                  return (
-                    <View key={p.name} style={s.gap6}>
-                      <View style={s.rowBetween}>
-                        <Text variant="13-semibold">{p.name}</Text>
-                        <Text variant="12-semibold" color="brandText">
-                          {pct}%
-                        </Text>
+            {/* 순찰 지점별 비율 (일일 보고 응답에는 없어서 여러 날 보고에서만 보여요) */}
+            {periodReport ? (
+              <Card style={s.gap12}>
+                <Text variant="16-bold">순찰 지점별 비율</Text>
+                {pointTotal === 0 ? (
+                  <Text variant="12-regular" color="textSub">
+                    이 기간에 순찰 지점 근처에서 찾은 쓰레기가 없어요
+                  </Text>
+                ) : (
+                  periodReport.byPoint.slice(0, 5).map((p) => {
+                    const pct = Math.round((p.count / pointTotal) * 100);
+                    return (
+                      <View key={p.name} style={s.gap6}>
+                        <View style={s.rowBetween}>
+                          <Text variant="13-semibold">{p.name}</Text>
+                          <Text variant="12-semibold" color="brandText">
+                            {pct}%
+                          </Text>
+                        </View>
+                        <View style={s.track}>
+                          <View style={[s.fill, { width: `${pct}%` }]} />
+                        </View>
                       </View>
-                      <View style={s.track}>
-                        <View style={[s.fill, { width: `${pct}%` }]} />
-                      </View>
-                    </View>
-                  );
-                })
-              )}
-            </Card>
+                    );
+                  })
+                )}
+              </Card>
+            ) : null}
 
-            {/* 시간대별 수거량 */}
+            {/* 시간대별 수거량. 하루는 0시부터 2시간씩 12칸이라 시작 시각만 적어요 */}
             <Card style={s.gap16}>
               <View style={s.rowBetween}>
                 <Text variant="16-bold">시간대별 수거량</Text>
                 <Text variant="11-regular" color="textSub">
-                  단위: 개
+                  {daily ? '단위: 개 · 2시간씩' : '단위: 개'}
                 </Text>
               </View>
-              <View style={s.bars}>
+              <View style={[s.bars, daily ? s.barsDense : null]}>
                 {report.hourly.map((h) => (
                   <View key={h.range} style={s.barCol}>
                     <Text variant="11-semibold" color="brandText">
@@ -299,7 +347,7 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                     </Text>
                     <View style={[s.bar, { height: Math.max(2, (h.count / maxHour) * BAR_MAX) }]} />
                     <Text variant="10-regular" color="textSub">
-                      {h.range}
+                      {daily ? `${Number(h.range.slice(0, 2))}시` : h.range}
                     </Text>
                   </View>
                 ))}
@@ -309,29 +357,40 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
             {/* 처리 못 한 일 */}
             <View style={s.gap12}>
               <Text variant="16-bold">처리 못 한 일</Text>
-              {report.unpickable === 0 && report.errors.length === 0 && report.missedPatrols === 0 ? (
+              {noTodo ? (
                 <Text variant="13-regular" color="textSub">
                   처리 못 한 일이 없어요
                 </Text>
               ) : null}
-              {report.unpickable > 0 ? (
+              {daily?.unresolved.map((u) => (
+                <View key={u.kind} style={s.todo}>
+                  <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
+                  <View style={s.flexGap6}>
+                    <Text variant="14-bold">{u.title}</Text>
+                    <Text variant="12-regular" color="textSub" lineHeight="loose">
+                      {u.body}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+              {periodReport && periodReport.unpickable > 0 ? (
                 <View style={s.todo}>
                   <Icon source={icons.reportHand} size={22} />
                   <View style={s.flexGap6}>
-                    <Text variant="14-bold">자동 수거 제외 쓰레기 {report.unpickable}개</Text>
+                    <Text variant="14-bold">자동 수거 제외 쓰레기 {periodReport.unpickable}개</Text>
                     <Text variant="12-regular" color="textSub" lineHeight="loose">
                       집기 불가 대상은 관리자님의 현장 확인과 직접 처리가 필요해요.
                     </Text>
                   </View>
                 </View>
               ) : null}
-              {report.errors.length > 0 ? (
+              {periodReport && periodReport.errors.length > 0 ? (
                 <View style={s.todo}>
                   <Icon source={icons.reportAlert} size={22} />
                   <View style={s.flexGap6}>
-                    <Text variant="14-bold">로봇 오류 {report.errors.length}번</Text>
+                    <Text variant="14-bold">로봇 오류 {periodReport.errors.length}번</Text>
                     <Text variant="12-regular" color="textSub" lineHeight="loose">
-                      {report.errors
+                      {periodReport.errors
                         .slice(0, 3)
                         .map((e) => `${e.robotName} · ${ERROR_TEXT[e.code]}`)
                         .join('\n')}
@@ -339,11 +398,11 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                   </View>
                 </View>
               ) : null}
-              {report.missedPatrols > 0 ? (
+              {periodReport && periodReport.missedPatrols > 0 ? (
                 <View style={s.todo}>
                   <Icon source={icons.reportRoute} size={22} />
                   <View style={s.flexGap6}>
-                    <Text variant="14-bold">시작하지 못한 순찰 {report.missedPatrols}번</Text>
+                    <Text variant="14-bold">시작하지 못한 순찰 {periodReport.missedPatrols}번</Text>
                     <Text variant="12-regular" color="textSub" lineHeight="loose">
                       연결 상태와 로봇 상태를 확인해 주세요.
                     </Text>
@@ -351,6 +410,21 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                 </View>
               ) : null}
             </View>
+
+            {/* 현장에서 확인할 일 (지난 날 GPT 요약일 때만 와요) */}
+            {daily && daily.checkPoints.length > 0 ? (
+              <Card style={s.gap12}>
+                <Text variant="16-bold">현장에서 확인할 일</Text>
+                {daily.checkPoints.map((c) => (
+                  <View key={c} style={s.checkRow}>
+                    <View style={s.checkDot} />
+                    <Text variant="13-regular" lineHeight="relaxed" style={s.flex}>
+                      {c}
+                    </Text>
+                  </View>
+                ))}
+              </Card>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -521,9 +595,11 @@ const s = StyleSheet.create({
   track: { height: 6, borderRadius: 4, backgroundColor: colors.bgPhoto, overflow: 'hidden' },
   fill: { height: 6, borderRadius: 4, backgroundColor: colors.brandText },
   bars: { height: 150, flexDirection: 'row', alignItems: 'flex-end', gap: 6 },
+  barsDense: { gap: 2 },
   barCol: { flex: 1, alignItems: 'center', gap: 6 },
   bar: {
-    width: 22,
+    width: '100%',
+    maxWidth: 22,
     backgroundColor: colors.brandText,
     borderTopLeftRadius: 6,
     borderTopRightRadius: 6,
@@ -537,6 +613,8 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     gap: space[12],
   },
+  checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space[8] },
+  checkDot: { width: 6, height: 6, borderRadius: 3, marginTop: 8, backgroundColor: colors.brandText },
   rangeBox: { backgroundColor: colors.bgBrandSoft, borderRadius: 14, padding: space[16] },
   week: { flexDirection: 'row' },
   calendar: { flexDirection: 'row', flexWrap: 'wrap' },

@@ -314,17 +314,24 @@ export type Decision = {
   details: string[];
 };
 
-/** GET /reports/{date} */
+/** 일일 보고 재질 (detections.material과 같은 값) */
+export type ReportMaterial = 'plastic' | 'can' | 'glass' | 'general';
+
+/** 일일 보고 카드 종류: 못 주운 쓰레기 · 로봇 오류 · 건너뛴 순찰 지점 */
+export type UnresolvedKind = 'unpickable' | 'robotError' | 'missedPoint';
+
+/** GET /reports/{date} (API 명세서 9-1 DailyReportResponse) */
 export type DailyReport = {
-  date: string; // 'YYYY-MM-DD'
-  summary: string;
-  pickups: number;
-  pickSuccessRate: number; // 0~100
-  patrols: number;
-  stationVisits: number;
-  byMaterial: { slot: Slot; count: number }[];
-  hourly: { range: string; count: number }[];
-  unresolved: { kind: 'unpickable' | 'robotError' | 'missedPoint'; title: string; body: string }[];
+  date: string; // 'YYYY-MM-DD' 한국 날짜
+  summary: string; // 지난 날은 GPT(실패하면 템플릿), 오늘은 템플릿 문장
+  pickups: number; // 수거 성공 개수
+  pickSuccessRate: number; // 0~100, 소수 첫째 자리. 시도가 없으면 0.0
+  patrols: number; // 그날 시작한 순찰 수 (중지 · 중단 · 시작 못 함 · 진행 중 포함)
+  stationVisits: number; // 분리수거장 이동 수
+  byMaterial: { material: ReportMaterial; count: number }[]; // 항상 4개
+  hourly: { range: string; count: number }[]; // '00–02' … '22–24' 항상 12개
+  unresolved: { kind: UnresolvedKind; title: string; body: string }[]; // 0~3개
+  checkPoints: string[]; // 현장에서 확인할 일 0~3개. GPT 요약일 때만
 };
 export type ParkChange = {
   id: string;
