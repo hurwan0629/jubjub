@@ -5,8 +5,9 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { createStation, deleteStation } from '@/api/stations';
 import type { Station } from '@/api/stations';
 import type { ParkArea, ParkBounds } from '@/api/types';
-import { Icon, MapHint, ParkMap, PointNameSheet, Text } from '@/components';
+import { Icon, MapHint, PointNameSheet, Text } from '@/components';
 import type { ParkMapMarker } from '@/components';
+import { ClassroomParkMap as ParkMap } from '@/components/ClassroomParkMap';
 import { icons } from '@/icons';
 import { colors, layout, radius, space } from '@/theme';
 
