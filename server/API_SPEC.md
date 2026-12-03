@@ -105,6 +105,8 @@ Authorization: Bearer <accessToken>
 | 55 | Expo 기기 토큰 등록·갱신 | PUT | /push-tokens | 승인된 하위·총관리자 |
 | 56 | 현재 기기 토큰 해제 | DELETE | /push-tokens | 승인된 하위·총관리자 |
 | 57 | 내 공원 일일 보고 | GET | /reports/{date} | 승인된 하위관리자 |
+| 58 | 판단 로그 목록 | GET | /logs | 승인된 하위관리자 |
+| 59 | 판단 로그 상세 | GET | /logs/{run_id} | 승인된 하위관리자 |
 
 ## 3.01. 서버·DB 상태 확인
 
@@ -3214,6 +3216,111 @@ GET /reports/2026-11-30
 
 주요 업무 오류: 400 report_date_in_future, 503 report_unavailable(보고서 저장 실패). 가입·공원 승인 전 계정은 공통 인증 단계에서 403 registration_pending·registration_incomplete. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
 
+## 3.58. 판단 로그 목록
+
+### GET /logs
+
+기능: 로그인한 manager의 승인된 공원에서 운영 에이전트가 실행한 기록(agent_runs)을 최신순으로 돌려줍니다. 앱 A-08 판단 로그 목록과 홈 "에이전트가 방금 한 일"에서 씁니다. 지금은 일일 보고가 새 문장을 만들 때만 기록됩니다(3.57).
+
+권한: 승인된 manager Bearer 토큰
+
+#### 요청
+
+```http
+GET /logs?type=report&limit=20
+```
+
+쿼리:
+- type (선택): report · reorder · proposal. 없으면 전체. 다른 값이면 400 log_type_invalid.
+- limit (선택): 1~100, 기본 20. 범위를 벗어나면 422 validation_error.
+
+요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · Decision[]
+
+```json
+[
+  {
+    "id": "12",
+    "type": "report",
+    "time": "22:00",
+    "startedAt": "2026-12-02T13:00:00Z",
+    "status": "done",
+    "title": "2026-12-02 일일 보고를 만들었어요",
+    "details": ["2026-12-02 기록을 모았어요", "GPT로 요약 문장을 만들었어요"]
+  }
+]
+```
+
+규칙:
+- 정렬: 시작 시각(startedAt) 최신순, 같으면 id가 큰 것부터.
+- type: agent_runs.kind를 앱 이름으로 바꿉니다. daily_report → report, reorder → reorder, advisor → proposal.
+- time: 시작 시각의 한국 시간 HH:mm. 날짜는 startedAt(UTC)으로 구분합니다.
+- title: 실행 요약(agent_runs.summary). 실행 중이라 요약이 없으면 종류별 기본 문장("일일 보고를 만드는 중이에요" 등).
+- details: 그 실행의 단계 제목(agent_steps.title)을 순서(seq)대로. 단계가 없으면 [].
+
+주요 업무 오류: 400 log_type_invalid. 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.59. 판단 로그 상세
+
+### GET /logs/{run_id}
+
+기능: 판단 로그 하나와 그 단계(agent_steps)를 돌려줍니다. 앱 A-09 판단 로그 상세에서 이유·도구·입력·결과를 보여 줄 때 씁니다.
+
+권한: 승인된 manager Bearer 토큰
+
+#### 요청
+
+```http
+GET /logs/12
+```
+
+경로 변수 run_id: 정수(3.58 응답의 id). 형식이 틀리면 422 validation_error. 요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · DecisionDetail
+
+```json
+{
+  "id": "12",
+  "type": "report",
+  "time": "22:00",
+  "startedAt": "2026-12-02T13:00:00Z",
+  "status": "done",
+  "title": "2026-12-02 일일 보고를 만들었어요",
+  "details": ["2026-12-02 기록을 모았어요", "GPT로 요약 문장을 만들었어요"],
+  "steps": [
+    {
+      "seq": 0,
+      "stepType": "collect",
+      "title": "2026-12-02 기록을 모았어요",
+      "reason": null,
+      "tool": null,
+      "input": {},
+      "output": { "pickups": 12, "failed": 2, "patrols": 3, "errors": 1 },
+      "createdAt": "2026-12-02T13:00:01Z"
+    },
+    {
+      "seq": 1,
+      "stepType": "report",
+      "title": "GPT로 요약 문장을 만들었어요",
+      "reason": null,
+      "tool": null,
+      "input": {},
+      "output": { "source": "llm", "check_points": 2 },
+      "createdAt": "2026-12-02T13:00:05Z"
+    }
+  ]
+}
+```
+
+input·output은 단계마다 모양이 다른 JSON 객체입니다(키는 snake_case 그대로). 제안 에이전트가 생기면 도구 호출(tool)과 그 입력·결과가 여기에 보입니다.
+
+주요 업무 오류: 404 log_not_found(없는 번호이거나 다른 공원의 기록. 둘을 구분하지 않습니다). 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
 ## 4. 공통 데이터 계약 — 모든 요청·응답 필드
 
 각 API의 요청·응답 타입 이름은 이 표의 객체를 가리킵니다. 필수는 JSON 키 존재 조건이며 null 허용 여부는 타입에 별도 표기합니다. 응답의 기본값이 있는 필드도 FastAPI 기본 직렬화에서는 일반적으로 포함됩니다. 가입·재신청·배정 요청·배정 요청 승인·푸시 토큰 입력은 추가 필드를 거부하며, 나머지는 기본적으로 정의되지 않은 필드를 무시합니다.
@@ -3274,7 +3381,7 @@ GET /reports/2026-11-30
 | 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
 | --- | --- | --- | --- | --- |
 | date | string | 필수 | YYYY-MM-DD | 보고 날짜 (한국 날짜) |
-| summary | string | 필수 | - | 하루 요약 문장 (현재 템플릿) |
+| summary | string | 필수 | - | 하루 요약 문장 (지난 날은 LLM, 실패하거나 오늘이면 템플릿) |
 | pickups | integer | 필수 | 최솟값: 0 | 수거 성공 개수 |
 | pickSuccessRate | number | 필수 | 0~100, 소수 첫째 자리 | 수거 성공률. 시도가 없으면 0.0 |
 | patrols | integer | 필수 | 최솟값: 0 | 그날 시작한 순찰 수 |
@@ -3305,6 +3412,39 @@ GET /reports/2026-11-30
 | kind | string | 필수 | 허용: unpickable, robotError, missedPoint | 못 주운 쓰레기 · 로봇 오류 · 건너뛴 지점 |
 | title | string | 필수 | - | 카드 제목 (개수 포함) |
 | body | string | 필수 | - | 첫 기록 내용. 여러 개면 "외 N개" |
+
+### Decision
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| id | string | 필수 | 숫자 문자열 | 실행 id (agent_runs.id) |
+| type | string | 필수 | 허용: report, reorder, proposal | 판단 종류 (kind를 앱 이름으로 바꾼 값) |
+| time | string | 필수 | HH:mm | 시작 시각 (한국 시간) |
+| startedAt | string | 필수 | ISO 8601 UTC | 시작 시각 |
+| status | string | 필수 | 허용: running, done, failed | 실행 상태 |
+| title | string | 필수 | - | 실행 요약. 실행 중이면 종류별 기본 문장 |
+| details | string[] | 필수 | 없으면 [] | 단계 제목 (seq 순서) |
+
+### DecisionDetail
+
+Decision의 모든 필드에 아래 필드를 더합니다.
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| steps | DecisionStep[] | 필수 | seq 순서, 없으면 [] | 실행 안의 단계 |
+
+### DecisionStep (DecisionDetail.steps)
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| seq | integer | 필수 | 0부터 | 단계 순서 |
+| stepType | string | 필수 | 허용: collect, query, validate, decide, propose, report | 단계 종류 |
+| title | string | 필수 | - | 앱에 보일 한 줄 |
+| reason | string / null | 필수 | - | 이 단계를 한 이유 |
+| tool | string / null | 필수 | - | 부른 도구 이름. 도구 없이 한 단계면 null |
+| input | object | 필수 | 없으면 {} | 도구·단계 입력 |
+| output | object | 필수 | 없으면 {} | 도구·단계 결과 (요약) |
+| createdAt | string | 필수 | ISO 8601 UTC | 기록 시각 |
 
 ### ErrorResponse
 
@@ -3841,11 +3981,11 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 
 | 구분 | 현재 상태 |
 | --- | --- |
-| 구현된 HTTP API | 위에 전부 작성한 57개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고. |
+| 구현된 HTTP API | 위에 전부 작성한 59개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고·판단 로그. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
 | 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. 운영 에이전트 1차에서 다시 만들 예정입니다. |
 | 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 별도 구현 예정입니다. |
-| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회·제안 API(GET /logs, GET /logs/{run_id}, 제안 목록·생성·적용·무시)는 아직 없습니다. |
+| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 제안 API(목록·생성·적용·무시)는 아직 없습니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |

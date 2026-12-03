@@ -7,6 +7,7 @@ from app.core.db import get_db
 from app.models import User
 from app.routers import (
     approval,
+    logs,
     notifications,
     operations,
     patrol,
@@ -37,3 +38,4 @@ router.include_router(stations.router)
 router.include_router(photos.router)
 router.include_router(robot_protocol.router)
 router.include_router(reports.router)
+router.include_router(logs.router)
