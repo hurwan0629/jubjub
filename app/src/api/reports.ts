@@ -1,5 +1,6 @@
 // 보고 API (A-10 보고: 오늘 · 이번 주 · 이번 달 · 직접 선택)
-// 서버에 보고 API가 없어서, 실제 서버에서는 로봇마다 탐지 · 작업 · 오류 기록을 모아 앱에서 계산해요.
+// 하루 보고는 서버 일일 보고(GET /reports/{date})를 써요.
+// 여러 날 보고는 서버 API가 없어서, 로봇마다 탐지 · 작업 · 오류 기록을 모아 앱에서 계산해요.
 import { distanceMeters } from '@/utils/geo';
 
 import { mockFor, mockResponse, request } from './client';
@@ -9,7 +10,10 @@ import type { Detection, RobotErrorCode, RobotErrorRecord, RobotTask } from './r
 import { getPatrolRobots, getRouteConfig } from './route';
 import type { DailyReport, PatrolPoint } from './types';
 
-/** GET /reports/{date}  date: 'YYYY-MM-DD' */
+/**
+ * GET /reports/{date} (API 명세서 9-1) date: 'YYYY-MM-DD' 한국 날짜
+ * 미래 날짜는 400 report_date_in_future, 지난 날 저장 실패는 503 report_unavailable 이에요.
+ */
 export function getDailyReport(date: string): Promise<DailyReport> {
   return mockFor('reports') ? mockResponse({ ...mockReport, date }) : request(`/reports/${date}`);
 }
@@ -138,7 +142,7 @@ function mockPeriod(from: Date, to: Date): PeriodReport {
       { name: '잔디광장', count: k(4) },
       { name: '벤치 쉼터', count: k(2) },
     ],
-    hourly: mockReport.hourly.map((h) => ({ ...h, count: k(h.count) })),
+    hourly: mockReport.hourly.slice(3, 11).map((h) => ({ ...h, count: k(h.count) })), // 06–22시
     unpickable: Math.max(1, Math.round(days / 2)),
     errors: [{ code: 'path_blocked', robotName: 'Jubi', occurredAt: from.toISOString() }],
     missedPatrols: 0,
