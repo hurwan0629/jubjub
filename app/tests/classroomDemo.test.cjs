@@ -134,6 +134,8 @@ test('로봇이 아직 수신되지 않은 최초 화면에서도 경로 훅이 
         return {
           useState: (initial) => [typeof initial === 'function' ? initial() : initial, () => {}],
           useEffect: () => {},
+          useRef: (initial) => ({ current: initial }),
+          useCallback: (callback) => callback,
         };
       if (name === '@react-navigation/native') return { useIsFocused: () => true };
       if (name === 'react-native') return { AppState: { currentState: 'active' } };

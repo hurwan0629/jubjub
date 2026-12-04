@@ -25,6 +25,7 @@ export function usePastPatrol(active: boolean) {
     patrols,
     error: list.error,
     reload: list.reload,
+    refresh: list.refresh,
     selected,
     select: setPicked,
   };
