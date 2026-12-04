@@ -57,10 +57,19 @@ export class ApiError extends Error {
 }
 
 let authToken: string | null = null;
+const authListeners = new Set<(token: string | null) => void>();
+export function observeAuthToken(listener: (token: string | null) => void) {
+  authListeners.add(listener);
+  listener(authToken);
+  return () => {
+    authListeners.delete(listener);
+  };
+}
 
 /** 로그인 후 받은 JWT를 저장해 다음 요청부터 붙여요 */
 export function setAuthToken(token: string | null) {
   authToken = token;
+  authListeners.forEach((listener) => listener(token));
 }
 
 /** 실제 서버에 요청해요. 응답이 2xx가 아니면 ApiError를 던져요. */
