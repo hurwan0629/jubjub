@@ -18,7 +18,8 @@ export type ApiResource =
   | 'robot'
   | 'route'
   | 'robotRequests' // 로봇 배정 · 추가 요청 (server/app/routers/robot_assignment.py)
-  | 'decisions';
+  | 'decisions'
+  | 'patrols'; // 지난 순찰 목록 · 경로 (GET /patrols, GET /patrols/{id}/path)
 
 /**
  * 서버에 이미 만들어진 API. EXPO_PUBLIC_API_URL 이 있어도 여기 없는 자원은 목업을 써요.
@@ -33,6 +34,7 @@ const SERVER_READY: readonly ApiResource[] = [
   'robotRequests',
   'notifications',
   'reports', // 일일 보고 GET /reports/{date} (API 명세서 9-1)
+  'patrols', // 지난 순찰 GET /patrols?date=, GET /patrols/{id}/path
 ];
 
 /** 이 자원을 목업으로 처리할지 */

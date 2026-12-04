@@ -1,11 +1,30 @@
 import { useIsFocused } from '@react-navigation/native';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 
 import { getClassroomPark, getClassroomRoute, pollClassroomRobots } from '@/api/classroomDemo';
 import { ApiError, request } from '@/api/client';
 import type { Detection } from '@/api/robotProtocol';
 import type { AssignedRobot, ManagedPark, RouteConfig } from '@/api/types';
+
+function useManualRefresh() {
+  const [key, setKey] = useState(0);
+  const waiters = useRef<(() => void)[]>([]);
+  const take = useCallback(() => {
+    const pending = waiters.current.splice(0);
+    return () => pending.splice(0).forEach((done) => done());
+  }, []);
+  const refresh = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        waiters.current.push(done);
+        setKey((value) => value + 1);
+      }),
+    [],
+  );
+  useEffect(() => () => waiters.current.splice(0).forEach((done) => done()), []);
+  return { key, refresh, take };
+}
 
 function useVisible() {
   const focused = useIsFocused();
@@ -20,9 +39,14 @@ function useVisible() {
 /** 기존 탐지 API의 위경도를 그대로 도면에 표시해요. */
 export function useClassroomDetections(robotId: string | undefined) {
   const visible = useVisible();
+  const { key, refresh, take } = useManualRefresh();
   const [result, setResult] = useState<{ robotId: string; items: Detection[] }>();
   useEffect(() => {
-    if (!visible || !robotId) return;
+    const finish = take();
+    if (!visible || !robotId) {
+      finish();
+      return;
+    }
     let alive = true;
     let busy = false;
     let controller: AbortController;
@@ -41,6 +65,7 @@ export function useClassroomDetections(robotId: string | undefined) {
       } finally {
         clearTimeout(deadline);
         busy = false;
+        finish();
       }
     };
     void load();
@@ -49,9 +74,11 @@ export function useClassroomDetections(robotId: string | undefined) {
       alive = false;
       controller?.abort();
       clearInterval(timer);
+      finish();
     };
-  }, [robotId, visible]);
+  }, [robotId, visible, key, take]);
   return {
+    refresh,
     detections:
       result?.robotId === robotId
         ? (result?.items ?? []).map((item) => ({ id: item.id, position: { latitude: item.lat, longitude: item.lng } }))
@@ -96,37 +123,50 @@ export function useClassroomDemoPark() {
 
 export function useClassroomRobots(park: ManagedPark) {
   const visible = useVisible();
+  const { key, refresh, take } = useManualRefresh();
   const [robots, setRobots] = useState<AssignedRobot[]>([]);
   const [error, setError] = useState<Error>();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (!visible) return;
+    const finish = take();
+    if (!visible) {
+      finish();
+      return;
+    }
     const stop = pollClassroomRobots(
       park,
       (value) => {
         setRobots(value);
         setError(undefined);
+        finish();
       },
       (e) => {
         setError(e);
         if (e instanceof ApiError && [401, 403, 409].includes(e.status)) setRobots([]);
+        finish();
       },
     );
     const clock = setInterval(() => setNow(Date.now()), 500);
     return () => {
       stop();
       clearInterval(clock);
+      finish();
     };
-  }, [park, visible]);
-  return { robots, error, now };
+  }, [park, visible, key, take]);
+  return { robots, error, now, refresh };
 }
 
 export function useClassroomRoute(park: ManagedPark, robotId: string | undefined) {
   const visible = useVisible();
+  const { key, refresh, take } = useManualRefresh();
   const [result, setResult] = useState<{ robotId: string; route: RouteConfig }>();
   const [error, setError] = useState<Error>();
   useEffect(() => {
-    if (!visible || !robotId) return;
+    const finish = take();
+    if (!visible || !robotId) {
+      finish();
+      return;
+    }
     let alive = true;
     let controller: AbortController;
     let busy = false;
@@ -149,6 +189,7 @@ export function useClassroomRoute(park: ManagedPark, robotId: string | undefined
       } finally {
         busy = false;
         clearTimeout(deadline);
+        finish();
       }
     };
     void load();
@@ -157,7 +198,8 @@ export function useClassroomRoute(park: ManagedPark, robotId: string | undefined
       alive = false;
       controller?.abort();
       clearInterval(timer);
+      finish();
     };
-  }, [park, robotId, visible]);
-  return { route: result && result.robotId === robotId ? result.route : undefined, error };
+  }, [park, robotId, visible, key, take]);
+  return { route: result && result.robotId === robotId ? result.route : undefined, error, refresh };
 }
