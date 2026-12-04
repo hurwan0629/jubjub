@@ -14,7 +14,7 @@ from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 
 # ===== 설정 (임시값. SLAM 지도 만든 뒤 RViz에서 보이는 좌표로 바꾸기) =====
 LEFT, MID, RIGHT = 4.6, 2.3, 0.0               # 가로줄 왼쪽 끝 / 세로줄 / 오른쪽 끝(원점)의 x (m)
-ROWS = [0.0, -0.32, -0.72, -1.16, -1.56]       # 가로줄들의 y (m), 아래 줄부터 위 줄 순서
+ROWS = [0.0, 0.40, 0.84, 1.24, 1.56]       # 가로줄들의 y (m), 아래 줄부터 위 줄 순서
 STEP = 0.5         # 선 위에 이 간격(m)마다 지나갈 점을 찍는다 (촘촘할수록 선에 붙어 감)
 TURN_FIRST = 60    # 다음 선이 이 각도(도)보다 옆·뒤면 제자리에서 먼저 돈다 (카메라·라이다는 앞만 봄)
 LAPS = 1           # 몇 바퀴 돌지
@@ -56,11 +56,11 @@ def make_goal(nav, x, y, degrees):
 
 # 꼭짓점 순서 (선이 꺾이는 자리. 0.5m 간격 점은 line()에서 찍음)
 def make_route():
-    bottom = ROWS[0]
-    route = [(LEFT, bottom), (MID, bottom)]               # 원점에서 아래 줄
-    for y in ROWS[1:]:                                    # 세로줄 타고 한 줄씩 위로
+    start = ROWS[0]
+    route = [(LEFT, start), (MID, start)]                 # 원점에서 위 줄
+    for y in ROWS[1:]:                                    # 세로줄 타고 한 줄씩 아래로
         route += [(MID, y), (RIGHT, y), (LEFT, y), (MID, y)]
-    route += [(MID, bottom), (RIGHT, bottom)]             # 세로줄 타고 내려와 원점으로
+    route += [(MID, start), (RIGHT, start)]               # 세로줄 타고 올라와 원점으로
     return route
 
 
