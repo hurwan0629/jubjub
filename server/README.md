@@ -1,5 +1,7 @@
 # JUBJUB 서버 (FastAPI · PostgreSQL)
 
+- 지난 순찰 경로 저장·조회와 배포 방법: [PATROL_PATHS.md](PATROL_PATHS.md)
+
 관리자 앱(`app/`)과 로봇·에이전트를 잇는 API 서버예요. DB는 팀이 같이 쓰는 Supabase(PostgreSQL) 프로젝트 하나를 써요. 개발할 때 도커는 필요 없어요.
 
 - Jira: KAN-84 백엔드 에픽 / KAN-85 기본 세팅
