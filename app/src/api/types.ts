@@ -378,17 +378,23 @@ export type PatrolPathPoint = {
   longitude: number | null;
 };
 
+/** 지난 순찰에서 탐지 · 오류가 생긴 곳. 위경도는 공원 기준점이 없던 때 null이에요. */
+export type PatrolPathPosition = {
+  x: number | null;
+  y: number | null;
+  latitude: number | null;
+  longitude: number | null;
+};
+
 /** A-02 지도 - 지난 순찰: 순찰 하나의 경로와 그때 생긴 탐지 · 오류 (GET /patrols/{id}/path) */
 export type PatrolPath = {
   taskId: string;
   points: PatrolPathPoint[]; // 경로가 없으면 빈 배열
-  detections: {
+  detections: (PatrolPathPosition & {
     id: string;
     material: 'plastic' | 'can' | 'glass' | 'general';
     pickupResult: 'collected' | 'failed' | null;
-    latitude: number;
-    longitude: number;
     time: string;
-  }[];
-  errors: { code: string; action: string; latitude: number; longitude: number; time: string }[];
+  })[];
+  errors: (PatrolPathPosition & { code: string; action: string; time: string })[];
 };

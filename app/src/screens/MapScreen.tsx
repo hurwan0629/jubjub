@@ -23,7 +23,7 @@ import { distanceMeters } from '@/utils/geo';
 import { ClassroomMapScreen } from './map/ClassroomMapScreen';
 import { MapSheet } from './map/MapSheet';
 import type { MapSelection } from './map/MapSheet';
-import { errorText, pathCoords, patrolHeadline } from './map/pastPatrol';
+import { errorText, geoOf, pathCoords, patrolHeadline } from './map/pastPatrol';
 import { PastPatrolPanel } from './map/PastPatrolPanel';
 import { usePastPatrol } from './map/usePastPatrol';
 
@@ -100,20 +100,32 @@ function pastMarkersOf(data: SavedRouteMap, path: PatrolPath | null): ParkMapMar
     position: st.position,
     label: st.name,
   }));
-  const failed: ParkMapMarker[] = (path?.detections ?? [])
-    .filter((d) => d.pickupResult === 'failed')
-    .map((d) => ({
-      id: `past-detection-${d.id}`,
-      kind: 'unpickable' as const,
-      position: { latitude: d.latitude, longitude: d.longitude },
-      label: `${MATERIAL_SHORT[d.material]} · ${formatTime(new Date(d.time))}`,
-    }));
-  const stops: ParkMapMarker[] = (path?.errors ?? []).map((e, i) => ({
-    id: `past-error-${i}`,
-    kind: 'robot' as const,
-    position: { latitude: e.latitude, longitude: e.longitude },
-    label: `${formatTime(new Date(e.time))} ${errorText(e.code)}`,
-  }));
+  const failed: ParkMapMarker[] = (path?.detections ?? []).flatMap((d) => {
+    const position = geoOf(d);
+    return d.pickupResult === 'failed' && position
+      ? [
+          {
+            id: `past-detection-${d.id}`,
+            kind: 'unpickable' as const,
+            position,
+            label: `${MATERIAL_SHORT[d.material] ?? '쓰레기'} · ${formatTime(new Date(d.time))}`,
+          },
+        ]
+      : [];
+  });
+  const stops: ParkMapMarker[] = (path?.errors ?? []).flatMap((e, i) => {
+    const position = geoOf(e);
+    return position
+      ? [
+          {
+            id: `past-error-${i}`,
+            kind: 'robot' as const,
+            position,
+            label: `${formatTime(new Date(e.time))} ${errorText(e.code)}`,
+          },
+        ]
+      : [];
+  });
   return [...stations, ...failed, ...stops];
 }
 

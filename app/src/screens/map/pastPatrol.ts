@@ -62,10 +62,13 @@ export function patrolHeadline(
 }
 
 /** 위경도가 있는 점만 지도 좌표로 */
+/** 위경도가 있으면 지도 좌표로, 없으면 null (공원 기준점이 없던 때) */
+export function geoOf(p: { latitude: number | null; longitude: number | null }): LatLng | null {
+  return p.latitude != null && p.longitude != null ? { latitude: p.latitude, longitude: p.longitude } : null;
+}
+
 export function pathCoords(path: PatrolPath | null | undefined): LatLng[] {
-  return (path?.points ?? []).flatMap((p) =>
-    p.latitude != null && p.longitude != null ? [{ latitude: p.latitude, longitude: p.longitude }] : [],
-  );
+  return (path?.points ?? []).flatMap((p) => geoOf(p) ?? []);
 }
 
 const ERROR_TEXT: Record<string, string> = {

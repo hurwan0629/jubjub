@@ -14,7 +14,7 @@ import { formatTime } from '@/utils/date';
 import { loopPath } from '@/utils/route';
 
 import { ClassroomCanvas } from './ClassroomCanvas';
-import { errorText, pathCoords, patrolHeadline } from './pastPatrol';
+import { errorText, geoOf, pathCoords, patrolHeadline } from './pastPatrol';
 import { PastPatrolPanel } from './PastPatrolPanel';
 import { usePastPatrol } from './usePastPatrol';
 
@@ -34,17 +34,17 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const stops = [
     ...(pastPath?.errors ?? []).map((e, i) => ({
       id: `error-${i}`,
-      position: { latitude: e.latitude, longitude: e.longitude },
+      position: geoOf(e),
       label: `${formatTime(new Date(e.time))} ${errorText(e.code)}`,
     })),
     ...(pastPath?.detections ?? [])
       .filter((d) => d.pickupResult === 'failed')
       .map((d) => ({
         id: `detection-${d.id}`,
-        position: { latitude: d.latitude, longitude: d.longitude },
+        position: geoOf(d),
         label: `${formatTime(new Date(d.time))} 못 주움`,
       })),
-  ];
+  ].flatMap(({ position, ...stop }) => (position ? [{ ...stop, position }] : []));
   const outside = markers.some((marker) => !geoToCanvas(park.bounds, classroomDemo, marker.position).inside);
   const robotOutside =
     robot?.lat != null &&

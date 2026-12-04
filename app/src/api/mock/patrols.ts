@@ -100,11 +100,15 @@ export function mockPatrolPath(id: string, plannedRoute: LatLng[]): PatrolPath {
             id: `${id}-d1`,
             material: 'glass',
             pickupResult: 'failed',
+            x: null,
+            y: null,
             ...pick(Math.floor(used.length / 3)),
             time: at(4),
           },
         ]
       : [],
-    errors: stopped ? [{ code: 'path_blocked', action: 'abort', ...last, time: at(used.length - 1) }] : [],
+    errors: stopped
+      ? [{ code: 'path_blocked', action: 'abort', x: null, y: null, ...last, time: at(used.length - 1) }]
+      : [],
   };
 }
