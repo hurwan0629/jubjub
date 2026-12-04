@@ -64,12 +64,12 @@ export const REPEAT_LABEL: Record<ScheduleRepeat, string> = {
   weekends: '주말',
 };
 
-/** 지도 점선: route(한 개)와 routes(여러 개)를 한 목록으로 합쳐요. 점이 2개 이상인 경로만 그려요. */
+/** 지도 경로: route(한 개)와 routes(여러 개)를 한 목록으로 합쳐요. 점이 2개 이상인 경로만 그려요. solid면 실선이에요. */
 export function routeLines(
   route: LatLng[] | undefined,
-  routes: { id: string; coords: LatLng[]; color: string }[] | undefined,
+  routes: { id: string; coords: LatLng[]; color: string; solid?: boolean }[] | undefined,
   color: string,
 ) {
-  const lines = [...(route ? [{ id: 'route', coords: route, color }] : []), ...(routes ?? [])];
+  const lines = [...(route ? [{ id: 'route', coords: route, color, solid: false }] : []), ...(routes ?? [])];
   return lines.filter((line) => line.coords.length > 1);
 }

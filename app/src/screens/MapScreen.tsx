@@ -1,4 +1,4 @@
-// A-02 지도. 웹에서는 OpenStreetMap, 개발용 빌드에서는 네이버 지도, Expo Go에서는 도식 지도를 보여 줘요.
+// A-02 지도 (실시간 · 지난 순찰). 웹에서는 OpenStreetMap, 개발용 빌드에서는 네이버 지도, Expo Go에서는 도식 지도를 보여 줘요.
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -7,11 +7,12 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import type { LatLng, MapDetection, SavedRobotRoute, SavedRouteMap } from '@/api/types';
+import type { LatLng, MapDetection, PatrolPath, SavedRobotRoute, SavedRouteMap } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
-import type { ParkMapHandle, ParkMapMarker } from '@/components';
+import type { ParkMapHandle, ParkMapMarker, ParkMapRoute } from '@/components';
 import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
 import { useSavedRouteMap } from '@/hooks/useMap';
+import { usePatrolPath } from '@/hooks/usePatrols';
 import { selectRobot } from '@/hooks/useSelectedRobot';
 import { icons } from '@/icons';
 import type { RootParams, TabParams } from '@/navigation';
@@ -22,29 +23,9 @@ import { distanceMeters } from '@/utils/geo';
 import { ClassroomMapScreen } from './map/ClassroomMapScreen';
 import { MapSheet } from './map/MapSheet';
 import type { MapSelection } from './map/MapSheet';
-
-/** 히트맵 칸 크기 (위도 · 경도 약 0.0003도 ≈ 30m). 칸마다 탐지 건수를 숫자로 보여 줘요. */
-const HEAT_CELL = 0.0003;
-
-/** 최근 7일 탐지를 칸으로 묶어요 (A-02 지도 - 발생 히트맵) */
-function heatMarkers(detections: MapDetection[]): ParkMapMarker[] {
-  const cells = new Map<string, { lat: number; lng: number; count: number }>();
-  detections.forEach((d) => {
-    const key = `${Math.round(d.position.latitude / HEAT_CELL)}:${Math.round(d.position.longitude / HEAT_CELL)}`;
-    const cell = cells.get(key) ?? { lat: 0, lng: 0, count: 0 };
-    cell.lat += d.position.latitude;
-    cell.lng += d.position.longitude;
-    cell.count += 1;
-    cells.set(key, cell);
-  });
-  return [...cells.entries()].map(([key, c]) => ({
-    id: `heat-${key}`,
-    kind: 'point' as const,
-    position: { latitude: c.lat / c.count, longitude: c.lng / c.count },
-    label: `${c.count}건`,
-    order: c.count,
-  }));
-}
+import { errorText, pathCoords, patrolHeadline } from './map/pastPatrol';
+import { PastPatrolPanel } from './map/PastPatrolPanel';
+import { usePastPatrol } from './map/usePastPatrol';
 
 /** 탐지 위치와 가장 가까운 순찰 지점 이름 (상세 카드 제목) */
 function nearestPlace(data: SavedRouteMap, position: LatLng) {
@@ -111,6 +92,31 @@ function markersOf(data: SavedRouteMap): ParkMapMarker[] {
   return [...stations, ...points, ...unpickable, ...robots];
 }
 
+/** 지난 순찰 지도: 분리수거장 · 그 순찰에서 줍지 못한 쓰레기 · 멈춘 곳 */
+function pastMarkersOf(data: SavedRouteMap, path: PatrolPath | null): ParkMapMarker[] {
+  const stations: ParkMapMarker[] = data.stations.map((st) => ({
+    id: `station-${st.id}`,
+    kind: 'station',
+    position: st.position,
+    label: st.name,
+  }));
+  const failed: ParkMapMarker[] = (path?.detections ?? [])
+    .filter((d) => d.pickupResult === 'failed')
+    .map((d) => ({
+      id: `past-detection-${d.id}`,
+      kind: 'unpickable' as const,
+      position: { latitude: d.latitude, longitude: d.longitude },
+      label: `${MATERIAL_SHORT[d.material]} · ${formatTime(new Date(d.time))}`,
+    }));
+  const stops: ParkMapMarker[] = (path?.errors ?? []).map((e, i) => ({
+    id: `past-error-${i}`,
+    kind: 'robot' as const,
+    position: { latitude: e.latitude, longitude: e.longitude },
+    label: `${formatTime(new Date(e.time))} ${errorText(e.code)}`,
+  }));
+  return [...stations, ...failed, ...stops];
+}
+
 const MATERIAL_SHORT: Record<MapDetection['material'], string> = {
   plastic: '페트',
   can: '캔',
@@ -141,7 +147,7 @@ export function MapScreen(props: Props) {
 }
 
 function OutdoorMapScreen({ navigation }: Props) {
-  const [layer, setLayer] = useState<'live' | 'heat'>('live');
+  const [layer, setLayer] = useState<'live' | 'past'>('live');
   const { data, error, reload } = useSavedRouteMap();
   const map = useRef<ParkMapHandle>(null);
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
@@ -156,9 +162,31 @@ function OutdoorMapScreen({ navigation }: Props) {
       })) ?? [],
     [data],
   );
+  // 지난 순찰: 고른 순찰을 돈 로봇의 계획 경로(점선) 위에 실제로 지나간 길(실선)을 겹쳐 그려요
+  const pastOn = layer === 'past';
+  const past = usePastPatrol(pastOn);
+  const pastRobotRoute =
+    data?.routes.find((r) => r.robotName === past.selected?.robotName && r.points.length) ??
+    data?.routes.find((r) => r.points.length);
+  const planned = useMemo(() => (pastRobotRoute ? loopOf(pastRobotRoute) : []), [pastRobotRoute]);
+  const { data: pastPath } = usePatrolPath(pastOn && past.selected?.hasPath ? past.selected.id : undefined, planned);
+  const pastRoutes = useMemo<ParkMapRoute[]>(() => {
+    const walked = pathCoords(pastPath);
+    return [
+      ...(planned.length > 1 ? [{ id: 'past-planned', coords: planned, color: colors.brand }] : []),
+      ...(walked.length > 1 ? [{ id: 'past-walked', coords: walked, color: colors.brandText, solid: true }] : []),
+    ];
+  }, [planned, pastPath]);
+
+  // 고른 순찰 경로(없으면 계획 경로)가 다 보이게 지도를 맞춰요
+  const pastFocus = useMemo(() => {
+    const walked = pathCoords(pastPath);
+    return walked.length > 1 ? walked : planned;
+  }, [pastPath, planned]);
+
   const markers = useMemo(
-    () => (data ? (layer === 'heat' ? heatMarkers(data.detections) : markersOf(data)) : []),
-    [data, layer],
+    () => (data ? (layer === 'past' ? pastMarkersOf(data, pastPath) : markersOf(data)) : []),
+    [data, layer, pastPath],
   );
   const hasRoute = !!data?.routes.some((route) => route.points.length > 0);
   const [selection, setSelection] = useState<MapSelection | null>(null);
@@ -167,7 +195,7 @@ function OutdoorMapScreen({ navigation }: Props) {
 
   /** 마커 id → 상세 카드 (A-03) */
   const openMarker = (id: string) => {
-    if (!data || layer === 'heat') return;
+    if (!data || layer === 'past') return;
     if (id.startsWith('detection-')) {
       const detection = data.detections.find((d) => `detection-${d.id}` === id);
       if (detection) setSelection({ kind: 'detection', detection, place: nearestPlace(data, detection.position) });
@@ -193,13 +221,13 @@ function OutdoorMapScreen({ navigation }: Props) {
       <FilterBar>
         <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={104} />
         <FilterChip
-          label="히트맵"
-          selected={layer === 'heat'}
+          label="지난 순찰"
+          selected={layer === 'past'}
           onPress={() => {
-            setLayer('heat');
+            setLayer('past');
             setSelection(null);
           }}
-          minWidth={88}
+          minWidth={104}
         />
       </FilterBar>
 
@@ -210,7 +238,9 @@ function OutdoorMapScreen({ navigation }: Props) {
             style={s.map}
             bounds={data.bounds}
             area={data.area}
-            routes={layer === 'heat' ? undefined : routes}
+            routes={layer === 'past' ? pastRoutes : routes}
+            focus={layer === 'past' ? pastFocus : undefined}
+            focusBottomInset={layer === 'past' ? 330 : 0}
             markers={markers}
             onMarkerPress={openMarker}
           />
@@ -222,8 +252,8 @@ function OutdoorMapScreen({ navigation }: Props) {
         <View style={s.liveBadge}>
           <Icon source={icons.radio} size={16} />
           <Text variant="12-semibold" color={stopped && layer === 'live' ? 'error' : 'brandText'}>
-            {layer === 'heat'
-              ? `최근 7일 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`
+            {layer === 'past'
+              ? patrolHeadline(past.selected, pastPath, past.patrols)
               : stopped
                 ? `로봇 오류 · ${stopped.errorSince ? `${formatTime(new Date(stopped.errorSince))}부터 ` : ''}멈춰 있어요`
                 : `실시간 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`}
@@ -238,7 +268,7 @@ function OutdoorMapScreen({ navigation }: Props) {
             </Text>
             <Button label="다시 불러오기" variant="soft" onPress={reload} />
           </View>
-        ) : data && !hasRoute ? (
+        ) : data && !hasRoute && layer === 'live' ? (
           <View style={s.notice}>
             <Text variant="15-bold">아직 저장된 순찰 경로가 없어요</Text>
             <Text variant="13-regular" color="textSub">
@@ -289,15 +319,18 @@ function OutdoorMapScreen({ navigation }: Props) {
             onEditRoute={() => navigation.navigate('RouteEdit')}
             onStations={() => navigation.navigate('Stations')}
           />
-        ) : layer === 'heat' ? (
-          <View style={s.bottomInfo}>
-            <View style={s.heatLegend}>
-              <Text variant="12-bold">최근 7일 기준 · 탐지 {data?.detections.length ?? 0}건</Text>
-              <Text variant="11-regular" color="textSub">
-                숫자는 그 근처에서 로봇이 찾은 쓰레기 수예요. 많은 곳일수록 숫자가 커요
-              </Text>
-            </View>
-          </View>
+        ) : layer === 'past' ? (
+          <PastPatrolPanel
+            style={s.pastPanel}
+            date={past.date}
+            today={past.today}
+            onDateChange={past.changeDate}
+            patrols={past.patrols}
+            error={past.error}
+            onRetry={past.reload}
+            selectedId={past.selected?.id}
+            onSelect={past.select}
+          />
         ) : (
           <View style={s.bottomInfo}>
             <View style={s.legend}>
@@ -356,13 +389,7 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   legendItem: { alignItems: 'center', gap: 5 },
-  heatLegend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    padding: space[16],
-    gap: 6,
-    ...softShadow,
-  },
+  pastPanel: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   notice: {
     position: 'absolute',
     left: space[16],

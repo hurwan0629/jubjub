@@ -18,8 +18,8 @@ export type ParkMapMarker = {
   order?: number;
 };
 
-/** 지도에 그리는 점선 경로 하나 */
-export type ParkMapRoute = { id: string; coords: LatLng[]; color: string };
+/** 지도에 그리는 경로 하나. 기본은 점선(계획한 순찰 경로)이고, solid면 실선(로봇이 실제로 지나간 길)이에요. */
+export type ParkMapRoute = { id: string; coords: LatLng[]; color: string; solid?: boolean };
 
 /** 지도 조작 버튼(공원 가운데로 · 확대 · 축소)이 부르는 동작 */
 export type ParkMapHandle = {
@@ -47,6 +47,13 @@ export type ParkMapProps = {
   /** 공원 밖(경계 밖의 도로 · 건물 등)을 꾹 눌렀을 때 (안내 문구를 보여 줄 때 써요) */
   onLongPressOutside?: (position: LatLng) => void;
   onMarkerPress?: (id: string) => void;
+  /**
+   * 이 좌표들이 다 보이게 카메라를 맞춰요. 내용이 바뀔 때마다 다시 맞춰요 (지난 순찰: 고른 순찰 경로).
+   * 도식 지도(Expo Go)는 맞추지 않아요.
+   */
+  focus?: LatLng[];
+  /** focus를 맞출 때 아래를 가리는 시트 높이(pt). 그만큼 위쪽에 경로를 보여 줘요. */
+  focusBottomInset?: number;
   /** 아직 공원을 고르지 않았을 때처럼 지도를 흐리게 */
   faded?: boolean;
   /** 지도 위에 겹쳐 그릴 것 (안내 칩 등). 지도 조작을 막지 않아요. */

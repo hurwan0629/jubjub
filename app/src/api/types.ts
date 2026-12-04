@@ -351,3 +351,44 @@ export type ParkChange = {
   reviewedAt: string | null;
   conflictingManagerName: string | null;
 };
+
+/** 순찰 결과. running은 아직 끝나지 않은 순찰이에요. */
+export type PatrolResult = 'completed' | 'stopped' | 'aborted' | 'missed' | 'running';
+
+/** A-02 지도 - 지난 순찰: 그날 순찰 목록 한 줄 (GET /patrols?date=YYYY-MM-DD, 최신이 먼저) */
+export type PatrolSummary = {
+  id: string;
+  robotName: string;
+  startedAt: string; // ISO
+  endedAt: string | null; // 진행 중이면 null
+  result: PatrolResult;
+  pickups: number; // 주운 쓰레기
+  failed: number; // 줍지 못한 쓰레기
+  errors: number; // 순찰 중 오류
+  distanceM: number | null; // 실제로 다닌 거리 (경로가 없으면 null)
+  hasPath: boolean; // 저장된 경로가 있는지 (끝난 순찰만 있어요)
+};
+
+/** 로봇이 지나간 점 하나. 위치는 SLAM 좌표(x, y)와 위경도를 둘 다 받아요. */
+export type PatrolPathPoint = {
+  t: string; // ISO
+  x: number | null;
+  y: number | null;
+  latitude: number | null; // 공원 기준점이 없던 때는 null
+  longitude: number | null;
+};
+
+/** A-02 지도 - 지난 순찰: 순찰 하나의 경로와 그때 생긴 탐지 · 오류 (GET /patrols/{id}/path) */
+export type PatrolPath = {
+  taskId: string;
+  points: PatrolPathPoint[]; // 경로가 없으면 빈 배열
+  detections: {
+    id: string;
+    material: 'plastic' | 'can' | 'glass' | 'general';
+    pickupResult: 'collected' | 'failed' | null;
+    latitude: number;
+    longitude: number;
+    time: string;
+  }[];
+  errors: { code: string; action: string; latitude: number; longitude: number; time: string }[];
+};
