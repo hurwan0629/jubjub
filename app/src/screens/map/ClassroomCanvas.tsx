@@ -1,7 +1,17 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { Animated, StyleSheet, View } from 'react-native';
-import Svg, { Circle, ClipPath, Defs, G, Image as SvgImage, Line, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, {
+  Circle,
+  ClipPath,
+  Defs,
+  G,
+  Image as SvgImage,
+  Line,
+  Polyline,
+  Rect,
+  Text as SvgText,
+} from 'react-native-svg';
 
 import type { AssignedRobot, LatLng, ParkBounds } from '@/api/types';
 import { classroomDemo as map } from '@/config/classroomDemo';
@@ -17,6 +27,11 @@ type Props = {
   markers: ReferenceTarget[];
   detections?: { id: string; position: LatLng }[];
   now: number;
+  /** 지난 순찰: 계획 경로(점선)와 로봇이 실제로 지나간 길(실선) */
+  planned?: LatLng[];
+  walked?: LatLng[];
+  /** 지난 순찰: 멈춘 곳 · 줍지 못한 쓰레기 표시 */
+  stops?: { id: string; position: LatLng; label: string }[];
 };
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
@@ -103,10 +118,25 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
     </G>
   );
 }
-export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, detections = [], now }: Props) {
+export function ClassroomCanvas({
+  bounds,
+  robots,
+  selectedRobotId,
+  markers,
+  detections = [],
+  now,
+  planned = [],
+  walked = [],
+  stops = [],
+}: Props) {
   const clipPrefix = `classroom-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const start = { x: map.width * map.startRatio.fx, y: map.height * map.startRatio.fy };
   const pixels = markers.map((marker) => ({ ...marker, pixel: geoToCanvas(bounds, map, marker.position) }));
+  const line = (coords: LatLng[]) =>
+    coords
+      .map((p) => geoToCanvas(bounds, map, p))
+      .map((p) => `${p.x},${p.y}`)
+      .join(' ');
   return (
     <View style={s.root}>
       <Svg
@@ -136,6 +166,26 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
             />
           </G>
         ))}
+        {planned.length > 1 ? (
+          <Polyline
+            points={line(planned)}
+            fill="none"
+            stroke={colors.brand}
+            strokeWidth={1.2 * unit}
+            strokeDasharray={`${3 * unit} ${3 * unit}`}
+            strokeLinecap="round"
+          />
+        ) : null}
+        {walked.length > 1 ? (
+          <Polyline
+            points={line(walked)}
+            fill="none"
+            stroke={colors.brandText}
+            strokeWidth={2 * unit}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
         {pixels
           .filter((marker) => marker.pixel.inside)
           .map((marker, index) => (
@@ -193,6 +243,22 @@ export function ClassroomCanvas({ bounds, robots, selectedRobotId, markers, dete
               stroke={colors.card}
               strokeWidth={unit}
             />
+          ) : null;
+        })}
+        {stops.map((stop) => {
+          const p = geoToCanvas(bounds, map, stop.position);
+          return p.inside ? (
+            <G key={stop.id}>
+              <Circle cx={p.x} cy={p.y} r={MARKER_R} fill={colors.error} stroke={colors.card} strokeWidth={unit} />
+              <HaloText
+                x={p.x + LABEL_X}
+                y={p.y + middle(4.5 * unit + TEXT_GROW)}
+                fontSize={4.5 * unit + TEXT_GROW}
+                fill={colors.error}
+              >
+                {stop.label}
+              </HaloText>
+            </G>
           ) : null;
         })}
         <G id="slam-start-point">

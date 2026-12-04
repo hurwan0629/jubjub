@@ -1,6 +1,6 @@
 // 공통 지도 컴포넌트 (KAN-28): 공원 범위 고정 · 마커 표시 · 꾹 눌러 좌표 받기.
 // 개발용 빌드에서는 네이버 지도, 네이버 지도 모듈이 없는 앱(Expo Go 등)에서는 도식 지도(ParkMapSchematic)로 같은 동작을 해요.
-import { useImperativeHandle, useRef, useState } from 'react';
+import { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { StyleSheet, TurboModuleRegistry, View } from 'react-native';
 
 import { colors } from '@/theme';
@@ -71,6 +71,8 @@ function NaverParkMap({
   onLongPress,
   onLongPressOutside,
   onMarkerPress,
+  focus: focusPoints,
+  focusBottomInset = 0,
   faded,
   children,
   style,
@@ -89,6 +91,20 @@ function NaverParkMap({
       ),
     ),
   );
+  // 고른 경로가 다 보이게 맞춰요. 아래 시트에 가리는 만큼 남쪽으로 범위를 늘려 경로가 위쪽에 오게 해요.
+  const focusKey = (focusPoints ?? []).map((p) => `${p.latitude},${p.longitude}`).join(';');
+  const [boxHeight, setBoxHeight] = useState(0);
+  useEffect(() => {
+    if (!focusPoints?.length) return;
+    const fit = focusBounds(focusPoints, bounds, 0.0005);
+    const span = fit.northEast.latitude - fit.southWest.latitude;
+    const covered = boxHeight > focusBottomInset ? focusBottomInset / (boxHeight - focusBottomInset) : 0;
+    mapRef.current?.animateRegionTo(
+      toRegion({ ...fit, southWest: { ...fit.southWest, latitude: fit.southWest.latitude - span * covered } }),
+    );
+    // focusKey로 내용이 바뀔 때만 맞춰요
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusKey, focusBottomInset, boxHeight]);
   // 지금 카메라 위치 (확대 · 축소할 때 기준)
   const camera = useRef<{ latitude: number; longitude: number; zoom: number } | null>(null);
 
@@ -103,7 +119,7 @@ function NaverParkMap({
   }));
 
   return (
-    <View style={[s.box, style]}>
+    <View style={[s.box, style]} onLayout={(e) => setBoxHeight(e.nativeEvent.layout.height)}>
       <NaverMapView
         ref={mapRef}
         style={StyleSheet.absoluteFill}
@@ -137,7 +153,13 @@ function NaverParkMap({
           />
         ) : null}
         {routeLines(route, routes, colors.brand).map((line) => (
-          <NaverMapPolylineOverlay key={line.id} coords={line.coords} color={line.color} width={3} pattern={[5, 6]} />
+          <NaverMapPolylineOverlay
+            key={line.id}
+            coords={line.coords}
+            color={line.color}
+            width={line.solid ? 4 : 3}
+            pattern={line.solid ? [] : [5, 6]}
+          />
         ))}
         {markers.map((m) => (
           <NaverMapMarkerOverlay
