@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     robot_command_timeout_seconds: float = Field(default=5, gt=0, le=60)
     robot_heartbeat_timeout_seconds: float = Field(default=10, ge=5, le=120)
     robot_schedule_enabled: bool = False
+    patrol_path_min_step_m: float = Field(default=0.5, gt=0, allow_inf_nan=False)
+    patrol_path_max_points: int = Field(default=5000, ge=1, le=100000)
 
     # 사진 저장 폴더
     photo_dir: Path = Path("./storage/photos")

@@ -23,7 +23,7 @@ from app.models import (
     RoutePoint,
 )
 from app.schemas.robot_protocol import RobotMessage
-from app.services import photo_storage
+from app.services import patrol_path, photo_storage
 from app.services.notifications import enqueue_notification
 from app.services.photos import validate_image
 from app.services.robot_coordinates import to_geo
@@ -105,6 +105,7 @@ def _status(db, robot, message, payload, received):
     if message.type == "hello" and payload.state == "idle" and payload.pending_count == 0:
         for task in active_tasks(db, robot.id):
             task.result, task.ended_at = "aborted", max(received, utc(task.started_at))
+            patrol_path.flush(db, task)
     robot.status = payload.state
     if payload.state == "error" and previous_status != "error" and robot.park_id:
         notify(
@@ -136,6 +137,8 @@ def _status(db, robot, message, payload, received):
         if exc.code != "robot_anchors_required":
             raise
         robot.lat = robot.lng = None
+    if payload.patrol_id is not None and payload.state in ("working", "returning"):
+        patrol_path.add_point(payload.patrol_id, received, robot.slam_x, robot.slam_y, robot.lat, robot.lng)
 
 
 def _event(db, robot, message, payload, received):
@@ -170,6 +173,7 @@ def _event(db, robot, message, payload, received):
             raise AppError(409, "이미 다른 종료 결과가 저장됐어요", code="robot_task_conflict")
         if task.ended_at is None:
             task.result, task.ended_at = payload.result, max(message.occurred_at, utc(task.started_at))
+            patrol_path.flush(db, task)
             title = {"completed": "순찰이 완료됐어요", "stopped": "순찰이 중지됐어요", "aborted": "순찰이 중단됐어요"}[
                 payload.result
             ]
@@ -257,6 +261,7 @@ def _event(db, robot, message, payload, received):
             robot.status = "returning" if payload.action == "returning" else "error"
         if task and task.ended_at is None and payload.action == "stopped":
             task.result, task.ended_at = "aborted", max(message.occurred_at, utc(task.started_at))
+            patrol_path.flush(db, task)
         notify(
             db, park_id, robot.id, "robot_error", "로봇 오류가 발생했어요", payload.code, message.occurred_at, lat, lng
         )

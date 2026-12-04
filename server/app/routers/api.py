@@ -11,6 +11,7 @@ from app.routers import (
     notifications,
     operations,
     patrol,
+    patrol_history,
     photos,
     reports,
     robot_assignment,
@@ -30,6 +31,7 @@ def me(user: User = Depends(get_current_user), db: Session = Depends(get_db)) ->
 
 # 이후 업무 라우터는 router.include_router(...)로 추가하면 Bearer 인증이 적용돼요.
 router.include_router(patrol.router)
+router.include_router(patrol_history.router)
 router.include_router(approval.router)
 router.include_router(operations.router)
 router.include_router(robot_assignment.router)
