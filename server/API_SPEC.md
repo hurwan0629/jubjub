@@ -111,6 +111,8 @@ Authorization: Bearer <accessToken>
 | 61 | 제안 받기 (운영 개선 제안 실행) | POST | /robots/{robot_id}/proposals/generate | 승인된 하위·총관리자 |
 | 62 | 제안 적용 | POST | /proposals/{proposal_id}/apply | 승인된 하위관리자 |
 | 63 | 제안 무시 | POST | /proposals/{proposal_id}/dismiss | 승인된 하위관리자 |
+| 64 | 총관리자 — 공원별 일일 보고 | GET | /admin/parks/{park_id}/reports | 총관리자 |
+| 65 | 총관리자 — 일일 보고 바로 만들기(시연용) | POST | /admin/agent/daily-report | 총관리자 |
 
 ## 3.01. 서버·DB 상태 확인
 
@@ -3157,13 +3159,13 @@ DELETE /push-tokens
 
 ### GET /reports/{date}
 
-기능: 로그인한 manager의 승인된 공원에서 그날(한국 시간 0시~다음 날 0시) 기록을 모아 숫자와 요약 문장으로 돌려줍니다. 탐지(detections)·작업(robot_tasks)·지점 기록(robot_task_points)·오류(robot_errors)를 요청 시점에 집계합니다. 요약 문장은 지난 날이면 LLM(OpenAI)으로 만들고, 실패하거나 문장에 집계에 없는 숫자가 있으면 템플릿 문장을 씁니다. 오늘은 항상 템플릿입니다. 서버에 LLM_API_KEY·LLM_MODEL이 없으면 LLM을 부르지 않고 템플릿만 씁니다.
+기능: 로그인한 manager의 승인된 공원에서 그날(한국 시간 0시~다음 날 0시) 기록을 모아 숫자와 요약 문장으로 돌려줍니다. 탐지(detections)·작업(robot_tasks)·지점 기록(robot_task_points)·오류(robot_errors)를 요청 시점에 집계합니다. 요약 문장은 지난 날이면 LLM(OpenAI)으로 만들고, 실패하거나 문장에 집계에 없는 숫자가 있으면 템플릿 문장을 씁니다. 오늘은 주기 실행(매일 AGENT_DAILY_REPORT_AT)이나 수동 실행(3.65)이 만든 보고가 있을 때만 그 문장을 쓰고, 없으면 템플릿입니다. 서버에 LLM_API_KEY·LLM_MODEL이 없으면 LLM을 부르지 않고 템플릿만 씁니다.
 
 저장 규칙 (daily_reports):
 - 미래 날짜(한국 날짜 기준 오늘 이후): 400 report_date_in_future.
-- 오늘: 매번 집계하고 저장하지 않습니다. 기록이 계속 쌓이는 중이기 때문입니다.
+- 오늘: 매번 집계합니다. 조회만으로는 새 문장을 만들거나 저장하지 않습니다(기록이 계속 쌓이는 중이라서). 주기 실행·수동 실행(3.65)으로 저장된 오늘 보고가 있고 metrics가 같으면 저장된 summary·checkPoints를 쓰고, 그 뒤에 기록이 더 들어와 숫자가 달라지면 템플릿 문장을 씁니다.
 - 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. LLM 문장이면 source=llm이고 관리자가 확인할 것(check_points)도 저장하며, 템플릿이면 source=template, check_points=[]입니다. 숫자가 같으면 LLM을 다시 부르지 않습니다. check_points는 응답의 checkPoints로 돌려주며, 템플릿 문장이거나 오늘이면 빈 목록입니다.
-- 판단 로그: 새 문장을 만들 때만 agent_runs에 실행 하나(kind=daily_report, trigger=manual)와 agent_steps에 단계 두 개(collect: 기록 집계, report: 문장 만들기)를 남기고, daily_reports.run_id가 그 실행을 가리킵니다. 오늘 보고와 저장본 재사용은 남기지 않습니다. 만들다 실패하면 실행은 status=failed로 남습니다(DB 오류면 응답은 503 report_unavailable).
+- 판단 로그: 새 문장을 만들 때만 agent_runs에 실행 하나(kind=daily_report, trigger=manual. 주기 실행이면 schedule)와 agent_steps에 단계 두 개(collect: 기록 집계, report: 문장 만들기)를 남기고, daily_reports.run_id가 그 실행을 가리킵니다. 오늘 보고와 저장본 재사용은 남기지 않습니다. 만들다 실패하면 실행은 status=failed로 남습니다(DB 오류면 응답은 503 report_unavailable).
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3471,6 +3473,74 @@ Content-Type: application/json
 성공: HTTP 200 · Proposal (status dismissed, dismissReason, decidedAt 채워짐)
 
 주요 업무 오류: 404 proposal_not_found, 409 proposal_not_pending. reason이 100자를 넘으면 422 validation_error. 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.64. 총관리자 — 공원별 일일 보고
+
+### GET /admin/parks/{park_id}/reports
+
+기능: 총관리자가 공원 하나의 일일 보고를 봅니다. 그 공원 하위관리자가 3.57로 보는 것과 같은 보고(같은 집계, 같은 저장 문장)입니다. 저장 규칙도 3.57과 같아서, 지난 날에 저장된 보고가 없으면 이 조회가 문장을 만들어 저장합니다.
+
+권한: super_admin Bearer 토큰
+
+#### 요청
+
+```http
+GET /admin/parks/3/reports?date=2026-11-30
+```
+
+경로 변수 park_id: 운영 공원 ID(3.37 GET /admin/parks 응답의 id. 공원 목록 ID catalogId와 다름). 쿼리 date(필수): YYYY-MM-DD 한국 날짜. 요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · DailyReportResponse (3.57과 같은 모양, 배열이 아니라 객체 하나)
+
+규칙:
+- 승인된(approved) 공원만 볼 수 있습니다.
+- 웹 web/src/api/admin.ts의 getParkReports는 예전 형식(AdminReport[])을 기대하므로 웹 화면을 연결할 때 이 응답에 맞춰야 합니다.
+
+주요 업무 오류: 403 super_admin_required, 404 park_not_found(없거나 승인되지 않은 공원), 400 report_date_in_future, 422 validation_error(date 누락·형식 오류), 503 report_unavailable. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.65. 총관리자 — 일일 보고 바로 만들기(시연용)
+
+### POST /admin/agent/daily-report
+
+기능: 공원 하나의 일일 보고를 지금 다시 만들어 저장하고 돌려줍니다. 저장된 보고가 있어도 새로 만듭니다(같은 줄을 갱신). 주기 실행을 기다리지 않고 오늘 보고를 보여 줄 때 씁니다.
+
+권한: super_admin Bearer 토큰
+
+#### 요청
+
+```http
+POST /admin/agent/daily-report?parkId=3&date=2026-12-07
+```
+
+쿼리:
+- parkId (필수): 운영 공원 ID.
+- date (선택): YYYY-MM-DD 한국 날짜. 없으면 오늘.
+
+요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · DailyReportResponse
+
+규칙:
+- 판단 로그에 실행(kind=daily_report, trigger=manual)과 단계 두 개가 남습니다. LLM을 쓸 수 없으면 템플릿 문장으로 저장합니다.
+- LLM 호출을 기다리므로 응답까지 몇 초~20초 걸릴 수 있습니다.
+
+주요 업무 오류: 403 super_admin_required, 404 park_not_found, 400 report_date_in_future, 422 validation_error(parkId 누락), 503 report_unavailable. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+### 에이전트 주기 실행 (HTTP API 아님)
+
+AGENT_ENABLED=true이면 서버가 1분마다 확인해 아래 일을 합니다(기본 false). 시각은 한국 시간입니다.
+
+| 일 | 언제 | 대상 | 기록 |
+| --- | --- | --- | --- |
+| 일일 보고 | 매일 AGENT_DAILY_REPORT_AT(기본 22:00) 이후 | 승인된 공원마다 오늘 보고 | agent_runs kind=daily_report, trigger=schedule |
+| 운영 개선 제안 | 매주 AGENT_ADVISOR_WEEKDAY(기본 mon) AGENT_ADVISOR_AT(기본 09:00) 이후 | 승인된 공원에 배정되고 활성 경로가 있는 로봇마다 | agent_runs kind=advisor, trigger=schedule |
+
+- 정한 시각이 지났는데 오늘 주기 실행 기록(trigger=schedule)이 없으면 실행합니다. 서버가 그 시각에 꺼져 있었어도 같은 날 안에 켜지면 한 번 실행됩니다. 실패한 실행도 기록이므로 같은 날 다시 하지 않습니다. 수동 실행(3.61·3.65)은 세지 않습니다.
+- 공원·로봇 하나가 실패해도 나머지는 계속합니다. 서버를 여러 대 띄우면 각자 실행하므로 한 대에서만 켭니다.
 
 ## 4. 공통 데이터 계약 — 모든 요청·응답 필드
 
@@ -4166,16 +4236,17 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 로봇 배정 | GET /admin/parks·GET /admin/robots → PATCH /admin/robots/{robot_id}/assignment → 앱에서 GET /robots 재조회 |
 | 최초·추가 로봇 요청 | POST /robot-assignment-requests → GET /robot-assignment-requests → 총관리자 GET /admin/robot-assignment-requests → 미배정 로봇 선택 → POST /admin/robot-assignment-requests/{request_id}/approve → GET /robots 재조회. 프론트는 이번 변경에서 미수정. |
 | 운영 개선 제안 | POST /robots/{robot_id}/proposals/generate(202, runId) → GET /logs/{runId}의 status가 done·failed가 될 때까지 확인 → GET /robots/{robot_id}/proposals?status=pending → 카드에서 POST /proposals/{id}/apply 또는 /dismiss → 적용했으면 GET /route·/schedules 재조회 |
+| 총관리자 공원 보고 | GET /admin/parks → 공원 선택 → GET /admin/parks/{park_id}/reports?date=... (오늘 보고를 바로 보이려면 POST /admin/agent/daily-report?parkId=... 먼저) |
 
 ## 7. 구현 범위·제거된 API·별도 구현 예정
 
 | 구분 | 현재 상태 |
 | --- | --- |
-| 구현된 HTTP API | 위에 전부 작성한 63개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고·판단 로그·운영 개선 제안. |
+| 구현된 HTTP API | 위에 전부 작성한 65개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고(총관리자 공원별 보고·수동 실행 포함)·판단 로그·운영 개선 제안. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
-| 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. 운영 에이전트 1차에서 다시 만들 예정입니다. |
-| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 별도 구현 예정입니다. |
-| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 운영 개선 제안은 목록·제안 받기·적용·무시(3.60~3.63)를 구현했습니다. 주 1회 자동 실행은 별도 구현 예정입니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
+| 다시 만듦 | GET /admin/parks/{park_id}/reports: 예전에 제거됐던 경로를 운영 에이전트 1차에서 새 모양(DailyReportResponse 하나)으로 다시 만들었습니다(3.64). |
+| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 주기·수동 실행으로 저장된 보고가 있고 숫자가 같으면 그 문장, 아니면 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 에이전트 주기 실행(AGENT_ENABLED, 3.65 아래 표)으로 합니다. |
+| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 일일 보고와 운영 개선 제안이 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 운영 개선 제안은 목록·제안 받기·적용·무시(3.60~3.63)를 구현했고, 주 1회 자동 실행은 에이전트 주기 실행으로 합니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
