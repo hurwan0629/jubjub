@@ -762,13 +762,17 @@ ADVISOR_INSTRUCTIONS = """\
 """
 
 
-def run_advisor(db: Session, robot: Robot, trigger: str = "manual", today: date | None = None) -> AgentRun:
+def run_advisor(
+    db: Session, robot: Robot, trigger: str = "manual", today: date | None = None, run: AgentRun | None = None
+) -> AgentRun:
     """운영 개선 제안을 한 번 실행해요. 실행·단계·제안이 판단 로그에 남아요.
 
+    run을 주면 이미 시작해 둔 실행을 이어서 써요 ("제안 받기" API가 실행 id를 먼저 돌려줄 때).
     LLM을 쓸 수 없거나 중간에 끊기면 실행을 failed로 남겨요 (그때까지 저장된 제안은 그대로 둬요).
     예상 못 한 오류도 failed로 남긴 뒤 다시 던져요.
     """
-    run = logbook.start_run(db, kind="advisor", trigger=trigger, park_id=robot.park_id, robot_id=robot.id)
+    if run is None:
+        run = logbook.start_run(db, kind="advisor", trigger=trigger, park_id=robot.park_id, robot_id=robot.id)
     try:
         basics = collect_basics(db, robot, today=today)
         logbook.add_step(

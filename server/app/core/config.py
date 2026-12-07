@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     # 순찰 시간 예측 기본값 (기록이 없을 때). 로봇 실제 속도가 정해지면 바꿔요 (KAN-105)
     patrol_default_speed_mps: float = Field(default=0.3, gt=0, le=5)
     patrol_default_dwell_seconds: float = Field(default=10, ge=0, le=600)
+    # "제안 받기" 연속 실행 간격(분). 같은 로봇은 이 시간 안에 다시 실행할 수 없어요 (0이면 제한 없음)
+    advisor_min_interval_minutes: int = Field(default=10, ge=0, le=1440)
 
     # Expo 푸시. 실제 발송은 운영 설정에서 명시적으로 켜요.
     expo_push_enabled: bool = False
