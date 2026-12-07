@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     robot_schedule_enabled: bool = False
     patrol_path_min_step_m: float = Field(default=0.5, gt=0, allow_inf_nan=False)
     patrol_path_max_points: int = Field(default=5000, ge=1, le=100000)
+    # 로봇이 보내는 지나갈 경로·지나간 경로(patrol_route/patrol_trail) 한 메시지의 점 개수 상한
+    robot_live_path_max_points: int = Field(default=20000, ge=1, le=100000)
 
     # 사진 저장 폴더
     photo_dir: Path = Path("./storage/photos")

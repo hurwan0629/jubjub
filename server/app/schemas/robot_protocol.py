@@ -91,6 +91,13 @@ class ErrorInput(Input):
     detail: str | None = Field(default=None, max_length=2000)
 
 
+class PatrolPathInput(Input):
+    """patrol_route(지나갈 경로)와 patrol_trail(지나간 경로)은 모양이 같아요. 점 개수 상한은 서비스에서 설정으로 확인해요."""
+
+    patrol_id: Identifier
+    points: list[Position] = Field(max_length=100000)
+
+
 class AckInput(Input):
     result: Literal["accepted", "rejected"]
     reason: str | None = Field(default=None, max_length=1000)
@@ -105,11 +112,24 @@ DATA_TYPES = {
     "pick_result": PickResult,
     "error": ErrorInput,
     "ack": AckInput,
+    "patrol_route": PatrolPathInput,
+    "patrol_trail": PatrolPathInput,
 }
 
 
 class RobotMessage(Input):
-    type: Literal["hello", "status", "point_arrived", "patrol_end", "detection", "pick_result", "error", "ack"]
+    type: Literal[
+        "hello",
+        "status",
+        "point_arrived",
+        "patrol_end",
+        "detection",
+        "pick_result",
+        "error",
+        "ack",
+        "patrol_route",
+        "patrol_trail",
+    ]
     message_id: UUID
     request_id: UUID | None = None
     occurred_at: AwareDatetime
