@@ -1,7 +1,9 @@
 """서버 설정. 값은 모두 환경 변수(.env)에서 읽어요. 코드에 주소·키를 직접 쓰지 않아요."""
 
+from datetime import time
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -58,6 +60,11 @@ class Settings(BaseSettings):
     patrol_default_dwell_seconds: float = Field(default=10, ge=0, le=600)
     # "제안 받기" 연속 실행 간격(분). 같은 로봇은 이 시간 안에 다시 실행할 수 없어요 (0이면 제한 없음)
     advisor_min_interval_minutes: int = Field(default=10, ge=0, le=1440)
+    # 에이전트 주기 실행. 켜면 매일 일일 보고를, 매주 한 번 운영 개선 제안을 만들어요 (한국 시간)
+    agent_enabled: bool = False
+    agent_daily_report_at: time = time(22, 0)
+    agent_advisor_weekday: Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"] = "mon"
+    agent_advisor_at: time = time(9, 0)
 
     # Expo 푸시. 실제 발송은 운영 설정에서 명시적으로 켜요.
     expo_push_enabled: bool = False
