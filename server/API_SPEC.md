@@ -107,6 +107,10 @@ Authorization: Bearer <accessToken>
 | 57 | 내 공원 일일 보고 | GET | /reports/{date} | 승인된 하위관리자 |
 | 58 | 판단 로그 목록 | GET | /logs | 승인된 하위관리자 |
 | 59 | 판단 로그 상세 | GET | /logs/{run_id} | 승인된 하위관리자 |
+| 60 | 운영 개선 제안 목록 | GET | /robots/{robot_id}/proposals | 승인된 하위·총관리자 |
+| 61 | 제안 받기 (운영 개선 제안 실행) | POST | /robots/{robot_id}/proposals/generate | 승인된 하위·총관리자 |
+| 62 | 제안 적용 | POST | /proposals/{proposal_id}/apply | 승인된 하위관리자 |
+| 63 | 제안 무시 | POST | /proposals/{proposal_id}/dismiss | 승인된 하위관리자 |
 
 ## 3.01. 서버·DB 상태 확인
 
@@ -3220,7 +3224,7 @@ GET /reports/2026-11-30
 
 ### GET /logs
 
-기능: 로그인한 manager의 승인된 공원에서 운영 에이전트가 실행한 기록(agent_runs)을 최신순으로 돌려줍니다. 앱 A-08 판단 로그 목록과 홈 "에이전트가 방금 한 일"에서 씁니다. 지금은 일일 보고가 새 문장을 만들 때만 기록됩니다(3.57).
+기능: 로그인한 manager의 승인된 공원에서 운영 에이전트가 실행한 기록(agent_runs)을 최신순으로 돌려줍니다. 앱 A-08 판단 로그 목록과 홈 "에이전트가 방금 한 일"에서 씁니다. 일일 보고가 새 문장을 만들 때(3.57)와 운영 개선 제안을 실행할 때(3.61) 기록됩니다.
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3317,9 +3321,156 @@ GET /logs/12
 }
 ```
 
-input·output은 단계마다 모양이 다른 JSON 객체입니다(키는 snake_case 그대로). 제안 에이전트가 생기면 도구 호출(tool)과 그 입력·결과가 여기에 보입니다.
+input·output은 단계마다 모양이 다른 JSON 객체입니다(키는 snake_case 그대로). 운영 개선 제안 실행(type proposal)은 단계마다 부른 도구(tool), LLM이 적은 이유(reason), 도구 입력·결과가 보입니다. stepType은 collect(기본 자료 모음) → query·validate(조회·검증 도구) → propose(제안 저장) → decide(마무리) 순서로 나옵니다.
 
 주요 업무 오류: 404 log_not_found(없는 번호이거나 다른 공원의 기록. 둘을 구분하지 않습니다). 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.60. 운영 개선 제안 목록
+
+### GET /robots/{robot_id}/proposals
+
+기능: 운영 개선 제안 에이전트가 이 로봇에 낸 제안(agent_proposals)을 최신순으로 돌려줍니다. 앱 제안 카드에서 씁니다. 대기(pending) 제안만 보려면 status=pending을 붙입니다.
+
+권한: 승인된 manager(자기 공원에 배정된 로봇만) 또는 super_admin(공원에 배정된 모든 로봇) Bearer 토큰
+
+#### 요청
+
+```http
+GET /robots/1/proposals?status=pending&limit=50
+```
+
+경로 변수 robot_id: 정수. 쿼리:
+- status (선택): pending · applied · dismissed · expired. 없으면 전체. 다른 값이면 422 validation_error.
+- limit (선택): 1~100, 기본 50.
+
+요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · Proposal[]
+
+```json
+[
+{
+  "id": "31",
+  "robotId": "1",
+  "runId": "45",
+  "kind": "check_point",
+  "title": "벤치 통행로 현장 확인",
+  "summary": "벤치 앞 통로가 막혔는지 현장에서 확인해 주세요",
+  "reason": "최근 7일 벤치에서 길이 막혀 3번 건너뛰었고, 길 막힘 오류도 3건이에요.",
+  "evidence": [
+    { "tool": "get_point_detail", "point_id": 15, "skipped": 3, "reason": "길이 막혀서 지나갈 수 없어요" },
+    { "tool": "basics", "key": "errors", "code": "path_blocked", "count": 3 }
+  ],
+  "change": { "point_id": 15 },
+  "status": "pending",
+  "dismissReason": null,
+  "createdAt": "2026-12-07T00:12:30Z",
+  "decidedAt": null
+}
+]
+```
+
+규칙:
+- 정렬: 만든 시각(createdAt) 최신순, 같으면 id가 큰 것부터.
+- 로봇이 지금 배정된 공원에서 만든 제안만 돌려줍니다. 다른 공원에서 옮겨 온 로봇이면 예전 공원의 제안은 보이지 않습니다.
+- evidence·change 안의 키는 snake_case 그대로입니다. change 모양은 kind마다 다릅니다(4장 Proposal).
+- runId로 GET /logs/{run_id}(3.59)를 부르면 이 제안을 만든 판단 과정을 볼 수 있습니다.
+
+주요 업무 오류: 404 robot_not_found(없는 로봇, 내 공원 로봇이 아님, 총관리자 기준 공원 미배정 로봇). 하위관리자의 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.61. 제안 받기 (운영 개선 제안 실행)
+
+### POST /robots/{robot_id}/proposals/generate
+
+기능: 운영 개선 제안 에이전트를 바로 실행합니다. 실행 id를 먼저 돌려주고 에이전트는 서버가 뒤에서 돌립니다(실제 LLM 기준 보통 10~20초). 에이전트는 최근 7일 기록을 보고 도구로 확인한 뒤 제안을 0~3개 저장합니다(대기 상태). 경로·시간표를 직접 바꾸지 않습니다.
+
+권한: 승인된 manager(자기 공원 로봇만) 또는 super_admin Bearer 토큰
+
+#### 요청
+
+```http
+POST /robots/1/proposals/generate
+```
+
+요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 202 · GenerateResponse
+
+```json
+{ "runId": "45", "status": "running" }
+```
+
+규칙:
+- 끝났는지는 GET /logs/{runId}(3.59)의 status로 확인합니다. done이면 GET /robots/{robot_id}/proposals?status=pending으로 새 제안을 불러옵니다. title에 실행 요약(낸 제안 또는 제안이 없는 이유)이 들어갑니다.
+- failed: LLM 키가 없거나 응답이 끊기면 실패로 남습니다(title에 사유). 그때까지 저장된 제안은 그대로 둡니다.
+- 연속 실행 제한: 같은 로봇의 실행이 돌고 있으면 409 advisor_running. 마지막으로 성공한 실행을 시작한 지 ADVISOR_MIN_INTERVAL_MINUTES(기본 10분) 안이면 429 advisor_too_soon. 실패한 실행은 간격에 세지 않습니다. 30분 넘게 running으로 남은 실행(서버 재시작 등)은 막지 않습니다.
+- 실행 기록은 agent_runs에 kind advisor, trigger manual로 남고 판단 로그(3.58)에는 type proposal로 보입니다.
+
+주요 업무 오류: 404 robot_not_found, 409 advisor_running, 429 advisor_too_soon. 하위관리자의 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.62. 제안 적용
+
+### POST /proposals/{proposal_id}/apply
+
+기능: 대기 중인 제안을 적용합니다. 종류마다 하는 일이 다릅니다.
+
+| kind | 적용하면 |
+| --- | --- |
+| check_point | 경로는 그대로입니다. 관리자가 현장 확인 요청을 받아들였다는 기록만 남깁니다(status applied). |
+| reorder_points | 지금 경로 지점을 change.order 순서로 다시 저장합니다(3.13 PUT /routes와 같은 로직, 다음 순찰부터 적용). 지점 id가 새로 생깁니다. |
+| add_schedule | 기존 시간표에 change.run_at·repeat 순찰을 하나 더해 저장합니다(3.15 PUT /schedules와 같은 로직). 라벨은 "제안 순찰", 켜짐. |
+
+권한: 승인된 manager Bearer 토큰 (총관리자는 403 manager_required)
+
+#### 요청
+
+```http
+POST /proposals/31/apply
+```
+
+경로 변수 proposal_id: 정수(3.60 응답의 id). 요청 본문: 없음.
+
+#### 응답
+
+성공: HTTP 200 · Proposal (status applied, decidedAt 채워짐)
+
+규칙:
+- 적용 직전에 한 번 더 확인합니다. 그사이 경로가 바뀌어 지점이 없거나(check_point·reorder_points), 지금 순서와 같거나, 기존 시간표와 겹치면(add_schedule) 제안을 expired로 저장하고 409 proposal_outdated를 돌려줍니다. 로봇이 공원에서 빠진 경우도 같습니다.
+- 경로를 저장하면(3.11 분리수거장 이동, 3.13, 3.17, 이 API의 reorder_points 포함) 그 로봇의 대기 중인 check_point·reorder_points 제안은 expired가 됩니다(옛 지점 id를 가리키기 때문). add_schedule 제안과 다른 로봇의 제안은 그대로입니다.
+- 적용한 관리자와 시각을 decided_by·decidedAt에 남깁니다.
+
+주요 업무 오류: 404 proposal_not_found(없는 번호이거나 다른 공원의 제안. 둘을 구분하지 않습니다), 409 proposal_not_pending(이미 적용·무시·만료됨), 409 proposal_outdated, 422 duplicate_schedule(꺼진 시간표와 같은 시각). 경로 저장 오류(409 station_required 등)는 3.13과 같습니다. 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
+
+## 3.63. 제안 무시
+
+### POST /proposals/{proposal_id}/dismiss
+
+기능: 대기 중인 제안을 무시합니다. 사유는 선택이며, 다음 실행에서 에이전트가 지난 제안을 볼 때 참고합니다(같은 제안을 반복하지 않으려고).
+
+권한: 승인된 manager Bearer 토큰
+
+#### 요청
+
+```http
+POST /proposals/31/dismiss
+Content-Type: application/json
+```
+
+```json
+{ "reason": "공사 중이라 그대로 둘게요" }
+```
+
+요청 본문: DismissInput 또는 없음. reason은 0~100자이고 앞뒤 공백을 지웁니다. 빈 문자열이면 null로 저장합니다.
+
+#### 응답
+
+성공: HTTP 200 · Proposal (status dismissed, dismissReason, decidedAt 채워짐)
+
+주요 업무 오류: 404 proposal_not_found, 409 proposal_not_pending. reason이 100자를 넘으면 422 validation_error. 공원 미선택·미승인은 409 park_required·403 park_not_approved. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
 
 ## 4. 공통 데이터 계약 — 모든 요청·응답 필드
 
@@ -3446,6 +3597,12 @@ Decision의 모든 필드에 아래 필드를 더합니다.
 | output | object | 필수 | 없으면 {} | 도구·단계 결과 (요약) |
 | createdAt | string | 필수 | ISO 8601 UTC | 기록 시각 |
 
+### DismissInput
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| reason | string / null | 선택/기본값 | 최대 길이: 100 | 무시 사유. 앞뒤 공백 제거, 빈 문자열은 null |
+
 ### ErrorResponse
 
 | 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
@@ -3454,6 +3611,13 @@ Decision의 모든 필드에 아래 필드를 더합니다.
 | message | string | 필수 | - | 사용자 안내 오류 문구 |
 | code | string | 필수 | - | 분기용 오류 코드 |
 | details | object / null | 선택/기본값 | - | 검증 오류에서는 field/reason 배열, 일부 업무 오류에서는 객체. 항상 배열은 아님 |
+
+### GenerateResponse
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| runId | string | 필수 | 숫자 문자열 | 시작한 실행 id (GET /logs/{run_id}로 상태 확인) |
+| status | string | 필수 | 허용: running | 항상 running |
 
 ### HealthResponse
 
@@ -3631,6 +3795,24 @@ Decision의 모든 필드에 아래 필드를 더합니다.
 | parkStatus | string / null | 선택/기본값 | 허용: pending, approved, rejected | 호환용 승인 상태. 총관리자 null |
 | routeSetupDone | boolean | 선택/기본값 | 기본값: false | 순찰 초기 설정 완료 여부 |
 | registrationStatus | string / null | 선택/기본값 | 허용: pending, approved, rejected | 가입 승인 상태 |
+
+### Proposal
+
+| 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
+| --- | --- | --- | --- | --- |
+| id | string | 필수 | 숫자 문자열 | 제안 id (agent_proposals.id) |
+| robotId | string | 필수 | 숫자 문자열 | 대상 로봇 |
+| runId | string | 필수 | 숫자 문자열 | 이 제안을 만든 실행 (GET /logs/{run_id}) |
+| kind | string | 필수 | 허용: check_point, reorder_points, add_schedule | 지점 현장 확인 · 방문 순서 변경 · 시간표 추가 |
+| title | string | 필수 | 1~60자 | 카드 제목 |
+| summary | string | 필수 | 1~200자 | 무엇을 바꾸자는지 |
+| reason | string | 필수 | 1~500자 | 왜 필요한지 (도구 결과의 숫자 포함) |
+| evidence | object[] | 필수 | 1~5개 | 근거. 항목마다 tool(도구 이름, 기본 자료면 "basics")과 근거 숫자. 키는 snake_case |
+| change | object | 필수 | kind마다 다름 | check_point {"point_id": 정수} · reorder_points {"order": [point_id, ...]} · add_schedule {"run_at": "HH:MM", "repeat": "daily"·"weekdays"·"weekends"} |
+| status | string | 필수 | 허용: pending, applied, dismissed, expired | 대기 · 적용 · 무시 · 만료 |
+| dismissReason | string / null | 필수 | - | 무시 사유 |
+| createdAt | string | 필수 | ISO 8601 UTC | 만든 시각 |
+| decidedAt | string / null | 필수 | ISO 8601 UTC | 적용·무시·만료된 시각. 대기 중이면 null |
 
 ### PushTokenInput
 
@@ -3889,6 +4071,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | HTTP | code | 발생 조건·안내 |
 | --- | --- | --- |
 | 400 | report_date_in_future | 아직 오지 않은 날의 보고는 볼 수 없어요 |
+| 400 | log_type_invalid | 알 수 없는 판단 로그 종류예요 |
 | 401 | invalid_credentials | 아이디 또는 비밀번호를 확인해 주세요 |
 | 401 | invalid_token | 로그인이 필요하거나 인증이 만료됐어요. 다시 로그인해 주세요 |
 | 403 | manager_required | 하위관리자 계정으로 공원을 신청해 주세요 |
@@ -3898,18 +4081,21 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 403 | registration_rejected | 회원가입 신청이 반려되었어요. 총관리자에게 문의해 주세요 |
 | 403 | super_admin_required | 총관리자만 사용할 수 있어요 |
 | 404 | detection_not_found | 이 공원의 탐지 정보를 찾을 수 없어요 |
+| 404 | log_not_found | 판단 로그를 찾을 수 없어요 |
 | 404 | not_found | 요청한 주소를 찾을 수 없어요 |
 | 404 | notification_not_found | 알림을 찾을 수 없어요 |
 | 404 | park_change_not_found | 공원 변경 요청을 찾을 수 없어요 |
 | 404 | park_not_found | 선택한 공원을 찾을 수 없어요 |
 | 404 | park_request_not_found | 공원 신청을 찾을 수 없어요 |
 | 404 | photo_not_found | 등록된 R2 사진이 없어요 |
+| 404 | proposal_not_found | 제안을 찾을 수 없어요 |
 | 404 | registration_not_found | 회원가입 신청을 찾을 수 없어요 |
 | 404 | robot_assignment_request_not_found | 로봇 배정 요청을 찾을 수 없어요 |
 | 404 | robot_not_found | 선택한 로봇을 찾을 수 없어요 |
 | 404 | station_not_found | 이 공원의 분리수거장을 찾을 수 없어요 |
 | 405 | method_not_allowed | 허용되지 않는 요청 방식이에요 |
 | 409 | account_exists | 이미 사용 중인 아이디 또는 이메일이에요 |
+| 409 | advisor_running | 이 로봇의 제안을 만들고 있어요. 끝난 뒤 다시 눌러 주세요 |
 | 409 | approved_park_change_forbidden | 승인된 공원은 임의로 변경할 수 없어요. 총관리자에게 문의해 주세요 |
 | 409 | default_station_required | 여러 분리수거장 중 기본 장소를 선택해 주세요 |
 | 409 | invalid_applicant_role | 하위관리자의 신청만 승인할 수 있어요 |
@@ -3924,6 +4110,8 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 409 | park_required | 먼저 관리할 공원을 선택해 주세요 |
 | 409 | photo_already_exists | 이미 사진이 등록된 탐지예요 |
 | 409 | photo_conflict | 사진 정보가 변경되었어요. 다시 조회해 주세요 |
+| 409 | proposal_not_pending | 이미 처리한 제안이에요 |
+| 409 | proposal_outdated | 경로가 바뀌었거나 시간표와 겹쳐서 적용할 수 없어요 (제안은 만료로 바뀜) |
 | 409 | registration_not_approved | 승인된 관리자만 승인을 취소할 수 있어요 |
 | 409 | registration_not_rejected | 이미 처리된 가입 신청이에요. 다시 로그인해 주세요 |
 | 409 | robot_already_assigned | 이미 공원에 배정된 로봇이 있어요 |
@@ -3950,6 +4138,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 422 | station_limit_exceeded | 분리수거장은 공원당 100곳까지 등록할 수 있어요 |
 | 422 | station_position_mismatch | 선택한 분리수거장과 좌표가 달라요 |
 | 422 | validation_error | 입력값을 확인해 주세요 |
+| 429 | advisor_too_soon | 제안은 N분에 한 번 받을 수 있어요. 잠시 후 다시 눌러 주세요 |
 | 500 | internal_error | 서버에서 문제가 생겼어요 |
 | 503 | auth_not_configured | 서버의 JWT_SECRET 설정을 확인해 주세요 |
 | 503 | db_unavailable | DB에 연결하지 못했어요. .env 의 DATABASE_URL을 확인해 주세요 |
@@ -3976,16 +4165,17 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 공원 변경 | GET /parks → POST /park-change-requests → 총관리자 목록·승인 → 기존 편집 저장은 409 park_changed → 새 /park·/route 조회 → 새 공원 순찰 설정 |
 | 로봇 배정 | GET /admin/parks·GET /admin/robots → PATCH /admin/robots/{robot_id}/assignment → 앱에서 GET /robots 재조회 |
 | 최초·추가 로봇 요청 | POST /robot-assignment-requests → GET /robot-assignment-requests → 총관리자 GET /admin/robot-assignment-requests → 미배정 로봇 선택 → POST /admin/robot-assignment-requests/{request_id}/approve → GET /robots 재조회. 프론트는 이번 변경에서 미수정. |
+| 운영 개선 제안 | POST /robots/{robot_id}/proposals/generate(202, runId) → GET /logs/{runId}의 status가 done·failed가 될 때까지 확인 → GET /robots/{robot_id}/proposals?status=pending → 카드에서 POST /proposals/{id}/apply 또는 /dismiss → 적용했으면 GET /route·/schedules 재조회 |
 
 ## 7. 구현 범위·제거된 API·별도 구현 예정
 
 | 구분 | 현재 상태 |
 | --- | --- |
-| 구현된 HTTP API | 위에 전부 작성한 59개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고·판단 로그. |
+| 구현된 HTTP API | 위에 전부 작성한 63개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고·판단 로그·운영 개선 제안. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
 | 제거됨 | GET /admin/parks/{park_id}/reports: 현재 라우터에서 제거됨. 운영 에이전트 1차에서 다시 만들 예정입니다. |
 | 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 별도 구현 예정입니다. |
-| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 제안 API(목록·생성·적용·무시)는 아직 없습니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
+| 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 지금은 일일 보고만 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 운영 개선 제안은 목록·제안 받기·적용·무시(3.60~3.63)를 구현했습니다. 주 1회 자동 실행은 별도 구현 예정입니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
 | 푸시·알림 | 알림 API와 Expo 발송·재시도·영수증 처리를 구현했습니다. EXPO_PUSH_ENABLED 기본 false이며 주기 워커 python -m app.scripts.send_notification_pushes --watch가 필요합니다. 공개 임의 발송 API는 없고 프론트 연결은 별도입니다. |
