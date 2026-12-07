@@ -31,31 +31,32 @@ class RobotInputs(Node):
 
     # ===== 1. ROS 센서 연결 =====
     def __init__(self):
-        super().__init__('jubjub_robot_inputs')
+        super().__init__('jubjub_robot_inputs')   # ROS2 노드 이름 등록
         self.last_position = self.map = self.lidar_state = None
         self.battery_voltage = 0.0
-        self.at = {'battery': -1e9, 'raw': -1e9, 'scan': -1e9, 'camera': -1e9}   # 마지막 수신 시각
-        self.lidar_restart_at = time.monotonic()   # 부팅 직후 10초는 재시작 유예
-        self.trail = []                            # 지나온 경로 점 목록
+        self.at = {'battery': -1e9, 'raw': -1e9, 'scan': -1e9, 'camera': -1e9}
+        self.lidar_restart_at = time.monotonic()   # time.monotonic: 경과 시간 측정용 타이머(초)
+        self.trail = []
 
-        # TF: 지도 위에서 로봇 위치를 계산하는 장치
+        # Buffer / TransformListener: 지도 위 로봇 위치(TF)를 계속 받아 저장하는 ROS 장치
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
-        # latched: 나중에 켜진 화면도 마지막 지도·경로를 바로 받게 기억
+        # QoSProfile(TRANSIENT_LOCAL): 나중에 켜진 화면도 마지막 지도·경로를 바로 받게 기억
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
 
-        # 받음 (ROS): 배터리(mV), 라이다(/scan_raw·/scan), 카메라(JPEG), 지도(OccupancyGrid)
+        # create_subscription: ROS 토픽 받기 등록 (배터리·라이다·카메라·지도)
         self.create_subscription(UInt16, '/ros_robot_controller/battery', self._on_battery, 10)
         self.create_subscription(LaserScan, '/scan_raw', lambda _: self.at.update(raw=time.monotonic()), qos_profile_sensor_data)
         self.create_subscription(LaserScan, '/scan', lambda _: self.at.update(scan=time.monotonic()), qos_profile_sensor_data)
         self.create_subscription(CompressedImage, '/depth_cam/rgb/image_raw/compressed', self._on_camera, qos_profile_sensor_data)
+        # setattr(self, 'map', m): self.map = m 과 동일 (한 줄 람다에서 대입할 때 사용)
         self.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map', m), latched)
 
-        # 보냄 (ROS): 갈 경로(/patrol_route), 지나온 길(/patrol_trail), 초기 위치(/initialpose)
+        # create_publisher: ROS 토픽 보내기 창구 생성 (갈 경로·지나온 길·초기 위치)
         self.route_pub = self.create_publisher(Path, '/patrol_route', latched)
         self.trail_pub = self.create_publisher(Path, '/patrol_trail', latched)
         self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
-        self.create_timer(0.5, self.check_lidar)   # 0.5초마다 라이다 감시
+        self.create_timer(0.5, self.check_lidar)   # create_timer: 0.5초마다 check_lidar 자동 실행
 
     def _on_battery(self, msg):   # 배터리 mV → V 변환
         self.battery_voltage, self.at['battery'] = msg.data / 1000, time.monotonic()
@@ -70,25 +71,27 @@ class RobotInputs(Node):
         raw_ok = now - self.at['raw'] <= LIDAR_TIMEOUT
         scan_ok = now - self.at['scan'] <= LIDAR_TIMEOUT
         state = LIDAR_STATES[raw_ok, scan_ok]
-        if state != self.lidar_state:   # 상태가 바뀔 때만 출력
+        if state != self.lidar_state:
             print(f'라이다: {self.lidar_state} → {state}')
             self.lidar_state = state
+        # os.path.exists: USB 포트에 라이다가 꽂혀 있는지 확인
         if not raw_ok and os.path.exists('/dev/lidar') and now - self.lidar_restart_at > LIDAR_RESTART:
             self.lidar_restart_at = now
             print('라이다 드라이버 다시 켜기')
-            subprocess.run(['pkill', '-x', 'sllidar_node'])   # 끄면 기본 앱이 자동 재실행
+            subprocess.run(['pkill', '-x', 'sllidar_node'])   # subprocess.run: 터미널 명령 실행 (해당 프로세스만 종료)
 
     # ===== 3. 위치 · 고장 확인 =====
     def pose(self):   # 지도 위 로봇 현재 위치(x, y, 보는 방향) 읽기. 못 찾으면 None
         try:
+            # lookup_transform: 지도(map) 기준으로 로봇(base_footprint)의 최신 위치·방향 조회
             t = self.tf_buffer.lookup_transform('map', 'base_footprint', Time())
         except TransformException:
             return None
         s = t.header.stamp
-        age = self.get_clock().now().nanoseconds / 1e9 - (s.sec + s.nanosec / 1e9)
+        age = self.get_clock().now().nanoseconds / 1e9 - (s.sec + s.nanosec / 1e9)   # get_clock().now(): ROS 현재 시각
         p, q = t.transform.translation, t.transform.rotation
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))   # 보는 각도
-        if -0.5 <= age <= MAX_AGE and all(math.isfinite(v) for v in (p.x, p.y, yaw)):
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))   # math.atan2: 보는 각도(라디안)
+        if -0.5 <= age <= MAX_AGE and all(math.isfinite(v) for v in (p.x, p.y, yaw)):    # math.isfinite: 정상 숫자인지 확인
             self.last_position = {'x': p.x, 'y': p.y, 'yaw': yaw}
             return self.last_position
         return None
@@ -111,6 +114,7 @@ class RobotInputs(Node):
         p = PoseStamped()
         p.header.frame_id, p.header.stamp = 'map', self.get_clock().now().to_msg()
         p.pose.position.x, p.pose.position.y = float(x), float(y)
+        # math.sin / cos: 평면 각도(yaw)를 ROS 회전값(쿼터니언)으로 변환
         p.pose.orientation.z, p.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         return p
 
@@ -118,7 +122,7 @@ class RobotInputs(Node):
         msg = Path()
         msg.header.frame_id = 'map'
         msg.poses = [self.to_pose(x, y) for x, y in points]
-        pub.publish(msg)
+        pub.publish(msg)   # publish: 토픽으로 메시지 발행
 
     def show_route(self, points):   # 갈 경로 표시 + 지나온 길 초기화
         self._pub_path(self.route_pub, points)
@@ -127,7 +131,7 @@ class RobotInputs(Node):
 
     def add_trail(self):   # 0.2m 움직일 때마다 지나온 점 기록
         p = self.pose()
-        if p and (not self.trail or math.dist(self.trail[-1], (p['x'], p['y'])) >= TRAIL_STEP):
+        if p and (not self.trail or math.dist(self.trail[-1], (p['x'], p['y'])) >= TRAIL_STEP):   # math.dist: 두 점 거리(m)
             self.trail.append((p['x'], p['y']))
             self._pub_path(self.trail_pub, self.trail)
             return True

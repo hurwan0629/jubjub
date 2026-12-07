@@ -14,13 +14,13 @@ SENSOR_WAIT = 15.0  # 센서 끊김 시 제자리 대기 시간 (초)
 def read_route(d):   # 서버가 준 집·순찰 점 좌표 검사 후 순번대로 정렬
     def num(v):
         v = float(v)
-        if not math.isfinite(v):
+        if not math.isfinite(v):   # math.isfinite: 정상 숫자인지 확인 (NaN·무한대 차단)
             raise ValueError
         return v
     if type(d['patrol_id']) is not int or d['patrol_id'] <= 0:
         raise ValueError
-    points = sorted((p['seq'], num(p['x']), num(p['y'])) for p in d['points'])
-    if len({s for s, _, _ in points}) != len(points):   # 순번 중복 차단
+    points = sorted((p['seq'], num(p['x']), num(p['y'])) for p in d['points'])   # sorted: 순번(seq) 오름차순 정렬
+    if len({s for s, _, _ in points}) != len(points):
         raise ValueError
     return (num(d['home']['x']), num(d['home']['y'])), points
 
@@ -55,7 +55,7 @@ class JubjubManager:
                 try:
                     self.handle(self.server.commands.get())
                 except Exception:
-                    traceback.print_exc()
+                    traceback.print_exc()   # traceback.print_exc: 에러 내용을 화면에 출력 (프로그램은 계속 실행)
             await asyncio.sleep(0.1)
 
     def answer(self, c, ok, reason=None):   # 명령 수락/거절 답장(ACK) 전송
@@ -67,7 +67,7 @@ class JubjubManager:
         if c['type'] == 'patrol_stop':
             if self.patrol_id is None or d.get('patrol_id') != self.patrol_id:
                 return self.answer(c, False, 'no_active_patrol')
-            self.stop = True   # 순찰 루프가 보고 집으로 복귀
+            self.stop = True
             return self.answer(c, True)
         reason = ('shutting_down' if self.shutting_down else
                   'already_working' if self.state != 'idle' else
@@ -79,18 +79,18 @@ class JubjubManager:
             home, points = read_route(d)
         except (KeyError, TypeError, ValueError):
             return self.answer(c, False, 'invalid_patrol_route')
-        if not self.answer(c, True):   # 수락 답장이 전송된 뒤에만 출발
+        if not self.answer(c, True):
             print('연결이 끊겨 답을 못 보냄. 출발 안 함')
             return
         self.state, self.patrol_id, self.home, self.points, self.stop = 'working', d['patrol_id'], home, points, False
-        self.patrol_task = asyncio.create_task(self.run_patrol())
-        self.patrol_task.add_done_callback(self._patrol_done)
+        self.patrol_task = asyncio.create_task(self.run_patrol())   # create_task: 순찰을 백그라운드 작업으로 시작
+        self.patrol_task.add_done_callback(self._patrol_done)       # add_done_callback: 작업 종료 시 자동 실행 함수 등록
 
     # ===== 2. 순찰 진행 · 귀가 · 정지 =====
     async def run_patrol(self):   # 점들을 LAPS바퀴 돌고 집으로 복귀
         route = self.navigator.plan([(x, y) for _, x, y in self.points] + [self.home])
         self.inputs.show_route(route)
-        self.server.path('patrol_route', self.patrol_id, route)   # 앱·서버에 갈 경로 전송
+        self.server.path('patrol_route', self.patrol_id, route)
         print(f'순찰 {self.patrol_id} 시작: 점 {len(self.points)}개, {LAPS}바퀴')
         try:
             for lap in range(LAPS):
@@ -98,7 +98,7 @@ class JubjubManager:
                     result = await self.go((x, y))
                     if self.shutting_down:
                         return
-                    if result == 'sensor':   # 15초 대기해도 센서 안 돌아옴 → 정지
+                    if result == 'sensor':
                         return self.halt('device_failure')
                     if result in ('stop', 'battery'):
                         return await self.go_home('stopped' if result == 'stop' else 'aborted')
@@ -110,7 +110,7 @@ class JubjubManager:
                         self.server.event('point_arrived', data)
                 print(f'{lap + 1}바퀴 끝')
             await self.go_home('completed')
-        except Exception:   # 예상치 못한 에러 시 가능하면 집으로 복귀 시도
+        except Exception:
             traceback.print_exc()
             if not self.shutting_down and self.state == 'working' and self.navigator.ready():
                 try:
@@ -146,7 +146,7 @@ class JubjubManager:
 
     def _patrol_done(self, task):   # 순찰 작업이 예외로 끝났을 때 에러 상태로 전환
         if not task.cancelled() and task.exception():
-            traceback.print_exception(task.exception())
+            traceback.print_exception(task.exception())   # print_exception: 발생한 예외 상세 출력
             self.state = 'error'
 
     # ===== 3. 한 점 이동 · 센서 대기 · 이상 체크 =====
@@ -161,7 +161,7 @@ class JubjubManager:
 
     async def wait_sensor(self):   # 센서 끊김 시 최대 15초 대기. 돌아오면 True
         print('센서 끊김, 기다리는 중:', ', '.join(self.inputs.broken()))
-        end = time.monotonic() + SENSOR_WAIT
+        end = time.monotonic() + SENSOR_WAIT   # time.monotonic: 시계 변경 영향 없는 경과 시간 타이머(초)
         while time.monotonic() < end:
             if self.shutting_down:
                 return False
@@ -177,14 +177,14 @@ class JubjubManager:
             if not why:
                 task = asyncio.create_task(self.navigator.go_to(*xy))
                 while not task.done():
-                    await asyncio.wait({task}, timeout=0.1)
+                    await asyncio.wait({task}, timeout=0.1)   # 최대 0.1초씩 끊어 기다리며 중간에 센서·경로 확인
                     if self.inputs.add_trail():
                         self.server.path('patrol_trail', self.patrol_id, self.inputs.trail)
-                    why = self.problem(home, battery=False)   # 가는 중엔 센서·정지만 확인
+                    why = self.problem(home, battery=False)
                     if why and not task.done():
                         print('가던 길 취소:', why)
                         await self.navigator.cancel()
-                        await asyncio.wait_for(asyncio.shield(task), 10.0)
+                        await asyncio.wait_for(asyncio.shield(task), 10.0)   # 취소 후 멈출 때까지 최대 10초 대기
                         break
                 else:
                     why = 'arrived' if task.result() else 'failed'
