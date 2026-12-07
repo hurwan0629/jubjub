@@ -1,8 +1,10 @@
-# 서버 순찰 주행: 서버가 준 점을 seq 순서대로 선을 따라 돌고(12-03 patrol.py의 face/line 방식) 집(home)으로 온다.
+# 서버 순찰 주행: 서버가 준 점을 seq 순서대로 복도를 따라 돌고 집(home)으로 온다. 동작은 re_jubjub와 같다.
+# 복도는 지도에서 찾는다(12-03 patrol.py의 find_route). 꺾이는 곳까지는 12-03의 face/line 방식으로 곧게 간다.
 # 실행 (로봇): export ROBOT_SERVER_URL=... ROBOT_ID=... ROBOT_TOKEN=...   그다음  python3 re_patrol.py
-# START_NAV2 = True면 Nav2도 이 코드가 켜고 끈다. 앱 자동 실행은 켜 둔 채로 한다.
+# Nav2가 이미 켜져 있으면 그걸 쓰고, 없으면 이 코드가 켜고 끈다. 앱 자동 실행은 켜 둔 채로 한다.
 # 로봇은 원점 테이프 자리에 같은 방향으로 두고 켠다 (Nav2가 처음 위치를 지도 원점으로 잡음).
 # 라이다 드라이버가 멈추면 이 코드가 다시 켠다 (re_jubjub의 lidar_watchdog가 하던 일). 따로 켤 것은 없다.
+# 갈 경로(/patrol_route)와 지나온 경로(/patrol_trail)는 viewer.html에 보낼 때 서버에도 같이 보낸다 (patrol_route, patrol_trail).
 
 import math
 import os
@@ -11,12 +13,13 @@ import subprocess
 import time
 import traceback
 
+import numpy as np
 import rclpy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.qos import QoSProfile, DurabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from geometry_msgs.msg import PoseStamped
-from nav_msgs.msg import Path
+from nav_msgs.msg import OccupancyGrid, Path
 from sensor_msgs.msg import CompressedImage, LaserScan
 from std_msgs.msg import UInt16
 from tf2_ros import Buffer, TransformListener, TransformException
@@ -25,7 +28,6 @@ from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from server import Server
 
 # ===== 설정 =====
-START_NAV2 = True     # True: 이 코드가 Nav2를 켜고 끈다 / False: 다른 창에서 켜 둔 Nav2를 쓴다
 MAP = '/home/ubuntu/jubjub-maps/room_04/map.yaml'
 NAV2_LOG = '/home/ubuntu/nav2.log'   # Nav2 출력은 화면 대신 여기에 쌓인다
 STEP = 0.5            # 선 위에 이 간격(m)마다 지나갈 점을 찍는다
@@ -40,6 +42,13 @@ LIDAR_RESTART = 10.0  # /scan_raw가 끊기면 라이다 드라이버를 다시 
 CAMERA_TIMEOUT = 5.0  # 카메라 JPEG가 이 시간(초) 안 오면 카메라 고장 (jubjub와 같음)
 STOP_WAIT = 10.0      # 가던 길을 취소하면 Nav2가 멈췄다고 답할 때까지 이 시간(초)만큼 기다린다
 TRAIL_STEP = 0.2      # 이만큼(m) 움직일 때마다 지나온 경로에 점을 찍는다
+SENSOR_WAIT = 15.0    # 센서가 끊기면 이 시간(초) 동안 그 자리에서 기다린다. 돌아오면 가던 점으로 다시 간다
+WALL = 0.5            # 복도 찾기: 방 벽에서 이만큼(m) 안쪽만 본다 (여기부터 THICK까지 12-03과 같음)
+NOISE = 1             # 한 줄에 검은 점이 이 개수 이하면 빈 줄로 본다 (지도 잡음 무시). 복도를 못 찾으면 올리기
+MIN_GAP = 0.25        # 빈 줄이 이 폭(m) 이상 이어져야 복도로 본다
+SPACE = 0.6           # 같은 쪽 복도끼리 이보다(m) 가까우면 하나만 남긴다. 두 점의 복도가 이 반보다 가까우면 같은 복도
+THICK = 2             # 지도의 벽을 몇 칸(1칸 5cm) 두껍게 볼지 (벽 틈으로 방 밖까지 새는 것 막기)
+NEAR = 0.3            # 꺾이는 점이 이보다(m) 가까우면 뺀다 (짧게 가려고 제자리에서 도는 것 막기)
 # ================
 
 # 실행방법.md 창 2의 Nav2 켜기 명령과 같다
@@ -48,9 +57,12 @@ NAV2 = ['ros2', 'launch', '/home/ubuntu/ros2_ws/src/navigation/launch/include/br
         'namespace:=/', 'use_namespace:=false', 'autostart:=true', 'use_teb:=true', 'use_sim_time:=false']
 
 sensor = {'volt': 0.0, 'volt_at': 0.0, 'scan_raw': 0.0, 'scan': 0.0, 'camera': 0.0,   # 전압, 마지막으로 받은 시각
-          'pose': None, 'restart': time.monotonic()}   # 마지막 위치, 라이다 드라이버를 마지막으로 다시 켠 시각
+          'pose': None, 'restart': time.monotonic(),   # 마지막 위치, 라이다 드라이버를 마지막으로 다시 켠 시각
+          'nav_fault': False}   # Nav2에 목표를 보내다 에러가 나면 True → 다시 켤 때까지 Nav2를 안 쓴다
 patrol = {'state': 'idle', 'id': None, 'home': None, 'points': [], 'stop': False}  # 지금 순찰 (state는 서버에 보내는 값)
 trail = []                                                                          # 지나온 경로 [(x, y), ...]
+grid = {}                                                                           # 지도 (map_server가 처음에 한 번 보낸다)
+corridor = {}                                                                       # 찾은 복도: 통로 x·반폭, 왼쪽·오른쪽 복도 y. 비면 곧게 간다
 
 
 def on_camera(msg):   # JPEG 영상이 오면 카메라 정상 (jubjub robot_inputs와 같은 확인)
@@ -80,6 +92,7 @@ nav.create_subscription(UInt16, '/ros_robot_controller/battery',
 nav.create_subscription(LaserScan, '/scan_raw', lambda m: sensor.update(scan_raw=time.monotonic()), qos_profile_sensor_data)
 nav.create_subscription(LaserScan, '/scan', lambda m: sensor.update(scan=time.monotonic()), qos_profile_sensor_data)
 nav.create_subscription(CompressedImage, '/depth_cam/rgb/image_raw/compressed', on_camera, qos_profile_sensor_data)
+nav.create_subscription(OccupancyGrid, '/map', lambda m: grid.update(msg=m), latched)   # 지도는 처음에 한 번만 오므로 지난 것도 받는다
 nav.create_timer(0.5, check_lidar)     # Nav2를 기다리는 동안에도 돈다
 server = Server(os.environ['ROBOT_SERVER_URL'], int(os.environ['ROBOT_ID']), os.environ['ROBOT_TOKEN'])
 
@@ -146,8 +159,8 @@ def problem(home=False, battery=True):   # 멈춰야 하는 이유. 없으면 No
     return None
 
 
-def nav2_ready():   # Nav2가 주행 목표를 받을 수 있나 (Nav2가 꺼져 있으면 False)
-    return nav.nav_through_poses_client.server_is_ready()
+def nav2_ready():   # Nav2가 주행 목표를 받을 수 있나 (Nav2가 꺼져 있거나, 목표를 보내다 에러가 났으면 False)
+    return not sensor['nav_fault'] and nav.nav_through_poses_client.server_is_ready()
 
 
 def poll():   # 자주 부른다: ROS 값 받기, 지나온 경로 기록, 서버 명령 처리
@@ -159,6 +172,7 @@ def poll():   # 자주 부른다: ROS 값 받기, 지나온 경로 기록, 서�
         if moving and (not trail or math.dist(trail[-1], p[:2]) >= TRAIL_STEP):
             trail.append(p[:2])
             trail_pub.publish(path(trail))
+            server.path('patrol_trail', patrol['id'], trail)   # 서버에도 (viewer.html과 같은 때)
     while not server.commands.empty():
         try:
             handle(server.commands.get())
@@ -203,9 +217,111 @@ def handle(c):   # 서버 명령 하나를 처리하고 답(ACK)한다. 거절 �
         begin(d['patrol_id'], home, points)
 
 
-def begin(pid, home, points):   # 순찰 시작: 갈 경로(/patrol_route)를 그리고 지나온 경로는 지운다
+# True가 이어지는 구간들 → [(시작 m, 끝 m), ...]   (lo: 첫 칸의 좌표, res: 칸 크기)  (12-03과 같음)
+def runs(empty, lo, res):
+    out, s = [], None
+    for k, e in enumerate(list(empty) + [False]):   # 끝에 False를 붙여 마지막 구간도 닫히게
+        if e and s is None:
+            s = k
+        if not e and s is not None:
+            out.append((lo + s * res, lo + (k - 1) * res))
+            s = None
+    return out
+
+
+# 지도에서 가운데 통로 x, 통로 반폭, 왼쪽·오른쪽 복도 y들을 찾는다 (12-03 find_route에서 4)만 다름. re_jubjub corridor.py와 같음)
+def find_route(msg, sx, sy):
+    res = msg.info.resolution
+    ox, oy = msg.info.origin.position.x, msg.info.origin.position.y
+    g = np.array(msg.data).reshape(msg.info.height, msg.info.width)   # g[행=y, 열=x]
+    occ = g > 50                                   # 100 = 벽·책상
+    wall = occ.copy()
+    for _ in range(THICK):                         # 벽을 THICK칸 두껍게 → 벽 틈으로 번져 나가지 않게
+        wall[1:] |= wall[:-1].copy()
+        wall[:-1] |= wall[1:].copy()
+        wall[:, 1:] |= wall[:, :-1].copy()
+        wall[:, :-1] |= wall[:, 1:].copy()
+    free = ~wall
+
+    # 1) 로봇 자리에서 빈칸을 따라 번져 나가 방 안만 고른다 (벽 밖 잡음 빼기)
+    room = np.zeros_like(free)
+    room[int((sy - oy) / res), int((sx - ox) / res)] = True
+    while True:
+        grow = room.copy()
+        grow[1:] |= room[:-1]      # 위아래 왼오른 한 칸씩 번짐
+        grow[:-1] |= room[1:]
+        grow[:, 1:] |= room[:, :-1]
+        grow[:, :-1] |= room[:, 1:]
+        grow &= free               # 빈칸으로만
+        if (grow == room).all():
+            break
+        room = grow
+
+    # 2) 방이 넓게 걸친 행·열만 남기고, 벽에서 WALL만큼 안쪽 네모를 본다
+    rows = np.where(room.sum(axis=1) > room.sum(axis=1).max() / 2)[0]
+    cols = np.where(room.sum(axis=0) > room.sum(axis=0).max() / 2)[0]
+    m = int(WALL / res)
+    r0, r1, c0, c1 = rows.min() + m, rows.max() - m, cols.min() + m, cols.max() - m
+    x0, x1, y0 = ox + c0 * res, ox + c1 * res, oy + r0 * res
+    box = occ[r0:r1 + 1, c0:c1 + 1]
+
+    # 3) 가운데 통로: 세로로 검은 점이 거의 없는 가장 넓은 구간의 가운데
+    a, b = max(runs(box.sum(axis=0) <= NOISE, x0, res), key=lambda gap: gap[1] - gap[0])
+    mid = (a + b) / 2
+    cm = int((mid - x0) / res)
+
+    # 4) 가로 복도: 통로 양쪽 따로, 가로로 검은 점이 거의 없는 구간의 가운데 y (뒷벽 쪽도 가운데로)
+    left, right = [], []
+    for part, lanes in ((box[:, :cm], left), (box[:, cm:], right)):
+        for lo, hi in runs(part.sum(axis=1) <= NOISE, y0, res):
+            y = (lo + hi) / 2
+            if hi - lo >= MIN_GAP and (not lanes or y - lanes[-1] >= SPACE):   # 바로 앞 줄과 너무 붙으면 버림
+                lanes.append(y)
+    return mid, (b - a) / 2, left, right
+
+
+def find_corridor(x, y):   # 지도에서 가운데 통로와 복도를 찾아 corridor에 넣는다. 못 찾으면 비워 둔다 (→ 곧게 간다)
+    corridor.clear()
+    try:
+        mid, half, left, right = find_route(grid['msg'], x, y)
+    except (KeyError, ValueError, IndexError):   # 지도가 아직 없거나 복도를 못 찾음
+        print('복도를 못 찾음 → 곧게 감')
+        return
+    corridor.update(mid=mid, half=half, left=left, right=right)
+    print(f'가운데 통로 x = {mid:.2f}')
+
+
+def corridor_route(a, b):   # a에서 b까지 지나갈 점들 [..., b]: 내 복도 → 가운데 통로 → b 복도 → b
+    if not corridor:
+        return [b]                                            # 복도를 못 찾음 → 곧게
+
+    def lane(p):   # p가 있는 복도의 y. 가운데 통로 안이면 p의 y 그대로
+        if abs(p[0] - corridor['mid']) <= corridor['half']:
+            return p[1]
+        side = corridor['left'] if p[0] < corridor['mid'] else corridor['right']   # 통로에서 p와 같은 쪽 복도들
+        return min(side, key=lambda v: abs(v - p[1]), default=p[1])
+
+    mid, ya, yb = corridor['mid'], lane(a), lane(b)
+    if abs(ya - yb) < SPACE / 2:
+        way = [(a[0], ya), (b[0], yb)]                        # 같은 복도: 복도 가운데를 따라
+    else:
+        way = [(a[0], ya), (mid, ya), (mid, yb), (b[0], yb)]  # 내 복도 → 가운데 통로 → b 복도
+    out = []
+    for p in way:   # 너무 가까운 점은 뺀다
+        if math.dist(p, out[-1] if out else a) > NEAR and math.dist(p, b) > NEAR:
+            out.append(p)
+    return out + [b]
+
+
+def begin(pid, home, points):   # 순찰 시작: 복도를 찾고, 갈 경로(/patrol_route)를 그리고 서버에도 보내고, 지나온 경로는 지운다
     patrol.update(state='working', id=pid, home=home, points=points, stop=False)
-    route_pub.publish(path([sensor['pose'][:2]] + [(x, y) for _, x, y in points] + [home]))
+    here = sensor['pose'][:2]
+    find_corridor(*here)
+    route = [here]
+    for b in [(x, y) for _, x, y in points] + [home]:
+        route += corridor_route(route[-1], b)
+    route_pub.publish(path(route))
+    server.path('patrol_route', pid, route)   # 서버에도
     trail.clear()
     trail_pub.publish(path(trail))
     print(f'순찰 {pid} 시작: 점 {len(points)}개, {LAPS}바퀴')
@@ -229,8 +345,17 @@ def stop_task():   # 가던 길을 취소하고 Nav2가 멈췄다고 답할 때�
             raise RuntimeError('Nav2가 멈췄는지 모름. 로봇이 섰는지 직접 확인!')
 
 
-def line(b, home=False):   # 지금 자리에서 b까지 선을 따라 간다 → 'arrived' / 'failed' / 멈춘 이유
-    why = problem(home)
+def send(goal):   # Nav2에 목표를 보낸다. 보내다 에러가 나면 목표가 어떻게 됐는지 모르므로 Nav2를 더 안 쓴다 → 집에 안 가고 선다
+    try:
+        return goal()
+    except Exception:
+        sensor['nav_fault'] = True
+        print('Nav2 목표가 어떻게 됐는지 모름. 로봇이 섰는지 직접 확인!')
+        raise
+
+
+def line(b, home=False):   # 지금 자리에서 b까지 곧게 간다 → 'arrived' / 'failed' / 멈춘 이유
+    why = problem(home, battery=False)   # 배터리는 move가 점에서 떠날 때만 본다
     if why:
         return why
     p = pose()
@@ -239,21 +364,51 @@ def line(b, home=False):   # 지금 자리에서 b까지 선을 따라 간다 �
     x, y, yaw = p
     heading = math.atan2(b[1] - y, b[0] - x)                     # 선 방향
     turn = (heading - yaw + math.pi) % (2 * math.pi) - math.pi
-    if abs(math.degrees(turn)) > TURN_FIRST and nav.spin(spin_dist=turn):   # 옆·뒤면 제자리에서 먼저 돈다
+    if abs(math.degrees(turn)) > TURN_FIRST and send(lambda: nav.spin(spin_dist=turn)):   # 옆·뒤면 제자리에서 먼저 돈다
         why = wait_task(home)
         if why not in ('arrived', 'failed'):                     # 도는 게 실패해도 그냥 간다
             return why
     n = max(1, int(math.dist((x, y), b) / STEP))
     poses = [to_pose(x + (b[0] - x) * k / n, y + (b[1] - y) * k / n, heading) for k in range(1, n + 1)]
-    if not nav.goThroughPoses(poses):
+    if not send(lambda: nav.goThroughPoses(poses)):
         return 'failed'
     return wait_task(home)
+
+
+def go(b, home=False):   # b까지 간다. 센서가 잠깐 끊기면 기다렸다가 다시 간다
+    while True:
+        result = move(b, home)
+        if result != 'sensor' or not wait_sensor():
+            return result
+
+
+def wait_sensor():   # 그 자리에서 센서가 돌아오길 기다린다 → 돌아오면 True
+    print('센서 끊김, 기다리는 중:', ', '.join(broken()))
+    end = time.monotonic() + SENSOR_WAIT
+    while time.monotonic() < end:
+        poll()
+        if not broken():
+            print('센서 돌아옴, 다시 출발')
+            return True
+    return False
+
+
+def move(b, home=False):   # 지금 자리에서 b까지 복도를 따라 간다: 꺾이는 점마다 line → 'arrived' / 'failed' / 멈춘 이유
+    why = problem(home)                    # 출발 전: 고장·정지·배터리
+    if why:
+        return why
+    x, y, _ = pose() or sensor['pose']    # 지금 위치 (방금 못 읽었으면 마지막으로 안 위치)
+    for w in corridor_route((x, y), b):
+        result = line(w, home)
+        if result != 'arrived':
+            return result
+    return 'arrived'
 
 
 def run_patrol():   # 서버 점들을 LAPS바퀴 돌고 집으로
     for lap in range(LAPS):
         for seq, x, y in patrol['points']:
-            result = line((x, y))
+            result = go((x, y))
             if result == 'sensor':
                 return halt('device_failure')
             if result in ('stop', 'battery'):
@@ -281,7 +436,7 @@ def go_home(end):   # 집으로 간다 (못 가면 한 번 더). 도착하면 pa
     patrol['state'] = 'returning'
     print('집으로 감:', end)
     for _ in range(2):
-        result = line(patrol['home'], home=True)
+        result = go(patrol['home'], home=True)
         if result == 'arrived':
             server.event('patrol_end', {'patrol_id': patrol['id'], 'result': end})
             print('집 도착, 순찰 끝')
@@ -304,11 +459,18 @@ def reset(state):   # 순찰 정보를 지운다 (지나온 경로 그림은 다
     patrol.update(state=state, id=None, home=None, points=[], stop=False)
 
 
+def nav2_running():   # 다른 데서 켠 Nav2가 있으면 True (ROS에 bt_navigator가 보이는지)
+    time.sleep(3)     # 켜자마자는 다른 노드가 아직 안 보여서 잠깐 기다린다
+    return 'bt_navigator' in nav.get_node_names()
+
+
 def main():
     for s in (signal.SIGTERM, signal.SIGHUP):   # 창이 닫혀도 Ctrl+C처럼 정리하고 끝낸다
         signal.signal(s, signal.default_int_handler)
     nav2 = None
-    if START_NAV2:
+    if nav2_running():
+        print('이미 켜진 Nav2를 씀')
+    else:
         print('Nav2 켜는 중... (출력:', NAV2_LOG + ')')
         # 새 세션으로 켠다: Ctrl+C가 Nav2에 바로 가지 않게 (로봇을 먼저 세우고 끈다)
         nav2 = subprocess.Popen(NAV2, stdout=open(NAV2_LOG, 'w'), stderr=subprocess.STDOUT, start_new_session=True)
@@ -341,7 +503,7 @@ def main():
             print('멈췄는지 확인 못 함. 로봇이 섰는지 직접 확인!', repr(e))
         nav.destroy_node()
         if nav2:
-            nav2.send_signal(signal.SIGINT)   # Nav2도 끈다
+            nav2.send_signal(signal.SIGINT)   # 이 코드가 켠 Nav2만 끈다
             nav2.wait()
         rclpy.shutdown()
 

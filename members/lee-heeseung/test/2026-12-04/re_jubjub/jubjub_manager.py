@@ -3,10 +3,12 @@
 
 import asyncio
 import math
+import time
 import traceback
 
 # ===== 설정 =====
 LAPS = 1   # 서버 점들을 몇 바퀴 돌지 (point_arrived는 첫 바퀴만 보냄)
+SENSOR_WAIT = 15.0   # 센서가 끊기면 이 시간(초) 동안 그 자리에서 기다린다. 돌아오면 가던 점으로 다시 간다
 # ================
 
 
@@ -101,8 +103,9 @@ class JubjubManager:
         return None
 
     async def run_patrol(self):   # 서버 점들을 LAPS바퀴 돌고 집으로 간다. 못 간 점은 건너뛴다
-        here = self.inputs.last_position
-        self.inputs.show_route([(here['x'], here['y'])] + [(x, y) for _, x, y in self.points] + [self.home])
+        route = self.navigator.plan([(x, y) for _, x, y in self.points] + [self.home])   # 복도 찾고 갈 길 짜기
+        self.inputs.show_route(route)                                # viewer.html에 그리고
+        self.server.path('patrol_route', self.patrol_id, route)      # 서버에도 보낸다
         print(f'순찰 {self.patrol_id} 시작: 점 {len(self.points)}개, {LAPS}바퀴')
         try:
             for lap in range(LAPS):
@@ -129,7 +132,23 @@ class JubjubManager:
                     traceback.print_exc()
             self.halt('device_failure', 'Patrol failed')   # 서버에 알리고 순찰을 지운다 (순찰 번호를 쥔 채 남지 않게)
 
-    async def go(self, xy, home=False):   # 지금 자리에서 xy까지 간다 → 'arrived' / 'failed' / 멈춘 이유 (12-04 patrol.py의 line)
+    async def go(self, xy, home=False):   # xy까지 간다. 센서가 잠깐 끊기면 기다렸다가 다시 간다
+        while True:
+            result = await self.move(xy, home)
+            if result != 'sensor' or not await self.wait_sensor():
+                return result
+
+    async def wait_sensor(self):   # 그 자리에서 센서가 돌아오길 기다린다 → 돌아오면 True
+        print('센서 끊김, 기다리는 중:', ', '.join(self.inputs.broken()))
+        end = time.monotonic() + SENSOR_WAIT
+        while time.monotonic() < end:
+            if not self.inputs.broken():
+                print('센서 돌아옴, 다시 출발')
+                return True
+            await asyncio.sleep(0.5)
+        return False
+
+    async def move(self, xy, home=False):   # 지금 자리에서 xy까지 간다 → 'arrived' / 'failed' / 멈춘 이유 (12-04 patrol.py의 line)
         why = self.problem(home)                       # 출발 전: 고장·정지·배터리
         if why:
             return why
@@ -137,7 +156,8 @@ class JubjubManager:
         while not move.done():
             await asyncio.wait({move}, timeout=0.1)
             why = self.problem(home, battery=False)    # 가는 중: 고장·정지만 본다 (배터리는 점에서 출발할 때만)
-            self.inputs.add_trail()
+            if self.inputs.add_trail():   # 지나온 경로가 늘었으면 서버에도 보낸다 (viewer.html과 같은 때)
+                self.server.path('patrol_trail', self.patrol_id, self.inputs.trail)
             if why and not move.done():
                 print('가던 길 취소:', why)
                 await self.navigator.cancel()

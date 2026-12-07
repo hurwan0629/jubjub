@@ -1,6 +1,7 @@
 # 서버와 WebSocket으로 주고받는다. 규칙은 12-03 jubjub_robot/server_adapter.py와 같다.
 #   받기: patrol_start / patrol_stop 명령, 서버의 ACK
-#   보내기: hello(연결될 때), status(2초마다), ack(명령에 답), 이벤트(point_arrived, patrol_end, error)
+#   보내기: hello(연결될 때), status(2초마다), ack(명령에 답), 이벤트(point_arrived, patrol_end, error),
+#           경로(patrol_route: 순찰 시작 때 갈 경로, patrol_trail: 지나온 경로가 늘 때마다 전부. status처럼 ACK 없음)
 # 이벤트는 서버 ACK가 올 때까지 10초마다, 다시 연결되면 바로 또 보낸다 (같은 message_id라 서버가 중복을 거름)
 
 import json
@@ -72,6 +73,7 @@ class Server:
     def listen(self, ws):   # 서버 메시지를 받으면서, 때가 되면 상태와 ACK 안 온 이벤트를 보낸다
         status_at = 0.0
         resend_at = 0.0     # 연결되자마자 한 번 다시 보낸다
+        told = False        # '모르는 메시지' 에러를 이번 연결에서 찍었는지
         while True:
             now = time.monotonic()
             if now - status_at >= STATUS_EVERY:
@@ -91,6 +93,10 @@ class Server:
                 self.pending.pop(m.get('request_id'), None)
                 if m.get('data') != {'result': 'ok'}:
                     print('서버가 이벤트 거절:', m.get('data'))
+            elif m.get('code') == 'robot_message_invalid':   # 서버가 모르는 메시지라고 함 (서버가 아직 경로를 못 받으면 경로마다 옴) → 이벤트는 안 버린다
+                if not told:
+                    print('서버가 모르는 메시지라고 함 (경로 메시지면 서버가 아직 경로를 못 받는 것)')
+                    told = True
             elif 'status' in m and 'code' in m:   # 서버 에러: jubjub처럼 기다리던 이벤트는 버린다
                 print('서버 에러:', m['code'])
                 self.pending.clear()
@@ -114,6 +120,10 @@ class Server:
         data = self.status()
         if data is not None:
             self.send(json.dumps(message('status', data)))
+
+    def path(self, kind, patrol_id, points):   # 경로를 보낸다: patrol_route(갈 경로)나 patrol_trail(지나온 경로). status처럼 ACK 없이
+        data = {'patrol_id': patrol_id, 'points': [{'x': x, 'y': y} for x, y in points]}
+        self.send(json.dumps(message(kind, data)))
 
     def ack(self, command, ok, reason=None):   # 명령에 답. 보냈으면 True
         data = {'result': 'accepted' if ok else 'rejected'}

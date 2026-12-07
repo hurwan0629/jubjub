@@ -1,0 +1,244 @@
+# [이동 · Nav2] Nav2 실행·속도·종료, 복도 찾기, 회전·직선 주행
+
+import asyncio
+import math
+import os
+import signal
+import subprocess
+import time
+
+import numpy as np
+from action_msgs.msg import GoalStatus
+from nav2_msgs.action import NavigateThroughPoses, Spin
+from rclpy.action import ActionClient
+
+# ===== 설정 =====
+MAP = '/home/ubuntu/jubjub-maps/room_04/map.yaml'   # 교실 지도 경로
+NAV2_LOG = '/home/ubuntu/nav2.log'                  # Nav2 출력 로그 파일
+SPEED = 0.2         # 최대 직진 속도 (m/s)
+TURN_SPEED = 1.0    # 최대 회전 속도 (rad/s)
+STEP = 0.5          # 직선 위 중간 점 간격 (m)
+TURN_FIRST = 60     # 60도 넘게 틀어져 있으면 제자리 회전 먼저
+WALL = 0.5          # 복도 찾기: 벽에서 안쪽으로 뺄 여유 (m)
+NOISE = 1           # 복도 찾기: 한 줄에 검은 점 1개 이하면 빈 줄 취급
+MIN_GAP = 0.25      # 복도 찾기: 최소 복도 폭 (m)
+SPACE = 0.6         # 복도 찾기: 복도 간 최소 간격 (m)
+THICK = 2           # 복도 찾기: 벽을 2칸(10cm) 두껍게 칠해 틈새 차단
+NEAR = 0.3          # 0.3m 이내로 너무 가까운 경유지는 생략
+# ================
+
+KEEPOUT_MASK = os.path.join(os.path.dirname(MAP), 'keepout.yaml')                                     # 책상 금지구역 지도
+KEEPOUT_LAUNCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'nav2_keepout.launch.py')   # 금지구역용 실행 파일
+NAV2_CMD = ['ros2', 'launch', '/home/ubuntu/ros2_ws/src/navigation/launch/include/bringup.launch.py',
+            f'map:={MAP}', 'params_file:=/home/ubuntu/ros2_ws/src/navigation/config/nav2_params.yaml',
+            'namespace:=/', 'use_namespace:=false', 'autostart:=true', 'use_teb:=true', 'use_sim_time:=false']
+
+
+# ===== 1. Nav2 실행 · 속도 · 종료 =====
+def start_nav2(node):   # Nav2가 없으면 자동 실행 (keepout.yaml 있으면 금지구역 포함)
+    time.sleep(3)   # 다른 ROS 노드가 보일 때까지 잠깐 대기
+    if 'bt_navigator' in node.get_node_names():
+        print('이미 켜진 Nav2를 씀')
+        return None
+    if os.path.exists(KEEPOUT_MASK) and os.path.exists(KEEPOUT_LAUNCH):
+        cmd = ['ros2', 'launch', KEEPOUT_LAUNCH, f'map:={MAP}', f'mask:={KEEPOUT_MASK}']
+        print('Nav2(금지구역) 켜는 중... (출력:', NAV2_LOG + ')')
+    else:
+        cmd = NAV2_CMD
+        print('Nav2 켜는 중... (출력:', NAV2_LOG + ')')
+    # start_new_session: Ctrl+C가 Nav2로 바로 가지 않게 분리 (로봇 먼저 세우고 종료)
+    with open(NAV2_LOG, 'w') as log:
+        return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+async def set_speed():   # Nav2 최대 직진·회전 속도 제한
+    p = await asyncio.create_subprocess_exec(
+        'ros2', 'param', 'set', '/velocity_smoother', 'max_velocity', f'[{SPEED}, 0.0, {TURN_SPEED}]')
+    if await p.wait() != 0:
+        print('속도를 못 바꿈. Nav2 설정 속도로 간다')
+
+
+def stop_nav2(nav2):   # 직접 켠 Nav2만 정상 종료
+    if nav2:
+        print('Nav2 끄는 중...')
+        nav2.send_signal(signal.SIGINT)
+        nav2.wait()
+
+
+# ===== 2. 복도 경로 계산 =====
+def _runs(empty, lo, res):   # 빈 칸(True)이 이어지는 구간들 → [(시작 m, 끝 m), ...]
+    d = np.diff(np.r_[0, np.asarray(empty, int), 0])
+    starts, ends = np.where(d == 1)[0].tolist(), np.where(d == -1)[0].tolist()
+    return [(lo + s * res, lo + (e - 1) * res) for s, e in zip(starts, ends)]
+
+
+def find_corridor(msg, sx, sy):   # 지도에서 가운데 통로와 양쪽 책상 사이 복도 찾기. 실패 시 None
+    if msg is None:
+        return None
+    try:
+        res = msg.info.resolution                                         # 지도 1칸 크기 (보통 5cm)
+        ox, oy = msg.info.origin.position.x, msg.info.origin.position.y   # 지도 원점 좌표
+        occ = np.array(msg.data).reshape(msg.info.height, msg.info.width) > 50   # 벽·책상 칸
+
+        # 벽을 두껍게 칠해 작은 틈새로 방 밖이 새지 않게 막음
+        wall = occ.copy()
+        for _ in range(THICK):
+            wall[1:] |= wall[:-1].copy(); wall[:-1] |= wall[1:].copy()
+            wall[:, 1:] |= wall[:, :-1].copy(); wall[:, :-1] |= wall[:, 1:].copy()
+        free = ~wall
+
+        # 1) 로봇 자리에서 빈 칸으로 번져 나가 방 안쪽만 추출
+        room = np.zeros_like(free)
+        room[int((sy - oy) / res), int((sx - ox) / res)] = True
+        while True:
+            grow = room.copy()
+            grow[1:] |= room[:-1]; grow[:-1] |= room[1:]
+            grow[:, 1:] |= room[:, :-1]; grow[:, :-1] |= room[:, 1:]
+            grow &= free
+            if (grow == room).all():
+                break
+            room = grow
+
+        # 2) 방 바깥벽에서 WALL만큼 안쪽 영역만 잘라냄
+        rows = np.where(room.sum(axis=1) > room.sum(axis=1).max() / 2)[0]
+        cols = np.where(room.sum(axis=0) > room.sum(axis=0).max() / 2)[0]
+        m = int(WALL / res)
+        r0, r1, c0, c1 = rows.min() + m, rows.max() - m, cols.min() + m, cols.max() - m
+        x0, y0 = ox + c0 * res, oy + r0 * res
+        box = occ[r0:r1 + 1, c0:c1 + 1]
+
+        # 3) 가장 넓은 세로 빈 구간 = 가운데 통로, 그 양쪽 가로 빈 구간 = 좌우 복도
+        a, b = max(_runs(box.sum(axis=0) <= NOISE, x0, res), key=lambda g: g[1] - g[0])
+        mid, cm = (a + b) / 2, int(((a + b) / 2 - x0) / res)
+        left, right = [], []
+        for part, lanes in ((box[:, :cm], left), (box[:, cm:], right)):
+            for lo, hi in _runs(part.sum(axis=1) <= NOISE, y0, res):
+                y = (lo + hi) / 2
+                if hi - lo >= MIN_GAP and (not lanes or y - lanes[-1] >= SPACE):
+                    lanes.append(y)
+        return mid, (b - a) / 2, left, right
+    except (ValueError, IndexError):
+        return None
+
+
+def corridor_route(found, a, b):   # a → b 복도 경유지 목록 [..., b] (복도 없으면 직선)
+    if found is None:
+        return [b]
+    mid, half, left, right = found
+
+    def lane(p):   # 점 p가 속한 가장 가까운 가로 복도의 y 좌표
+        if abs(p[0] - mid) <= half:
+            return p[1]
+        side = left if p[0] < mid else right
+        return min(side, key=lambda y: abs(y - p[1]), default=p[1])
+
+    ya, yb = lane(a), lane(b)
+    # 같은 복도면 곧장, 다른 복도면 "내 복도 → 가운데 통로 → 목적지 복도"로 경유
+    way = [(a[0], ya), (b[0], yb)] if abs(ya - yb) < SPACE / 2 else [(a[0], ya), (mid, ya), (mid, yb), (b[0], yb)]
+    out = []
+    for p in way:   # 너무 가까운 중간 점은 생략
+        if math.dist(p, out[-1] if out else a) > NEAR and math.dist(p, b) > NEAR:
+            out.append(p)
+    return out + [b]
+
+
+# ===== 3. 주행 제어 (회전 · 직진 · 취소) =====
+async def wait_ros(ros_future):   # ROS 비동기 결과를 await로 기다리게 연결
+    future = asyncio.get_running_loop().create_future()
+
+    def done(f):
+        if not future.done():
+            try:
+                future.set_result(f.result())
+            except Exception as e:
+                future.set_exception(e)
+
+    ros_future.add_done_callback(lambda f: future.get_loop().call_soon_threadsafe(done, f))
+    return await future
+
+
+class Navigator:
+
+    def __init__(self, node):
+        self.node = node
+        self.line_client = ActionClient(node, NavigateThroughPoses, 'navigate_through_poses')   # 직선 주행 창구
+        self.spin_client = ActionClient(node, Spin, 'spin')                                     # 제자리 회전 창구
+        self.goal = self.found = None
+        self.idle = asyncio.Event()       # 주행 중이 아닐 때 켜짐 (종료 시 멈춤 확인용)
+        self.idle.set()
+        self.cancel_requested = self.cancel_sent = False
+        self.faulted = False              # 원인 불명 에러 시 True → 재시작 전까지 이동 금지
+        self.cancel_lock = asyncio.Lock() # 중복 취소 방지
+
+    def ready(self):   # Nav2가 주행 명령을 받을 수 있는지
+        return not self.faulted and self.line_client.server_is_ready()
+
+    def plan(self, points):   # 순찰 시작 시 복도 탐색 + 전체 예상 경로 계산
+        p = self.node.last_position
+        self.found = find_corridor(self.node.map, p['x'], p['y'])
+        print('복도를 못 찾음 → 곧게 감' if self.found is None else f'가운데 통로 x = {self.found[0]:.2f}')
+        out = [(p['x'], p['y'])]
+        for b in points:
+            out += corridor_route(self.found, out[-1], b)
+        return out
+
+    async def go_to(self, x, y):   # 복도 경유지를 따라 (x, y)까지 이동. 도착하면 True
+        p = self.node.pose()
+        if not self.idle.is_set() or not self.ready() or p is None or self.node.broken():
+            return False
+        self.idle.clear()
+        self.cancel_requested = self.cancel_sent = False
+        try:
+            for wx, wy in corridor_route(self.found, (p['x'], p['y']), (x, y)):
+                if not await self.line(wx, wy):
+                    return False
+            return True
+        except BaseException:
+            self.faulted = True
+            print('Nav2 목표가 어떻게 됐는지 모름. 로봇이 섰는지 직접 확인!')
+            raise
+        finally:
+            self.goal = None
+            self.idle.set()
+
+    async def line(self, x, y):   # 60도 넘게 틀어져 있으면 제자리 회전 후 직진
+        p = self.node.pose()
+        if p is None or self.cancel_requested:
+            return False
+        x0, y0 = p['x'], p['y']
+        yaw = math.atan2(y - y0, x - x0)
+        turn = (yaw - p['yaw'] + math.pi) % (2 * math.pi) - math.pi   # 돌려야 할 각도(-180°~+180°)
+        if abs(math.degrees(turn)) > TURN_FIRST and self.spin_client.server_is_ready():
+            spin = Spin.Goal(target_yaw=float(turn))
+            spin.time_allowance.sec = 10
+            await self.send(self.spin_client, spin)   # 회전 실패해도 직진은 계속 시도
+        if self.cancel_requested:
+            return False
+        n = max(1, int(math.dist((x0, y0), (x, y)) / STEP))   # 0.5m 간격 점 생성
+        poses = [self.node.to_pose(x0 + (x - x0) * k / n, y0 + (y - y0) * k / n, yaw) for k in range(1, n + 1)]
+        return await self.send(self.line_client, NavigateThroughPoses.Goal(poses=poses))
+
+    async def send(self, client, goal):   # Nav2에 목표 1개 전송 후 결과 대기
+        handle = await wait_ros(client.send_goal_async(goal))
+        if not handle.accepted:
+            print('Nav2가 목표를 거절함')
+            return False
+        self.goal = handle
+        try:
+            if self.cancel_requested:   # 보내는 사이에 취소가 왔으면 바로 취소
+                await self.cancel()
+            result = await wait_ros(handle.get_result_async())
+        finally:
+            self.goal = None
+        return result.status == GoalStatus.STATUS_SUCCEEDED
+
+    async def cancel(self):   # 현재 주행 목표 취소
+        if self.idle.is_set():
+            return
+        self.cancel_requested = True
+        async with self.cancel_lock:
+            if self.goal is not None and not self.cancel_sent:
+                answer = await asyncio.wait_for(wait_ros(self.goal.cancel_goal_async()), 5.0)
+                self.cancel_sent = True
+                if not answer.goals_canceling:
+                    print('Nav2가 취소를 안 받음. 끝날 때까지 기다린다')

@@ -1,13 +1,14 @@
-# 줍줍 순찰 로봇: 서버가 준 점들을 선을 따라 돌고 집으로 온다 (동작은 12-04 patrol.py와 같다).
+# 줍줍 순찰 로봇: 서버가 준 점들을 복도를 따라 돌고 집으로 온다 (복도 찾기는 12-03 patrol.py, 나머지는 12-04 patrol.py와 같다).
 # 실행 (로봇, re_jubjub 폴더가 있는 곳에서):
 #   창 1: python3 -m re_jubjub.lidar_watchdog
 #   창 2: export ROBOT_SERVER_URL=... ROBOT_ID=... ROBOT_TOKEN=...   그다음  python3 -m re_jubjub.main
-# START_NAV2 = True면 Nav2도 이 코드가 켜고 끈다. 앱 자동 실행은 켜 둔 채로 한다.
+# Nav2가 이미 켜져 있으면 그걸 쓰고, 없으면 이 코드가 켜고 끈다. 앱 자동 실행은 켜 둔 채로 한다.
 
 import asyncio
 import os
 import signal
 import subprocess
+import time
 
 import rclpy
 from rclpy.signals import SignalHandlerOptions
@@ -18,7 +19,6 @@ from .robot_inputs import RobotInputs
 from .server import Server
 
 # ===== 설정 =====
-START_NAV2 = True     # True: 이 코드가 Nav2를 켜고 끈다 / False: 다른 창에서 켜 둔 Nav2를 쓴다
 MAP = '/home/ubuntu/jubjub-maps/room_04/map.yaml'
 NAV2_LOG = '/home/ubuntu/nav2.log'   # Nav2 출력은 화면 대신 여기에 쌓인다
 SPEED = 0.2           # 최대 직진 속도 (m/s)
@@ -35,6 +35,11 @@ async def spin_ros(node):   # ROS 콜백(센서 값, Nav2 답)을 asyncio 안에
     while rclpy.ok():
         rclpy.spin_once(node, timeout_sec=0.01)
         await asyncio.sleep(0)
+
+
+def nav2_running(node):   # 다른 데서 켠 Nav2가 있으면 True (ROS에 bt_navigator가 보이는지)
+    time.sleep(3)         # 켜자마자는 다른 노드가 아직 안 보여서 잠깐 기다린다
+    return 'bt_navigator' in node.get_node_names()
 
 
 async def run(inputs, navigator, manager, server):   # 준비되면 서버에 붙고 서버 명령을 처리한다
@@ -66,7 +71,9 @@ async def main():
     for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         asyncio.get_running_loop().add_signal_handler(s, stop.set)
     nav2 = None
-    if START_NAV2:
+    if nav2_running(inputs):
+        print('이미 켜진 Nav2를 씀')
+    else:
         print('Nav2 켜는 중... (출력:', NAV2_LOG + ')')
         # 새 세션으로 켠다: Ctrl+C가 Nav2에 바로 가지 않게 (로봇을 먼저 세우고 끈다)
         nav2 = subprocess.Popen(NAV2, stdout=open(NAV2_LOG, 'w'), stderr=subprocess.STDOUT, start_new_session=True)

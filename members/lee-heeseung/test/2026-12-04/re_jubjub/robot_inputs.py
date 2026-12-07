@@ -5,7 +5,7 @@ import math
 import time
 
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
-from nav_msgs.msg import Path
+from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
@@ -34,6 +34,7 @@ class RobotInputs(Node):
         self.lidar_at = 0.0
         self.camera_at = 0.0
         self.trail = []             # 지나온 경로 [(x, y), ...]
+        self.map = None             # 지도 (map_server가 처음에 한 번 보낸다. 복도 찾기에 쓴다)
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)
         self.create_subscription(UInt16, '/ros_robot_controller/battery', self.on_battery, 10)
@@ -41,6 +42,7 @@ class RobotInputs(Node):
         self.create_subscription(CompressedImage, '/depth_cam/rgb/image_raw/compressed', self.on_camera,
                                  qos_profile_sensor_data)   # 카메라가 어떤 QoS로 보내도 받게
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)   # viewer를 나중에 켜도 받게
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)        # 지도도 한 번만 와서 지난 것을 받는다
         self.route_pub = self.create_publisher(Path, '/patrol_route', latched)   # 갈 경로 (viewer.html이 그린다)
         self.trail_pub = self.create_publisher(Path, '/patrol_trail', latched)   # 지나온 경로
         self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
@@ -52,6 +54,9 @@ class RobotInputs(Node):
     def on_lidar(self, msg):     # lidar_watchdog.py가 0.5초마다 보낸다
         self.lidar_healthy = msg.data
         self.lidar_at = time.monotonic()
+
+    def on_map(self, msg):       # 지도 (복도 찾기에 쓴다)
+        self.map = msg
 
     def on_camera(self, msg):    # JPEG 영상이 오면 카메라 정상
         fmt = msg.format.lower()
@@ -95,11 +100,13 @@ class RobotInputs(Node):
         self.trail.clear()
         self.trail_pub.publish(self.path(self.trail))
 
-    def add_trail(self):   # 움직이는 중에 자주 부른다: TRAIL_STEP만큼 움직일 때마다 지나온 경로에 점을 찍는다
+    def add_trail(self):   # 움직이는 중에 자주 부른다: TRAIL_STEP만큼 움직일 때마다 지나온 경로에 점을 찍는다. 찍었으면 True
         p = self.position
         if p and (not self.trail or math.dist(self.trail[-1], (p['x'], p['y'])) >= TRAIL_STEP):
             self.trail.append((p['x'], p['y']))
             self.trail_pub.publish(self.path(self.trail))
+            return True
+        return False
 
     def set_initial_pose(self):   # Nav2(AMCL)에 로봇이 지도 원점 (0, 0)에 0° 방향으로 있다고 알려 준다
         msg = PoseWithCovarianceStamped()
