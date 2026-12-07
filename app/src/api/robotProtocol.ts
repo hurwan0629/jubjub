@@ -36,6 +36,12 @@ function live<T>(path: string, method = 'GET'): Promise<T> {
 }
 export const getRobotState = (id: string) =>
   live<AssignedRobot & { currentTaskId: string | null; processedPoints: number }>(`${robotPath(id)}/state`);
+/** 순찰 중 경로의 점 하나. 지도 좌표(x, y)와 위경도를 둘 다 받아요. 기준점이 없으면 위경도는 null이에요. */
+export type LivePathPoint = { x: number; y: number; latitude: number | null; longitude: number | null };
+/** 진행 중인 순찰의 지나갈 경로(route)와 지나간 경로(trail). 순찰 중이 아니면 둘 다 빈 배열이에요. */
+export type LivePath = { taskId: string | null; route: LivePathPoint[]; trail: LivePathPoint[] };
+/** GET /robots/{id}/live-path: 로봇이 보낸 최신 경로 (서버 메모리) */
+export const getLivePath = (id: string) => live<LivePath>(`${robotPath(id)}/live-path`);
 /** 최근 순서로 limit개 (서버 최대 100) */
 export const getRobotTasks = (id: string, limit = 20, offset = 0) =>
   live<RobotTask[]>(`${robotPath(id)}/tasks?limit=${limit}&offset=${offset}`);

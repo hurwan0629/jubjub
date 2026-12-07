@@ -27,7 +27,10 @@ type Props = {
   markers: ReferenceTarget[];
   detections?: { id: string; position: LatLng }[];
   now: number;
-  /** 지난 순찰: 계획 경로(점선)와 로봇이 실제로 지나간 길(실선) */
+  /**
+   * 계획 경로(점선)와 로봇이 실제로 지나간 길(실선).
+   * 실시간에는 순찰 중 로봇이 보낸 지나갈 경로 · 지나간 경로, 지난 순찰에는 저장된 경로예요.
+   */
   planned?: LatLng[];
   walked?: LatLng[];
   /** 지난 순찰: 멈춘 곳 · 줍지 못한 쓰레기 표시 */
