@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
     llm_timeout_seconds: float = Field(default=20, gt=0, le=60)
+    # 순찰 시간 예측 기본값 (기록이 없을 때). 로봇 실제 속도가 정해지면 바꿔요 (KAN-105)
+    patrol_default_speed_mps: float = Field(default=0.3, gt=0, le=5)
+    patrol_default_dwell_seconds: float = Field(default=10, ge=0, le=600)
 
     # Expo 푸시. 실제 발송은 운영 설정에서 명시적으로 켜요.
     expo_push_enabled: bool = False
