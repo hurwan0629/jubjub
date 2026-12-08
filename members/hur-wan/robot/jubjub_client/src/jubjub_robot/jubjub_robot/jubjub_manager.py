@@ -107,6 +107,14 @@ class JubjubManager:
         area_b = max(0, b[2] - b[0]) * max(0, b[3] - b[1])
         return intersection / max(1, area_a + area_b - intersection)
 
+    @classmethod
+    def _box_near(cls, a: list[int], b: list[int]) -> bool:
+        if cls._box_overlap(a, b) >= .25:
+            return True
+        center_a = ((a[0] + a[2]) / 2, (a[1] + a[3]) / 2)
+        center_b = ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+        return math.dist(center_a, center_b) <= 1.5 * max(b[2] - b[0], b[3] - b[1])
+
     def queue_event(self, kind: str, data: JsonObject) -> None:
         """Report waypoint results in order without blocking the next safe movement."""
         previous = self.event_tail
@@ -372,7 +380,7 @@ class JubjubManager:
         return await asyncio.wait_for(asyncio.shield(move_task), timeout=10.0)
 
     async def _move_until_target(
-        self, point: Waypoint, *, allow_collection: bool = True
+        self, point: Waypoint, *, allow_collection: bool = True, yaw: float | None = None
     ) -> tuple[NavigationResult, MapTrack | ImageCandidate | None]:
         """Own one movement and wait for observation, stop, or movement completion."""
         if self.navigator is None:
@@ -380,7 +388,8 @@ class JubjubManager:
         if self.stop_requested:
             return NavigationResult.CANCELED, None
         move_task = asyncio.create_task(
-            self.navigator.go_to(point["x"], point["y"]),
+            self.navigator.go_to(point["x"], point["y"])
+            if yaw is None else self.navigator.go_to(point["x"], point["y"], yaw),
             name=f"move:{self.patrol_id}:{point['seq']}",
         )
         stop_task = asyncio.create_task(self.stop_event.wait(), name="stop_wait")
@@ -719,6 +728,78 @@ class JubjubManager:
             await asyncio.sleep(.05)
         return None
 
+    async def _side_retry_target(self, target: MapTrack) -> MapTrack | None:
+        """Move diagonally once, face the target, then observe it again."""
+        inputs = self.inputs
+        if (inputs is None or self.navigator is None or not inputs.motion_ready()
+            or inputs.position is None or self.pick_executor is None
+            or self.stop_requested):
+            return None
+        if not await self.pick_executor.verify_servos():
+            return None
+        pose = inputs.position.copy()
+        forward = (math.cos(pose["yaw"]), math.sin(pose["yaw"]))
+        left = (-forward[1], forward[0])
+        relative = (target["x"] - pose["x"], target["y"] - pose["y"])
+        target_side = relative[0] * left[0] + relative[1] * left[1]
+        goal = None
+        for side in ((-1, 1) if target_side >= 0 else (1, -1)):
+            candidate = (pose["x"] + .04 * forward[0] + side * .14 * left[0],
+                         pose["y"] + .04 * forward[1] + side * .14 * left[1])
+            if .20 <= math.dist(candidate, (target["x"], target["y"])) <= self.pick_distance_m:
+                goal = candidate
+                break
+        if goal is None or self.detour_used_m + math.dist(goal, (pose["x"], pose["y"])) > self.max_detour_m:
+            return None
+        yaw = math.atan2(target["y"] - goal[1], target["x"] - goal[0])
+        logger.info("pick_side_retry_goal track_id=%s goal=(%.3f,%.3f) yaw=%.3f",
+                    target["track_id"], *goal, yaw)
+        result, _ = await self._move_until_target(
+            {"seq": -1, "x": goal[0], "y": goal[1]}, allow_collection=False, yaw=yaw)
+        inputs.ready()
+        actual = inputs.position
+        moved = (math.dist((pose["x"], pose["y"]), (actual["x"], actual["y"]))
+                 if actual is not None else 0.0)
+        self.detour_used_m += moved
+        if (result != NavigationResult.SUCCEEDED or actual is None or moved < .05
+            or not inputs.motion_ready()
+            or not .20 <= math.dist((actual["x"], actual["y"]),
+                                   (target["x"], target["y"])) <= self.pick_distance_m
+            or abs(math.remainder(actual["yaw"] - yaw, 2 * math.pi)) > math.radians(20)):
+            logger.info("pick_side_retry_not_ready track_id=%s result=%s moved=%.3f",
+                        target["track_id"], result.value, moved)
+            return None
+        observed = await self._confirm_nearby_track(target)
+        refined = await self.refine_target(observed) if observed is not None else None
+        if (refined is None or inputs.position is None or not inputs.motion_ready()
+            or not .20 <= math.dist((refined["x"], refined["y"]),
+                                    (inputs.position["x"], inputs.position["y"])) <= self.pick_distance_m):
+            return None
+        self.handled_tracks.add(refined["track_id"])
+        return refined
+
+    async def _pick_visual_status(self, target: MapTrack) -> str:
+        """Distinguish a visible floor target from two frames where it is absent."""
+        revision = self.candidate_revision
+        absent = 0
+        present_frames = 0
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not self.stop_requested:
+            if self.candidate_revision != revision:
+                revision = self.candidate_revision
+                present = any(
+                    c["class_id"] == target["class_id"] and c["confidence"] >= .5
+                    and self._box_near(c["bbox"], target["bbox"])
+                    for c in self.latest_candidates)
+                absent = 0 if present else absent + 1
+                present_frames = present_frames + 1 if present else 0
+                logger.info("pick_visual_check track_id=%s present=%s present_frames=%s absent_frames=%s",
+                            target["track_id"], present, present_frames, absent)
+                if absent >= 2:
+                    return "absent"
+            await asyncio.sleep(.05)
+        return "present" if present_frames >= 2 and not self.stop_requested else "unknown"
+
     async def handle_detection(self, detection: MapTrack,
                                image_candidate: ImageCandidate | None = None) -> None:
         """Store a detection before asking the pick action to collect it."""
@@ -766,44 +847,42 @@ class JubjubManager:
                              (self.inputs.position["x"], self.inputs.position["y"])) > self.pick_distance_m):
                 success, reason = False, "target_not_ready"
             else:
-                grasp = await self.inputs.grasp_point(current)
-                pick_target = current
-                axis_angle = None
-                if grasp is not None:
-                    position, axis_angle, width = grasp
-                    pick_target = {**current, **position}
-                    logger.info("grasp_surface track_id=%s point=(%.3f,%.3f,%.3f) width_m=%.3f axis_map_deg=%.1f",
-                                current["track_id"], position["x"], position["y"], position["z"],
-                                width, math.degrees(axis_angle) % 180)
-                else:
-                    logger.info("grasp_surface_fallback track_id=%s target=track_center servo5=ik_default",
-                                current["track_id"])
-                success, reason = await self.pick_executor.pick(pick_target, grasp_axis_map=axis_angle)
-                if success:
-                    revision = self.candidate_revision
-                    absent = 0
-                    seen_frames = 0
-                    deadline = time.monotonic() + 3.0
-                    while time.monotonic() < deadline and not self.stop_requested:
-                        if self.candidate_revision != revision:
-                            revision = self.candidate_revision
-                            seen_frames += 1
-                            present = any(
-                                c["class_id"] == current["class_id"] and c["confidence"] >= .5
-                                and self._box_overlap(c["bbox"], current["bbox"]) >= .25
-                                for c in self.latest_candidates)
-                            absent = 0 if present else absent + 1
-                            logger.info("pick_visual_check track_id=%s present=%s absent_frames=%s",
-                                        current["track_id"], present, absent)
-                            if absent >= 2:
-                                break
-                        await asyncio.sleep(.05)
-                    if absent < 2:
-                        logger.info("pick_visual_failed track_id=%s status=no_two_absent_frames observed_frames=%s absent_frames=%s grasp_source=%s",
-                                    current["track_id"], seen_frames, absent, "surface" if grasp else "track_center")
-                        success, reason = False, "visual_confirmation_failed"
+                for attempt in range(2):
+                    grasp = await self.inputs.grasp_point(current)
+                    pick_target = current
+                    axis_angle = None
+                    if grasp is not None:
+                        position, axis_angle, width = grasp
+                        pick_target = {**current, **position}
+                        logger.info("grasp_surface track_id=%s point=(%.3f,%.3f,%.3f) width_m=%.3f axis_map_deg=%.1f",
+                                    current["track_id"], position["x"], position["y"], position["z"],
+                                    width, math.degrees(axis_angle) % 180)
                     else:
+                        logger.info("grasp_surface_fallback track_id=%s target=track_center servo5=ik_default",
+                                    current["track_id"])
+                    success, reason = await self.pick_executor.pick(pick_target, grasp_axis_map=axis_angle)
+                    if not success:
+                        break
+                    visual_status = await self._pick_visual_status(current)
+                    if visual_status == "absent":
                         success, reason = await self.pick_executor.deposit(current["material"])
+                        break
+                    logger.info("pick_visual_failed track_id=%s status=%s grasp_source=%s",
+                                current["track_id"], visual_status, "surface" if grasp else "track_center")
+                    success, reason = False, "visual_confirmation_failed"
+                    if (attempt or visual_status != "present" or self.stop_requested
+                        or self.collection_attempts >= self.max_collection_attempts):
+                        break
+                    visible = await self._confirm_nearby_track(current)
+                    if visible is None:
+                        break
+                    retry = await self._side_retry_target(visible)
+                    if retry is None:
+                        break
+                    self.collection_attempts += 1
+                    current = retry
+                    logger.info("pick_side_retry_started track_id=%s attempt=%s",
+                                current["track_id"], attempt + 2)
             result = {
                 "detection_id": detection_id,
                 "patrol_id": self.patrol_id,

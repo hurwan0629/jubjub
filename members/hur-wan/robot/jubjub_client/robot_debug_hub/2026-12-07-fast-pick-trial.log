@@ -1,0 +1,21 @@
+[WARN] [jubjub_approach_trial]: 2026-12-07 15:17:18.389 KST Track TF odom->map unavailable: "map" passed to lookupTransform argument target_frame does not exist. 
+2026-12-07 15:17:20,113 KST INFO target_selected patrol_id=None seq=0 track_id=1 distance=0.282 detour=0.565
+2026-12-07 15:17:20,114 KST INFO selected track=1 class=general confidence=0.85 distance=0.282m z=0.032m depth_ratio=0.76
+2026-12-07 15:17:20,114 KST INFO manager._approach_and_pick 시작
+2026-12-07 15:17:20,996 KST INFO detection_started patrol_id=None track_id=1 detection_id=a28940e8-b0ee-4931-aae5-c211e22b1a40
+2026-12-07 15:17:20,997 KST INFO local_event=detection track=— result=—
+2026-12-07 15:17:20,997 KST INFO pick_started patrol_id=None track_id=1 detection_id=a28940e8-b0ee-4931-aae5-c211e22b1a40
+2026-12-07 15:17:21,060 KST INFO track=1 pick_plan target_base=(0.28270451212548753, 0.012360183690812892, 0.031131940178655226) tip_start=(0.10437967201593881, 0.0, 0.26512965438005326) fk_offset=(-0.0003900800751437672, 0.0008777375570648406, 0.029041187801736756) servo_pulses=[498, 765, 12, 151, 500]
+2026-12-07 15:17:21,081 KST INFO track=1 ik_planned step=1/2 rpy=[1.0, 75.0, 2.3226698657533325] pulses=(509, 216, 306, 289, 504)
+2026-12-07 15:17:21,096 KST INFO track=1 ik_planned step=2/2 rpy=[1.0, 72.0, 2.3226698657533325] pulses=(509, 125, 334, 364, 504)
+2026-12-07 15:17:25,231 KST INFO track=1 base_xyz=(0.28270451212548753, 0.012360183690812892, 0.085) tip_actual=(0.29664010236204125, 0.010240435686947586, 0.09125479937169871) tip_error_m=0.0154 arm_actual=[505, 207, 299, 287, 504]
+2026-12-07 15:17:26,781 KST INFO track=1 base_xyz=(0.28270451212548753, 0.012360183690812892, 0.01) tip_actual=(0.29423490617686365, 0.010149718946645271, 0.01618548720379899) tip_error_m=0.0133 arm_actual=[508, 119, 329, 362, 504]
+2026-12-07 15:17:28,844 KST INFO track=1 gripper_closed_actual=650
+2026-12-07 15:17:30,890 KST INFO track=1 base_xyz=(0.28270451212548753, 0.012360183690812892, 0.085) tip_actual=(0.29664010236204125, 0.010240435686947586, 0.09125479937169871) tip_error_m=0.0154 arm_actual=[508, 206, 302, 289, 503]
+2026-12-07 15:17:32,946 KST INFO track=1 base_xyz=(0.10437967201593881, 0.0, 0.26512965438005326) tip_actual=(0.10452767998482954, -0.0006651524977792987, 0.26306004214398293) tip_error_m=0.0022 arm_actual=[499, 765, 8, 152, 500]
+2026-12-07 15:17:32,946 KST INFO track=1 arm_retracted_for_visual_check
+2026-12-07 15:17:33,025 KST INFO pick_visual_check track_id=1 present=False absent_frames=1
+2026-12-07 15:17:33,505 KST INFO pick_visual_check track_id=1 present=False absent_frames=2
+2026-12-07 15:17:33,506 KST INFO local_event=pick_result track=— result=collected
+2026-12-07 15:17:33,506 KST INFO pick_finished patrol_id=None track_id=1 detection_id=a28940e8-b0ee-4931-aae5-c211e22b1a40 success=True reason=None
+2026-12-07 15:17:33,526 KST INFO 집기 동작 완료; 수납 동작은 이 시험에 포함되지 않습니다

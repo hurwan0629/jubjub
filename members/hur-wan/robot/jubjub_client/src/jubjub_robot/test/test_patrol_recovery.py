@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import unittest
+from unittest.mock import Mock, patch
 
 from jubjub_robot.jubjub_manager import JubjubManager, RobotState
 from jubjub_robot.robot_types import NavigationResult
@@ -31,6 +33,18 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(sent), 2)
         self.assertEqual(sent[0]["message_id"], sent[1]["message_id"])
         self.assertEqual(len(adapter.unacknowledged_events), 0)
+
+    async def test_servo_readiness_is_sent_only_after_server_schema_opt_in(self):
+        picker = Mock()
+        picker.ready.return_value = True
+        manager = JubjubManager(object(), pick_executor=picker)
+        pose = {"x": 0.0, "y": 0.0, "yaw": 0.0}
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("servo_ready", manager.status_data(pose, 11.4))
+        with patch.dict(os.environ, {"ROBOT_STATUS_SERVO_READY": "1"}):
+            self.assertIs(manager.status_data(pose, 11.4)["servo_ready"], True)
+            picker.ready.return_value = False
+            self.assertIs(manager.status_data(pose, 11.4)["servo_ready"], False)
 
 
 class TestReturnHome(unittest.IsolatedAsyncioTestCase):

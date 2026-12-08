@@ -128,6 +128,7 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(hasattr(JubjubManager, "_side_retry_target"), "local retry variant")
     async def test_visible_target_gets_one_retry_before_deposit(self):
         inputs = Inputs()
+        inputs.grasp_point = AsyncMock(return_value=({"x": .24, "y": .02, "z": .03}, math.pi / 4, .09))
         picker = type("Picker", (), {})()
         picker.ready = lambda: True
         picker.pick = AsyncMock(return_value=(True, None))
@@ -145,6 +146,9 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
         await manager.handle_detection(track())
 
         self.assertEqual(picker.pick.await_count, 2)
+        for call in picker.pick.await_args_list:
+            self.assertEqual(call.kwargs["grasp_axis_map"], math.pi / 4)
+            self.assertEqual((call.args[0]["x"], call.args[0]["y"]), (.24, .02))
         picker.deposit.assert_awaited_once_with("general")
         self.assertEqual(manager.collection_attempts, 2)
         self.assertEqual([call.args[0] for call in adapter.send_event.await_args_list],

@@ -1,8 +1,9 @@
 # Jubjub robot workspace (ROS 2 Humble)
 
-This is the deployable source layout copied from ../tmp. That original draft
-and the existing robot workspaces are not modified. Physical picking is still
-disabled; no new mock code is included.
+This source mirrors `~/jubjub_client/src` on the Jetson. The robot-side
+startup files mirrored under `robot_host/` were updated on 2026-12-02.
+Physical picking is disabled until its actuator limits and bin locations are
+measured and verified.
 
 ## Packages
 
@@ -67,9 +68,8 @@ ros2 topic hz /trash_debug/image
 ```
 
 The debug image is available on ROS; the main client's synchronized WebSocket
-debug sender is not running in this mode. The production server does not
-yet implement debug_frame. Do not enable WebSocket debug against it until
-its contract is updated.
+debug sender is not running in this mode. The current server accepts
+`debug_frame` when its robot debug setting is enabled.
 
 ## Real client
 
@@ -82,6 +82,12 @@ but a saved calibrated map is needed for consistent server patrol goals.
 
 Set ROBOT_SERVER_URL, ROBOT_ID and ROBOT_TOKEN in the terminal environment
 using the team's credential workflow, without committing tokens.
+
+The client checks all six arm/gripper servo positions about every five seconds
+and keeps that result locally for `PickExecutor.ready()`. Current `status` and
+`hello` messages do not include servo readiness: the server rejects unknown
+fields. After the server accepts a boolean `data.servo_ready` in both messages,
+set `ROBOT_STATUS_SERVO_READY=1` in the client environment to include it.
 
 ```zsh
 ros2 run tf2_ros tf2_echo map base_footprint
@@ -102,5 +108,5 @@ ros2 run jubjub_robot client --log-level INFO
 
 Do not run individual entry points alongside the combined launch.
 PickExecutor.ready() remains False until the actual grasp/store interface
-and physical safety conditions are verified. No build, robot movement or
-server handshake has been executed by the editor.
+and physical safety conditions are verified. The client package was built on
+the Jetson and unit tests passed without starting Nav2, client, or arm motion.

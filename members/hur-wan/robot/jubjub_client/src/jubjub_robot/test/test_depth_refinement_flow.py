@@ -3,9 +3,11 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 import numpy as np
+from geometry_msgs.msg import Point, TransformStamped, Vector3
 
 from jubjub_robot.depth_calibration import calibrate_depth
 from jubjub_robot.jubjub_manager import JubjubManager
+from jubjub_robot.robot_inputs import RobotInputs
 
 
 def candidate(nanosec, has_depth=False):
@@ -16,6 +18,36 @@ def candidate(nanosec, has_depth=False):
 
 
 class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
+    async def test_grasp_axis_must_have_horizontal_direction(self):
+        candidate_frame = {"frame_id": "map", "stamp": {"sec": 1, "nanosec": 0},
+                           "bbox": [100, 100, 200, 200]}
+        response = Mock(success=True, grasp_valid=True, reason="", grasp_width_m=.09,
+                        grasp_point_camera=Point(x=.2, y=.1, z=.03),
+                        grasp_axis_camera=Vector3(z=1.0))
+        client = Mock()
+        client.service_is_ready.return_value = True
+
+        def call_async(_request):
+            future = asyncio.get_running_loop().create_future()
+            future.set_result(response)
+            return future
+
+        client.call_async.side_effect = call_async
+        transform = TransformStamped()
+        transform.transform.rotation.w = 1.0
+        inputs = Mock(candidate_for_track=lambda _: candidate_frame,
+                      refine_client=client, tf_buffer=Mock())
+        inputs.tf_buffer.lookup_transform.return_value = transform
+        track = {"x": .2, "y": .1}
+        response.grasp_valid = False
+        response.reason = "grasp_width_out_of_range min=0.046 max=0.053 allowed=0.04-0.10"
+        self.assertIsNone(await RobotInputs.grasp_point(inputs, track))
+        inputs.get_logger().info.assert_called_with(f"Grasp surface unavailable: {response.reason}")
+        response.grasp_valid = True
+        self.assertIsNone(await RobotInputs.grasp_point(inputs, track))
+        response.grasp_axis_camera = Vector3(x=1.0)
+        self.assertEqual((await RobotInputs.grasp_point(inputs, track))[1], 0.0)
+
     async def test_confirm_track_waits_until_target_is_within_30_cm(self):
         inputs = Mock(position={"x": 0, "y": 0})
         inputs.ready.return_value = True

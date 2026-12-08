@@ -51,7 +51,9 @@ def generate_launch_description():
         output='screen',
         parameters=[laser_filters_config],
         remappings=[('scan', scan_raw),
-                    ('scan_filtered', scan_topic)]
+                    ('scan_filtered', scan_topic)],
+        respawn=True,
+        respawn_delay=2.0,
     )
 
     return LaunchDescription([

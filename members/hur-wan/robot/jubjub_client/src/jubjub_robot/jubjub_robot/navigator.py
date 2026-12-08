@@ -76,11 +76,11 @@ class Navigator:
         duration = feedback.estimated_time_remaining
         self.estimated_time_remaining = duration.sec + duration.nanosec / 1e9
 
-    async def go_to(self, x: float, y: float) -> NavigationResult:
+    async def go_to(self, x: float, y: float, yaw: float | None = None) -> NavigationResult:
         if self._busy or not self.ready() or not self.node.motion_ready():
             return NavigationResult.FAILED
         pose = self.node.position
-        if pose is None or not all(math.isfinite(v) for v in (x, y)):
+        if pose is None or not all(math.isfinite(v) for v in (x, y)) or (yaw is not None and not math.isfinite(yaw)):
             return NavigationResult.FAILED
 
         self._busy = True
@@ -90,7 +90,8 @@ class Navigator:
         self.distance_remaining = None
         self.estimated_time_remaining = None
         try:
-            yaw = math.atan2(y - pose["y"], x - pose["x"])
+            if yaw is None:
+                yaw = math.atan2(y - pose["y"], x - pose["x"])
             goal = NavigateToPose.Goal()
             goal.pose = PoseStamped()
             goal.pose.header.frame_id = "map"

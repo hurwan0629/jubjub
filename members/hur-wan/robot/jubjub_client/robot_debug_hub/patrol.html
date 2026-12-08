@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jubjub / SLAM Patrol Test</title>
+<style>
+:root{color-scheme:dark;--bg:#10151d;--panel:#19222e;--line:#303d4c;--muted:#a1b0c2}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#edf2f8;font:14px system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:24px}h1{font-size:24px}h2{font-size:16px;margin:0 0 12px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+form,.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}label{display:grid;gap:5px;color:var(--muted);min-width:0}
+input,button,select{font:inherit;padding:9px;border:1px solid var(--line);border-radius:6px;background:#10151d;color:inherit}
+input[type=number]{width:130px}button{cursor:pointer;background:#315e53}button:disabled{opacity:.45;cursor:default}
+input[type=file]{width:100%;max-width:100%}.row label:has(input[type=file]){flex:1 1 190px}
+small,p{color:var(--muted);line-height:1.6}#notice{color:#f2c879;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:12px;border-radius:6px}
+.danger{background:#713c41}.scroll{overflow:auto}
+.map-wrap{max-width:720px;margin:12px auto;background:#0b1016;border:1px solid var(--line)}
+#map{display:block;width:100%;height:auto;image-rendering:pixelated;cursor:crosshair}
+#map:not(.ready){cursor:default}
+.map-key{display:flex;gap:14px;flex-wrap:wrap}.map-key span{white-space:nowrap}
+.map-key b{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px}
+</style>
+</head>
+<body><main>
+<h1>SLAM Patrol Test</h1>
+<p>개발 전용 · map 프레임 / 미터 단위 · 위경도 변환 없이 기존 순찰 프로토콜을 사용합니다.</p>
+<section>
+<form id="login">
+<label>총관리자 ID<input id="loginId" autocomplete="username" required></label>
+<label>비밀번호<input id="password" type="password" autocomplete="current-password" required></label>
+<button>로그인</button>
+</form>
+<div class="row" style="margin-top:12px">
+<label>Robot ID<input id="robotId" inputmode="numeric" pattern="[1-9][0-9]*"></label>
+<button id="load" disabled>경로 / 위치 조회</button>
+<button id="logout" disabled>로그아웃</button>
+</div>
+<p id="state">로그인 후 로봇의 활성 경로를 조회하세요.</p>
+</section>
+<section>
+<h2>지도와 현재 목표</h2>
+<p>로컬 디버깅용 map.pgm과 map.yaml을 함께 선택하세요. 지도 클릭은 좌표 입력만 하며 로봇을 움직이지 않습니다.</p>
+<div class="row">
+<label>지도 파일<input id="mapFiles" type="file" accept=".pgm,.yaml,.yml" multiple></label>
+<label>클릭할 위치<select id="mapTarget" disabled><option value="home">Home</option></select></label>
+</div>
+<p id="mapInfo">지도를 선택하지 않았습니다.</p>
+<div class="map-wrap"><canvas id="map" aria-label="SLAM 지도와 로봇 위치, 순찰 목표"></canvas></div>
+<div class="map-key"><span><b style="background:#40d6ff"></b>로봇</span><span><b style="background:#ffd166"></b>현재 요청 목표</span><span><b style="background:#77d99a"></b>경유점</span><span><b style="background:#ff8c8c"></b>Home</span></div>
+<p id="liveStatus">로봇을 조회하면 위치를 갱신합니다.</p>
+<p>점 사이 선은 요청할 방문 순서이며 Nav2의 실제 경로가 아닙니다. 위치가 오래됐거나 지도가 Nav2와 다르면 화면도 정확하지 않습니다.</p>
+</section>
+<section>
+<h2>복귀 위치 (Home)</h2>
+<div class="row">
+<label>X (m)<input id="homeX" type="number" step="any" placeholder="직접 입력"></label>
+<label>Y (m)<input id="homeY" type="number" step="any" placeholder="직접 입력"></label>
+<button id="useCurrent" disabled>조회한 로봇 위치 사용</button>
+</div>
+</section>
+<section>
+<h2>순찰 경유점</h2>
+<p>방문 순서대로 경유점을 추가하세요. seq는 0부터 자동 지정되며 삭제하면 다시 매겨집니다. 지도에서 찍을 지점을 위의 ‘클릭할 위치’에서 선택하세요.</p>
+<div class="scroll"><table><thead><tr><th>Seq</th><th>X (m)</th><th>Y (m)</th><th>삭제</th></tr></thead><tbody id="points"></tbody></table></div>
+<button id="addPoint" type="button" disabled>경유점 추가</button>
+</section>
+<section>
+<h2>요청 확인 및 실행</h2>
+<p>실물 로봇을 이동시킵니다. 좌표 거리는 제한하지 않으며 장애물과 실제 주행 가능 여부는 검증하지 않습니다. 테스트 공간과 물리 정지 수단을 확인한 후에만 실행하세요. 기록은 비활성 디버그 경로의 순찰 작업으로 저장됩니다.</p>
+<div class="row">
+<button id="preview" disabled>요청 미리보기</button>
+<button id="start" disabled class="danger">실제 순찰 시작</button>
+<button id="stop" disabled class="danger">순찰 중단 / Home 복귀 요청</button>
+</div>
+<p>중단은 즉시 물리 정지 명령이 아니며 기존 프로토콜에 따라 복귀할 수 있습니다. ACK 시간 초과 시 자동 재전송하지 마세요.</p>
+<pre id="payload">—</pre>
+<div id="notice" role="status">대기 중</div>
+</section>
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem("jubjub-debug-token") || "", plan = null, selectedId = "", rows = [], busy = false, preview = null;
+let mapData = null, robotState = null, activePatrol = null, pollBusy = false, startLocked = false;
+$("robotId").value = new URLSearchParams(location.search).get("robot_id") || "";
+function notice(v) { $("notice").textContent = v; }
+function parseYaml(source, imageName) {
+  const image = /^\s*image:\s*(\S+)\s*$/m.exec(source)?.[1];
+  const resolution = Number(/^\s*resolution:\s*([^\s#]+)/m.exec(source)?.[1]);
+  const origin = /^\s*origin:\s*\[([^\]]+)\]/m.exec(source)?.[1]?.split(",").map(Number);
+  if (image !== imageName || !Number.isFinite(resolution) || resolution <= 0 ||
+      origin?.length !== 3 || !origin.every(Number.isFinite) || origin[2] !== 0) {
+    throw new Error("지도 YAML의 image, resolution, origin을 확인하세요. 회전된 지도는 지원하지 않습니다.");
+  }
+  return {resolution, origin};
+}
+function parsePgm(bytes) {
+  let offset = 0;
+  function word() {
+    while (offset < bytes.length) {
+      if (bytes[offset] === 35) {
+        while (offset < bytes.length && bytes[offset] !== 10) offset++;
+      } else if (bytes[offset] <= 32) offset++;
+      else break;
+    }
+    const start = offset;
+    while (offset < bytes.length && bytes[offset] > 32 && bytes[offset] !== 35) offset++;
+    return new TextDecoder("ascii").decode(bytes.subarray(start, offset));
+  }
+  const format = word(), width = Number(word()), height = Number(word()), max = Number(word());
+  if (format !== "P5" || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+      width <= 0 || height <= 0 || max !== 255 || width * height > 10_000_000 ||
+      bytes[offset] > 32) throw new Error("8비트 P5 형식의 PGM 지도가 필요합니다.");
+  offset += bytes[offset] === 13 && bytes[offset + 1] === 10 ? 2 : 1;
+  if (bytes.length - offset < width * height) throw new Error("PGM 픽셀 데이터가 부족합니다.");
+  const image = new ImageData(width, height);
+  for (let i = 0; i < width * height; i++) {
+    const value = bytes[offset + i], pixel = i * 4;
+    image.data[pixel] = image.data[pixel + 1] = image.data[pixel + 2] = value;
+    image.data[pixel + 3] = 255;
+  }
+  return {width, height, image};
+}
+function pixelToWorld(column, row) {
+  return {
+    x: mapData.origin[0] + (column + 0.5) * mapData.resolution,
+    y: mapData.origin[1] + (mapData.height - row - 0.5) * mapData.resolution
+  };
+}
+function worldToPixel(point) {
+  return {
+    x: (point.x - mapData.origin[0]) / mapData.resolution,
+    y: mapData.height - (point.y - mapData.origin[1]) / mapData.resolution
+  };
+}
+function inputPoint(x, y) {
+  return x.value.trim() && y.value.trim() && Number.isFinite(Number(x.value)) &&
+    Number.isFinite(Number(y.value)) ? {x:Number(x.value),y:Number(y.value)} : null;
+}
+function currentGoal() {
+  if (!activePatrol || robotState?.currentTaskId !== activePatrol.taskId) return null;
+  if (robotState.status === "returning") return {...activePatrol.home, name:"Home"};
+  if (robotState.status !== "working") return null;
+  const point = activePatrol.points[robotState.processedPoints || 0];
+  return point ? {...point,name:"경유점 " + point.seq} : null;
+}
+function drawMap() {
+  const canvas = $("map"), ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!mapData) return;
+  ctx.putImageData(mapData.image, 0, 0);
+  const active = activePatrol && robotState?.currentTaskId === activePatrol.taskId;
+  const home = active ? activePatrol.home : inputPoint($("homeX"), $("homeY"));
+  const points = active ? activePatrol.points : rows
+    .map(row => ({seq:row.seq,...inputPoint(row.x,row.y)}))
+    .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y));
+  if (home && points.length) {
+    ctx.beginPath();
+    for (const [index, point] of [home,...points,home].entries()) {
+      const pixel = worldToPixel(point);
+      if (index === 0) ctx.moveTo(pixel.x,pixel.y);
+      else ctx.lineTo(pixel.x,pixel.y);
+    }
+    ctx.strokeStyle = "#77d99a"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  function marker(point, color, label, radius=3) {
+    if (!point) return;
+    const pixel = worldToPixel(point);
+    if (pixel.x < 0 || pixel.y < 0 || pixel.x >= mapData.width || pixel.y >= mapData.height) return;
+    ctx.beginPath(); ctx.arc(pixel.x,pixel.y,radius,0,2*Math.PI);
+    ctx.fillStyle=color; ctx.fill(); ctx.strokeStyle="#10151d"; ctx.lineWidth=1;ctx.stroke();
+    ctx.font="bold 8px sans-serif";ctx.lineWidth=2;ctx.strokeStyle="#10151d";
+    ctx.strokeText(label,pixel.x+5,pixel.y-5);ctx.fillStyle="#fff";ctx.fillText(label,pixel.x+5,pixel.y-5);
+  }
+  points.forEach(point => marker(point,"#77d99a",String(point.seq)));
+  marker(home,"#ff8c8c","H");
+  const goal = currentGoal();
+  marker(goal,"#ffd166","목표",4);
+  if (robotState && Number.isFinite(robotState.slamX) && Number.isFinite(robotState.slamY)) {
+    const fresh = Date.now() - Date.parse(robotState.lastSeenAt) < 10000;
+    const pose = {x:robotState.slamX,y:robotState.slamY};
+    marker(pose,fresh?"#40d6ff":"#8b929b",fresh?"로봇":"이전 위치",4);
+    if (Number.isFinite(robotState.slamYaw)) {
+      const pixel = worldToPixel(pose);
+      ctx.beginPath();ctx.moveTo(pixel.x,pixel.y);
+      ctx.lineTo(pixel.x+8*Math.cos(robotState.slamYaw),pixel.y-8*Math.sin(robotState.slamYaw));
+      ctx.strokeStyle=fresh?"#40d6ff":"#8b929b";ctx.lineWidth=2;ctx.stroke();
+    }
+  }
+}
+function showLiveStatus() {
+  if (!robotState) return;
+  const stamp = Date.parse(robotState.lastSeenAt);
+  const age = Number.isFinite(stamp) ? Math.max(0, Math.round((Date.now() - stamp) / 1000)) : null;
+  const goal = currentGoal();
+  const target = goal ? goal.name + " (" + goal.x.toFixed(2) + ", " + goal.y.toFixed(2) + ")"
+    : robotState.currentTaskId ? "이 화면에서 요청한 좌표 없음" : "없음";
+  $("liveStatus").textContent = "로봇 " + robotState.status + " · 현재 위치 (" +
+    robotState.slamX + ", " + robotState.slamY + ") m · " +
+    (age === null ? "수신 시각 없음" : age + "초 전 수신") +
+    (age === null || age >= 10 ? " [오래된 위치]" : "") + " · 요청상 현재 목표: " + target;
+  drawMap();
+}
+async function refreshStatus() {
+  if (pollBusy || !token || !selectedId) return;
+  pollBusy = true;
+  const id = selectedId;
+  try {
+    const [state,telemetry] = await Promise.all([
+      api("/robots/"+id+"/state"),api("/debug/robots/"+id+"/telemetry")
+    ]);
+    if (id !== selectedId || !token) return;
+    robotState = state;
+    plan.status = state.status;
+    plan.connected = telemetry.connected;
+    plan.position = {x:state.slamX,y:state.slamY};
+    $("state").textContent = "Robot "+id+" · "+state.status+" · "+
+      (telemetry.connected?"READY":"OFFLINE")+" · route "+plan.routeId;
+    showLiveStatus(); updateButtons();
+  } catch (error) {
+    if (id === selectedId) {
+      $("liveStatus").textContent = "상태 갱신 실패: "+error.message;
+      drawMap();
+    }
+  } finally { pollBusy = false; }
+}
+setInterval(refreshStatus, 2000);
+function invalidatePreview() {
+  preview = null;
+  $("payload").textContent = "—";
+  drawMap();
+  updateButtons();
+}
+function updateButtons() {
+  const loaded = !!token && !!plan && selectedId === $("robotId").value.trim();
+  $("load").disabled = busy || !token;
+  $("logout").disabled = busy || !token;
+  $("useCurrent").disabled = busy || !loaded || !robotState ||
+    !Number.isFinite(Date.parse(robotState.lastSeenAt)) ||
+    Date.now() - Date.parse(robotState.lastSeenAt) >= 10000 ||
+    !Number.isFinite(plan.position.x) || !Number.isFinite(plan.position.y);
+  $("preview").disabled = busy || !loaded;
+  $("addPoint").disabled = busy || !loaded || rows.length >= 100;
+  rows.forEach(row => { row.remove.disabled = busy; });
+  $("start").disabled = busy || !loaded || !preview || startLocked || plan.status !== "idle" || !plan.connected;
+  $("stop").disabled = busy || !loaded;
+  $("robotId").disabled = busy;
+  $("mapTarget").disabled = !loaded || !mapData;
+}
+function clearPlan() {
+  plan = null; selectedId = ""; rows = []; robotState = null; activePatrol = null; startLocked = false;
+  $("points").replaceChildren();
+  $("mapTarget").replaceChildren(new Option("Home","home"));
+  $("homeX").value = ""; $("homeY").value = "";
+  $("state").textContent = "경로 / 위치 조회 필요";
+  $("liveStatus").textContent = "로봇을 조회하면 위치를 갱신합니다.";
+  invalidatePreview();
+}
+function renumberPoints() {
+  const selected = rows.find(row => String(row.seq) === $("mapTarget").value);
+  $("mapTarget").replaceChildren(new Option("Home","home"));
+  rows.forEach((row, seq) => {
+    row.seq = seq;
+    row.tr.cells[0].textContent = seq;
+    row.x.setAttribute("aria-label", "seq "+seq+" X");
+    row.y.setAttribute("aria-label", "seq "+seq+" Y");
+    row.remove.setAttribute("aria-label", "경유점 "+seq+" 삭제");
+    $("mapTarget").add(new Option("경유점 "+seq,String(seq)));
+  });
+  if (selected && rows.includes(selected)) $("mapTarget").value = String(selected.seq);
+  invalidatePreview();
+}
+function addPoint() {
+  if (!plan || rows.length >= 100) return;
+  const tr = $("points").insertRow();
+  tr.insertCell();
+  const pair = ["X","Y"].map(axis => {
+    const input = document.createElement("input");
+    input.type="number"; input.step="any"; input.placeholder=axis;
+    input.addEventListener("input",invalidatePreview);
+    tr.insertCell().append(input);
+    return input;
+  });
+  const remove = document.createElement("button");
+  remove.type="button"; remove.textContent="삭제";
+  const row = {tr,x:pair[0],y:pair[1],remove};
+  remove.addEventListener("click", () => {
+    const selected = rows.find(item => String(item.seq) === $("mapTarget").value);
+    rows.splice(rows.indexOf(row),1);
+    tr.remove();
+    renumberPoints();
+    $("mapTarget").value = selected && rows.includes(selected) ? String(selected.seq) : "home";
+  });
+  tr.insertCell().append(remove);
+  rows.push(row);
+  renumberPoints();
+  $("mapTarget").value = String(row.seq);
+}
+$("addPoint").addEventListener("click",addPoint);
+$( "mapFiles" ).addEventListener("change", () => run(async () => {
+  mapData = null;
+  $("map").classList.remove("ready");
+  drawMap(); updateButtons();
+  try {
+    const files = [...$("mapFiles").files];
+    const pgm = files.find(file => /\.pgm$/i.test(file.name));
+    const yaml = files.find(file => /\.ya?ml$/i.test(file.name));
+    if (files.length !== 2 || !pgm || !yaml) throw new Error("PGM과 YAML 파일을 한 개씩 선택하세요.");
+    const [bytes,source] = await Promise.all([pgm.arrayBuffer(),yaml.text()]);
+    const metadata = parseYaml(source,pgm.name);
+    mapData = {...parsePgm(new Uint8Array(bytes)),...metadata};
+    const probe = worldToPixel(pixelToWorld(0,0));
+    if (Math.abs(probe.x-0.5)>1e-6 || Math.abs(probe.y-0.5)>1e-6) {
+      throw new Error("지도 좌표 변환 확인에 실패했습니다.");
+    }
+    $("map").width = mapData.width; $("map").height = mapData.height;
+    $("map").classList.add("ready");
+    $("mapInfo").textContent = pgm.name+" · "+mapData.width+"×"+mapData.height+
+      "px · "+mapData.resolution+"m/px · origin ("+mapData.origin.slice(0,2).join(", ")+")";
+    drawMap(); updateButtons();
+  } catch (error) {
+    mapData = null;
+    $("mapInfo").textContent = error.message;
+    throw error;
+  }
+}));
+$("map").addEventListener("click", event => {
+  if (!mapData || !plan) return;
+  const rect = $("map").getBoundingClientRect();
+  const column = Math.floor((event.clientX-rect.left)*mapData.width/rect.width);
+  const row = Math.floor((event.clientY-rect.top)*mapData.height/rect.height);
+  if (column<0 || column>=mapData.width || row<0 || row>=mapData.height) return;
+  const point = pixelToWorld(column,row);
+  const target = $("mapTarget").value;
+  const pair = target === "home" ? {x:$("homeX"),y:$("homeY")} : rows.find(item => String(item.seq)===target);
+  if (!pair) return;
+  pair.x.value = point.x.toFixed(3); pair.y.value = point.y.toFixed(3);
+  invalidatePreview();
+  notice((target === "home" ? "Home" : "경유점 "+target)+" 좌표를 입력했습니다. 주행 가능 여부는 Nav2에서 확인해야 합니다.");
+});
+async function api(path, options = {}) {
+  const response = await fetch(path, {...options, cache:"no-store", headers:{
+    "Content-Type":"application/json", ...(options.headers || {}), ...(token ? {Authorization:"Bearer " + token} : {})
+  }});
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error("HTTP " + response.status + " · " + (data?.message || data?.code || JSON.stringify(data) || path));
+  return data;
+}
+async function run(fn) {
+  if (busy) return;
+  busy = true; updateButtons();
+  try { await fn(); } catch (err) { notice(err.message); }
+  finally { busy = false; updateButtons(); }
+}
+function number(input) {
+  if (!input.value.trim() || !Number.isFinite(Number(input.value))) throw new Error("유효한 X, Y 값을 입력하세요.");
+  return Number(input.value);
+}
+function buildRequest() {
+  if (!plan || selectedId !== $("robotId").value.trim()) throw new Error("로봇을 다시 조회하세요.");
+  const home = {x:number($("homeX")),y:number($("homeY"))};
+  const points = rows.filter(row => row.x.value.trim() || row.y.value.trim())
+    .map(row => ({seq:row.seq,x:number(row.x),y:number(row.y)}));
+  if (!points.length) throw new Error("순찰 지점을 하나 이상 입력하세요.");
+  if (!Number.isFinite(plan.position.x) || !Number.isFinite(plan.position.y)) throw new Error("현재 SLAM 위치가 없습니다.");
+  return {routeId:plan.routeId,home,points};
+}
+$("login").addEventListener("submit", event => {
+  event.preventDefault();
+  run(async () => {
+    token = ""; clearPlan();
+    try {
+      const result = await api("/auth/login",{method:"POST",body:JSON.stringify({loginId:$("loginId").value,password:$("password").value})});
+      token = result.accessToken || "";
+      if (!token) throw new Error("로그인 응답에 토큰이 없습니다.");
+      sessionStorage.setItem("jubjub-debug-token", token);
+      notice("로그인 완료. 로봇과 경로를 조회하세요.");
+    } finally { $("password").value = ""; }
+  });
+});
+$("logout").addEventListener("click", () => { token="";sessionStorage.removeItem("jubjub-debug-token");clearPlan();notice("로그아웃됨"); });
+$("robotId").addEventListener("input",clearPlan);
+$("load").addEventListener("click", () => run(async () => {
+  const id = $("robotId").value.trim();
+  if (!/^[1-9][0-9]*$/.test(id)) throw new Error("Robot ID를 확인하세요.");
+  clearPlan();
+  const [data,telemetry] = await Promise.all([api("/debug/robots/"+id+"/patrol/plan"),api("/debug/robots/"+id+"/telemetry")]);
+  plan = {...data,connected:telemetry.connected}; selectedId=id;
+  $("state").textContent = "Robot "+id+" · "+plan.status+" · "+(plan.connected?"READY":"OFFLINE")+" · map x/y: "+plan.position.x+" / "+plan.position.y+" · route "+plan.routeId;
+  addPoint();
+  try {
+    const saved = JSON.parse(localStorage.getItem("jubjub-debug-patrol-"+id) || "null");
+    if (saved?.routeId === plan.routeId) activePatrol = saved;
+  } catch { activePatrol = null; }
+  await refreshStatus();
+  drawMap(); updateButtons();
+  notice("조회 완료. Home과 경유점을 입력하세요.");
+}));
+$("useCurrent").addEventListener("click", () => {
+  if (!plan) return;
+  $("homeX").value=plan.position.x; $("homeY").value=plan.position.y; invalidatePreview();
+});
+for (const id of ["homeX","homeY"]) $(id).addEventListener("input",invalidatePreview);
+$("preview").addEventListener("click", () => {
+  try {
+    preview = JSON.stringify(buildRequest());
+    $("payload").textContent = JSON.stringify(JSON.parse(preview),null,2);
+    notice("좌표를 확인하세요. 아직 명령을 전송하지 않았습니다.");
+  } catch(err) { invalidatePreview();notice(err.message); }
+  updateButtons();
+});
+$("start").addEventListener("click", () => run(async () => {
+  const body = JSON.stringify(buildRequest());
+  if (!preview || body !== preview || plan.status !== "idle" || !plan.connected) throw new Error("대기 로봇의 요청을 다시 확인하세요.");
+  const id = selectedId;
+  if (!confirm("Robot "+id+"에 실제 순찰 명령을 보내시겠습니까? 물리 정지 수단과 주행 공간을 확인하세요.")) return;
+  invalidatePreview();
+  startLocked = true;
+  plan.status = "unknown"; // ACK 실패/시간 초과 시에도 재조회 전 재전송하지 않음
+  const result = await api("/debug/robots/"+id+"/patrol/start",{method:"POST",body});
+  if (result.accepted === true) {
+    activePatrol = {taskId:result.id,...JSON.parse(body)};
+    localStorage.setItem("jubjub-debug-patrol-"+id,JSON.stringify(activePatrol));
+    await refreshStatus();
+  }
+  $("payload").textContent = JSON.stringify(result,null,2);
+  notice(result.accepted===true ? "순찰 수락 ACK 수신. 실제 도착은 모니터링에서 확인하세요." : "순찰이 수락되지 않았습니다. 상태를 다시 조회하세요.");
+}));
+$("stop").addEventListener("click", () => run(async () => {
+  const id = selectedId;
+  if (!id || !confirm("Robot "+id+"의 진행 중인 순찰 중단 및 Home 복귀를 요청하시겠습니까?")) return;
+  invalidatePreview();plan.status="unknown";
+  const result = await api("/robots/"+id+"/patrol/stop",{method:"POST"});
+  $("payload").textContent=JSON.stringify(result,null,2);
+  notice(result.accepted===true?"중단 수락 ACK 수신. 실제 정지 및 복귀는 별도로 확인하세요.":"중단 요청이 거부되었습니다.");
+}));
+updateButtons();
+(async () => {
+  try {
+    const [pgmResponse, yamlResponse] = await Promise.all([
+      fetch("/robot-map/map.pgm", {cache:"no-store"}),
+      fetch("/robot-map/map.yaml", {cache:"no-store"})
+    ]);
+    if (!pgmResponse.ok || !yamlResponse.ok) throw new Error("로봇 지도 조회 실패");
+    const [bytes, source] = await Promise.all([pgmResponse.arrayBuffer(), yamlResponse.text()]);
+    mapData = {...parsePgm(new Uint8Array(bytes)), ...parseYaml(source, "map.pgm")};
+    $("map").width = mapData.width; $("map").height = mapData.height;
+    $("map").classList.add("ready");
+    $("mapInfo").textContent = "로봇의 현재 Nav2 지도 · " + mapData.width + "×" + mapData.height +
+      " px · " + mapData.resolution + " m/px";
+    drawMap(); updateButtons();
+  } catch (error) {
+    $("mapInfo").textContent = error.message + " · 필요하면 PGM/YAML을 직접 선택하세요.";
+  }
+})();
+</script>
+</body></html>

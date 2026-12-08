@@ -75,7 +75,7 @@ def launch_setup(context):
         'use_teb', default_value='true')
 
     if use_teb == 'true':
-        controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_teb.yaml')
+        controller_param = os.environ.get('JUBJUB_TEB_PARAMS_FILE') or os.path.join(navigation_package_path, 'config/nav2_controller_teb.yaml')
     else:
         controller_param = os.path.join(navigation_package_path, 'config/nav2_controller_dwb.yaml')
 

@@ -16,6 +16,8 @@ def generate_launch_description():
         executable='sllidar_node',
         name='sllidar_node',
         output='screen',
+        respawn=True,
+        respawn_delay=2.0,
         parameters=[
             {'channel_type': 'serial',
             'serial_baudrate': 115200,

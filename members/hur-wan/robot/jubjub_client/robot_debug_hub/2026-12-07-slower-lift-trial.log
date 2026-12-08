@@ -1,0 +1,25 @@
+[WARN] [jubjub_approach_trial]: 2026-12-07 15:20:31.615 KST Track TF odom->map unavailable: "map" passed to lookupTransform argument target_frame does not exist. 
+2026-12-07 15:20:33,230 KST INFO target_selected patrol_id=None seq=0 track_id=2 distance=0.211 detour=0.422
+2026-12-07 15:20:33,231 KST INFO selected track=2 class=general confidence=0.51 distance=0.211m z=0.033m depth_ratio=0.84
+2026-12-07 15:20:33,231 KST INFO manager._approach_and_pick 시작
+2026-12-07 15:20:34,780 KST INFO detection_started patrol_id=None track_id=2 detection_id=5f7ee03a-de7f-4821-9db3-d8917381be5d
+2026-12-07 15:20:34,781 KST INFO local_event=detection track=— result=—
+2026-12-07 15:20:34,781 KST INFO pick_started patrol_id=None track_id=2 detection_id=5f7ee03a-de7f-4821-9db3-d8917381be5d
+2026-12-07 15:20:34,851 KST INFO track=2 pick_plan target_base=(0.20726421808558707, -0.038004140036201735, 0.033458565993370215) tip_start=(0.10452767998482954, -0.0006651524977792987, 0.26306004214398293) fk_offset=(0.0006084198309133093, -0.00022985397284428833, 0.03067102283008194) servo_pulses=[499, 765, 8, 151, 500]
+2026-12-07 15:20:34,870 KST INFO track=2 ik_planned step=1/2 rpy=[1.0, 75.0, -10.358648710594629] pulses=(456, 325, 79, 407, 504)
+2026-12-07 15:20:34,893 KST INFO track=2 ik_planned step=2/2 rpy=[1.0, 75.0, -10.358648710594629] pulses=(456, 201, 127, 483, 504)
+2026-12-07 15:20:39,015 KST INFO track=2 base_xyz=(0.20726421808558707, -0.038004140036201735, 0.085) tip_actual=(0.22018835260291614, -0.036362727908592934, 0.08998323665088517) tip_error_m=0.0139 arm_actual=[457, 320, 74, 405, 504]
+2026-12-07 15:20:40,564 KST INFO track=2 base_xyz=(0.20726421808558707, -0.038004140036201735, 0.01) tip_actual=(0.2202199553247044, -0.036368619364624426, 0.01515181800359415) tip_error_m=0.0140 arm_actual=[457, 194, 125, 481, 504]
+2026-12-07 15:20:42,635 KST INFO track=2 gripper_closed_actual=648
+2026-12-07 15:20:45,680 KST INFO track=2 base_xyz=(0.20726421808558707, -0.038004140036201735, 0.085) tip_actual=(0.22018835260291614, -0.036362727908592934, 0.08998323665088517) tip_error_m=0.0139 arm_actual=[456, 319, 79, 408, 505]
+2026-12-07 15:20:49,228 KST INFO track=2 base_xyz=(0.10452767998482954, -0.0006651524977792987, 0.26306004214398293) tip_actual=(0.10413641448579827, -0.0003309314747752965, 0.2597906850507556) tip_error_m=0.0033 arm_actual=[498, 765, 8, 152, 501]
+2026-12-07 15:20:49,229 KST INFO track=2 arm_retracted_for_visual_check
+2026-12-07 15:20:49,305 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:49,762 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:50,352 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:50,898 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:51,440 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:51,922 KST INFO pick_visual_check track_id=2 present=True absent_frames=0
+2026-12-07 15:20:52,270 KST INFO local_event=pick_result track=— result=failed
+2026-12-07 15:20:52,270 KST INFO pick_finished patrol_id=None track_id=2 detection_id=5f7ee03a-de7f-4821-9db3-d8917381be5d success=False reason=visual_confirmation_failed
+2026-12-07 15:20:52,317 KST ERROR RuntimeError: visual_confirmation_failed

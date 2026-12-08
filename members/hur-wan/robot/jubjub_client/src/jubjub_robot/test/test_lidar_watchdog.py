@@ -39,11 +39,21 @@ class TestLidarDriverSelection(unittest.TestCase):
             lidar_received_at=time.monotonic(), battery_voltage=9.6,
             MIN_MOTION_VOLTAGE=10.0,
         )
+        inputs.motion_block_reason = lambda: RobotInputs.motion_block_reason(inputs)
+        self.assertEqual(inputs.motion_block_reason(), "low_battery")
         self.assertFalse(RobotInputs.motion_ready(inputs))
         inputs.battery_voltage = 10.559
         self.assertTrue(RobotInputs.motion_ready(inputs))
         inputs.lidar_received_at -= 4.0
         self.assertFalse(RobotInputs.motion_ready(inputs))
+        self.assertEqual(inputs.motion_block_reason(), "lidar_heartbeat_missing")
+        inputs.lidar_received_at = time.monotonic()
+        inputs.lidar_healthy = False
+        self.assertEqual(inputs.motion_block_reason(), "lidar_unhealthy")
+        inputs.battery_voltage = 9.6
+        self.assertEqual(inputs.motion_block_reason(), "low_battery")
+        inputs.ready = lambda: False
+        self.assertEqual(inputs.motion_block_reason(), "pose_or_battery_unavailable")
 
     def test_stale_scan_restarts_only_driver_after_device_returns(self):
         watchdog = SimpleNamespace(

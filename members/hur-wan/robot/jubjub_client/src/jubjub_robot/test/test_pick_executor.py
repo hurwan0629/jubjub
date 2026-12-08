@@ -1,4 +1,5 @@
 import asyncio
+import math
 import time
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
@@ -141,7 +142,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(node.ik_client.request.position), [0.15, 0.02, 0.12])
 
     async def test_floor_pick_sequence_and_failure_paths(self):
-        for case in ("held", "empty", "not_closed", "large_change", "out_of_range", "no_ik", "stalled"):
+        for case in ("held", "empty", "not_closed", "large_change", "out_of_range", "no_ik", "stalled", "oriented", "oriented_flipped"):
             with self.subTest(case=case):
                 node = FakeNode(FakeClient())
                 executor = PickExecutor(node)
@@ -186,11 +187,13 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 executor.move_gripper = AsyncMock(side_effect=grip)
                 track = {"track_id":7, "observed":True, "last_seen":{}, "x":0.2, "y":0.01, "z":0.04}
                 with patch("jubjub_robot.pick_executor.asyncio.sleep", new_callable=AsyncMock):
-                    result = await executor.pick(track)
+                    axis = math.pi if case == "oriented_flipped" else (0.0 if case == "oriented" else None)
+                    result = await executor.pick(track, grasp_axis_map=axis)
                 reason = {"held":None, "empty":None, "large_change":None,
                           "not_closed":"gripper_not_closed", "out_of_range":"joint_limit",
-                          "no_ik":"target_unreachable", "stalled":"arm_position_unconfirmed"}[case]
-                self.assertEqual(result, (case in ("held", "empty", "large_change"), reason))
+                          "no_ik":"target_unreachable", "stalled":"arm_position_unconfirmed",
+                          "oriented":None, "oriented_flipped":None}[case]
+                self.assertEqual(result, (case in ("held", "empty", "large_change", "oriented", "oriented_flipped"), reason))
                 self.assertEqual(pub.publish.call_count, {"no_ik":0,"out_of_range":0,"stalled":1}.get(case,4))
                 if case in ("no_ik", "out_of_range"):
                     executor.move_gripper.assert_not_called()
@@ -198,6 +201,12 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([call.args[0] for call in executor.move_gripper.await_args_list], [130, 665])
                     self.assertEqual([call.args[0].duration for call in pub.publish.call_args_list],
                                      [1.5, 1.0, 2.5, 3.0])
+                if case in ("oriented", "oriented_flipped"):
+                    expected = round(500 + math.degrees(math.remainder(
+                        math.atan2(.01, .2) + math.pi / 2, math.pi)) * 1000 / 240)
+                    for call in pub.publish.call_args_list[:2]:
+                        self.assertEqual(call.args[0].position[4].id, 5)
+                        self.assertEqual(call.args[0].position[4].position, float(expected))
 
     async def test_missing_servo_position_blocks_pick_before_ik(self):
         client = FakeClient()
