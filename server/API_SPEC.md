@@ -3166,6 +3166,8 @@ DELETE /push-tokens
 - 오늘: 매번 집계합니다. 조회만으로는 새 문장을 만들거나 저장하지 않습니다(기록이 계속 쌓이는 중이라서). 주기 실행·수동 실행(3.65)으로 저장된 오늘 보고가 있고 metrics가 같으면 저장된 summary·checkPoints를 쓰고, 그 뒤에 기록이 더 들어와 숫자가 달라지면 템플릿 문장을 씁니다.
 - 지난 날: 매번 집계한 뒤, 저장된 보고서의 metrics와 같으면 저장된 summary를 그대로 씁니다. 저장된 것이 없거나 숫자가 바뀌었으면(로봇이 재연결 후 늦게 보낸 기록 등) 새 문장을 만들어 같은 줄(park_id, report_date)에 저장·갱신합니다. LLM 문장이면 source=llm이고 관리자가 확인할 것(check_points)도 저장하며, 템플릿이면 source=template, check_points=[]입니다. 숫자가 같으면 LLM을 다시 부르지 않습니다. check_points는 응답의 checkPoints로 돌려주며, 템플릿 문장이거나 오늘이면 빈 목록입니다.
 - 판단 로그: 새 문장을 만들 때만 agent_runs에 실행 하나(kind=daily_report, trigger=manual. 주기 실행이면 schedule)와 agent_steps에 단계 두 개(collect: 기록 집계, report: 문장 만들기)를 남기고, daily_reports.run_id가 그 실행을 가리킵니다. 오늘 보고와 저장본 재사용은 남기지 않습니다. 만들다 실패하면 실행은 status=failed로 남습니다(DB 오류면 응답은 503 report_unavailable).
+- 전날·지난주 비교: 집계할 때 전날과 지난주 같은 요일(7일 전)도 집계해 차이(metrics.compare)를 서버 코드가 계산합니다. 항목은 순찰 수·주운 수·실패 수·오류 수·종류별 주운 수이고, 항목마다 before(비교할 날 값)·diff(차이, 양수)·trend(증가·감소·같음)·rate(변화율 %, 비교할 날이 0이면 null)입니다. LLM은 이 값을 그대로 옮겨 "전날보다 4개 더 주웠어요"처럼 쓰고, 비교할 날에 순찰이 없으면 그 날과는 비교하지 않습니다. 템플릿 문장은 전날도 순찰했으면 "전날보다 N개 더(덜) 주웠어요." 한 문장을 덧붙입니다. 응답 필드는 바뀌지 않습니다. 비교가 들어가기 전에 저장된 보고는 metrics가 달라서 다음 조회 때 한 번 새로 만듭니다.
+- 알림: 주기 실행과 수동 실행(3.65)으로 보고를 만들면 그 공원 하위관리자에게 알림(type daily_report, 제목 "M월 D일 일일 보고", 본문 summary)을 보내고 푸시 발송 대기열에도 넣습니다. 조회하다 만든 지난 날 보고는 알리지 않습니다. 보고를 만들다 실패하면 알림도 없습니다.
 
 권한: 승인된 manager Bearer 토큰
 
@@ -3526,6 +3528,7 @@ POST /admin/agent/daily-report?parkId=3&date=2026-12-07
 
 규칙:
 - 판단 로그에 실행(kind=daily_report, trigger=manual)과 단계 두 개가 남습니다. LLM을 쓸 수 없으면 템플릿 문장으로 저장합니다.
+- 공원 하위관리자에게 일일 보고 알림(type daily_report)을 보냅니다. 누를 때마다 알림이 하나씩 생깁니다.
 - LLM 호출을 기다리므로 응답까지 몇 초~20초 걸릴 수 있습니다.
 
 주요 업무 오류: 403 super_admin_required, 404 park_not_found, 400 report_date_in_future, 422 validation_error(parkId 누락), 503 report_unavailable. 공통 인증·입력 검증 오류는 5장을 함께 적용합니다.
@@ -3536,7 +3539,7 @@ AGENT_ENABLED=true이면 서버가 1분마다 확인해 아래 일을 합니다(
 
 | 일 | 언제 | 대상 | 기록 |
 | --- | --- | --- | --- |
-| 일일 보고 | 매일 AGENT_DAILY_REPORT_AT(기본 22:00) 이후 | 승인된 공원마다 오늘 보고 | agent_runs kind=daily_report, trigger=schedule |
+| 일일 보고 | 매일 AGENT_DAILY_REPORT_AT(기본 22:00) 이후 | 승인된 공원마다 오늘 보고, 하위관리자에게 알림(type daily_report) | agent_runs kind=daily_report, trigger=schedule |
 | 운영 개선 제안 | 매주 AGENT_ADVISOR_WEEKDAY(기본 mon) AGENT_ADVISOR_AT(기본 09:00) 이후 | 승인된 공원에 배정되고 활성 경로가 있는 로봇마다 | agent_runs kind=advisor, trigger=schedule |
 
 - 정한 시각이 지났는데 오늘 주기 실행 기록(trigger=schedule)이 없으면 실행합니다. 서버가 그 시각에 꺼져 있었어도 같은 날 안에 켜지면 한 번 실행됩니다. 실패한 실행도 기록이므로 같은 날 다시 하지 않습니다. 수동 실행(3.61·3.65)은 세지 않습니다.
@@ -3746,7 +3749,7 @@ Decision의 모든 필드에 아래 필드를 더합니다.
 | 필드 | 타입·null | 키 필수 | 제약·기본값 | 설명 |
 | --- | --- | --- | --- | --- |
 | id | string | 필수 | - | 해당 객체 ID. PointInput·ScheduleInput의 임시 ID는 식별 권한으로 쓰지 않음 |
-| type | string | 필수 | - | 알림 종류. 예: robotAssignmentApproved, robotAssignmentRejected |
+| type | string | 필수 | - | 알림 종류. 예: robotAssignmentApproved, robotAssignmentRejected, daily_report(일일 보고) |
 | title | string | 필수 | - | 해당 API 기능 설명 참고 |
 | body | string | 필수 | - | 알림 상세 내용 |
 | parkId | string / null | 필수 | - | 운영 공원 ID |
@@ -4245,7 +4248,7 @@ details는 값이 있을 때만 포함합니다. 검증 오류 field는 body.ema
 | 구현된 HTTP API | 위에 전부 작성한 65개. 서버 상태·검색·계정·재신청·순찰 설정·승인·공원 변경·로봇 관리·배정 요청·일일 보고(총관리자 공원별 보고·수동 실행 포함)·판단 로그·운영 개선 제안. |
 | 배정 요청 알림 | 승인·반려 시 알림과 Expo 기기별 발송 대기열을 함께 저장합니다. 커밋 후 발송하며 프론트는 미수정입니다. 실제 수신에는 앱 기기 토큰·Expo 자격 증명·서버 설정이 필요합니다. |
 | 다시 만듦 | GET /admin/parks/{park_id}/reports: 예전에 제거됐던 경로를 운영 에이전트 1차에서 새 모양(DailyReportResponse 하나)으로 다시 만들었습니다(3.64). |
-| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 주기·수동 실행으로 저장된 보고가 있고 숫자가 같으면 그 문장, 아니면 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 매일 자동 생성은 에이전트 주기 실행(AGENT_ENABLED, 3.65 아래 표)으로 합니다. |
+| 일일 보고 | GET /reports/{date}는 요청 시 집계. 지난 날은 LLM 요약(실패 시 템플릿)을 daily_reports(마이그레이션 20261201_0016)에 저장하고 숫자가 같으면 재사용합니다. 오늘은 주기·수동 실행으로 저장된 보고가 있고 숫자가 같으면 그 문장, 아니면 템플릿. check_points는 응답의 checkPoints로 돌려줍니다. 전날·지난주 같은 요일과의 비교(metrics.compare)를 코드가 계산해 LLM에 넘깁니다. 매일 자동 생성은 에이전트 주기 실행(AGENT_ENABLED, 3.65 아래 표)으로 하고, 만들면 하위관리자에게 일일 보고 알림을 보냅니다. |
 | 판단 로그·제안 | agent_runs(실행), agent_steps(단계·도구 호출), agent_proposals(운영 개선 제안) 테이블을 마이그레이션 20261203_0017로 만들었습니다. 0008에서 지웠던 agent_runs·agent_steps는 새 구조입니다. 일일 보고와 운영 개선 제안이 실행·단계를 기록합니다(3.57, daily_reports.run_id는 마이그레이션 20261203_0018). 조회는 GET /logs·GET /logs/{run_id}(3.58·3.59). 운영 개선 제안은 목록·제안 받기·적용·무시(3.60~3.63)를 구현했고, 주 1회 자동 실행은 에이전트 주기 실행으로 합니다. 앱 DecisionType은 아직 예전 값(plan·pick 등)이라 report·reorder·proposal로 맞춰야 합니다. |
 | DB만 생성됨 | detections(탐지), robot_tasks(작업 이력)는 테이블만 있고 수신·조회 HTTP API는 아직 없습니다. notifications·push_tokens는 본인 조회·읽음·기기 등록·해제 API를 구현했습니다. |
 | 탐지·이미지 | Cloudflare 이미지 경로 저장 필드만 존재. 업로드·서명 URL·이미지 조회 API는 미구현. |
