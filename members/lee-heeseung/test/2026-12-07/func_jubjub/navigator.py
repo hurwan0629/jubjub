@@ -7,7 +7,9 @@ import signal
 import subprocess
 import time
 
+import cv2
 import numpy as np
+import yaml
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateThroughPoses, Spin
 from rclpy.action import ActionClient
@@ -15,6 +17,10 @@ from rclpy.action import ActionClient
 # ===== 설정 =====
 MAP = '/home/ubuntu/jubjub-maps/room_04/map.yaml'   # 교실 지도 경로
 NAV2_LOG = '/home/ubuntu/nav2.log'                  # Nav2 출력 로그 파일
+# 금지구역 띠 (x0, x1, y0, y1) m. ±99 = 벽 끝까지. 가운데 통로는 x 2.81~3.36
+# 지도 옆 keepout.yaml이 없을 때만 이걸로 만든다 → 띠를 고치면 keepout.yaml을 지우고 다시 켜기
+BANDS = [(-99, 2.81, 0.75, 2.06), (-99, 2.81, 2.36, 3.26), (-99, 2.81, 3.91, 4.86), (-99, 2.81, 5.31, 5.86),
+         (3.36, 99, 0.21, 1.76), (3.36, 99, 2.16, 3.66), (3.36, 99, 4.11, 4.81), (3.36, 99, 5.36, 6.41)]
 SPEED = 0.2         # 최대 직진 속도 (m/s)
 TURN_SPEED = 1.0    # 최대 회전 속도 (rad/s)
 STEP = 0.5          # 직선 위 중간 점 간격 (m)
@@ -35,18 +41,41 @@ NAV2_CMD = ['ros2', 'launch', '/home/ubuntu/ros2_ws/src/navigation/launch/includ
             'namespace:=/', 'use_namespace:=false', 'autostart:=true', 'use_teb:=true', 'use_sim_time:=false']
 
 
-# ===== 1. Nav2 실행 · 속도 · 종료 =====
-def start_nav2(node):   # Nav2가 없으면 자동 실행 (keepout.yaml 있으면 금지구역 포함)
+# ===== 1. 금지구역 지도 · Nav2 실행 · 속도 · 종료 =====
+def make_keepout():   # 지도 옆에 keepout.pgm / keepout.yaml 생성 (BANDS 칸만 검정 = 금지, 원래 지도는 그대로)
+    folder = os.path.dirname(MAP)
+    with open(MAP) as f:
+        m = yaml.safe_load(f)        # yaml.safe_load: 지도 설정(YAML) 읽기
+    # cv2.imread(..., IMREAD_GRAYSCALE): 지도 그림을 흑백으로 읽어 세로(h)·가로(w) 크기 확인
+    h, w = cv2.imread(os.path.join(folder, m['image']), cv2.IMREAD_GRAYSCALE).shape
+    res, (ox, oy, _) = m['resolution'], m['origin']
+    # np.meshgrid: 모든 칸 가운데의 (x, y) 실제 좌표표 (그림 맨 윗줄이 y가 가장 큼)
+    X, Y = np.meshgrid(ox + (np.arange(w) + 0.5) * res, oy + (h - 1 - np.arange(h) + 0.5) * res)
+    img = np.full((h, w), 255, np.uint8)   # np.full: 전부 흰색(255 = 통과) 그림
+    for x0, x1, y0, y1 in BANDS:
+        img[(X >= x0) & (X <= x1) & (Y >= y0) & (Y <= y1)] = 0   # 띠 안쪽 칸만 검정(0 = 금지)
+    cv2.imwrite(os.path.join(folder, 'keepout.pgm'), img)
+    with open(KEEPOUT_MASK, 'w') as f:   # 해상도·원점은 원래 지도와 같게
+        yaml.safe_dump({'image': 'keepout.pgm', 'mode': 'scale', 'resolution': res, 'origin': m['origin'],
+                        'negate': 0, 'occupied_thresh': 0.65, 'free_thresh': 0.25}, f)
+    print('금지구역 지도 만듦:', KEEPOUT_MASK, '/ 금지 칸', int((img == 0).sum()))
+
+
+def start_nav2(node):   # Nav2가 없으면 금지구역을 넣어 자동 실행 (keepout.yaml 없으면 먼저 만듦)
     time.sleep(3)   # 다른 ROS 노드가 목록에 뜰 때까지 3초 대기
     if 'bt_navigator' in node.get_node_names():   # get_node_names: 현재 실행 중인 ROS 노드 이름 목록
-        print('이미 켜진 Nav2를 씀')
+        print('이미 켜진 Nav2를 씀 (그 Nav2에 금지구역이 있는지는 모름)')
         return None
-    if os.path.exists(KEEPOUT_MASK) and os.path.exists(KEEPOUT_LAUNCH):   # os.path.exists: 파일 존재 확인
+    try:
+        if not os.path.exists(KEEPOUT_LAUNCH):   # os.path.exists: 파일 존재 확인
+            raise FileNotFoundError(KEEPOUT_LAUNCH)
+        if not os.path.exists(KEEPOUT_MASK):
+            make_keepout()
         cmd = ['ros2', 'launch', KEEPOUT_LAUNCH, f'map:={MAP}', f'mask:={KEEPOUT_MASK}']
         print('Nav2(금지구역) 켜는 중... (출력:', NAV2_LOG + ')')
-    else:
+    except Exception as e:
         cmd = NAV2_CMD
-        print('Nav2 켜는 중... (출력:', NAV2_LOG + ')')
+        print('금지구역 지도를 못 만듦 → 금지구역 없이 Nav2 켬:', repr(e))
     with open(NAV2_LOG, 'w') as log:
         # subprocess.Popen: 별도 프로그램을 백그라운드로 실행 (start_new_session: Ctrl+C 분리)
         return subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -102,9 +131,8 @@ def find_corridor(msg, sx, sy):   # 지도에서 가운데 통로와 양쪽 책�
                 break
             room = grow
 
-        # .sum(axis=1/0): 가로줄/세로줄마다 빈 칸 개수 합산
-        rows = np.where(room.sum(axis=1) > room.sum(axis=1).max() / 2)[0]
-        cols = np.where(room.sum(axis=0) > room.sum(axis=0).max() / 2)[0]
+        rs, cs = room.sum(axis=1), room.sum(axis=0)   # .sum(axis=1/0): 가로줄/세로줄마다 빈 칸 개수 합산
+        rows, cols = np.where(rs > rs.max() / 2)[0], np.where(cs > cs.max() / 2)[0]
         m = int(WALL / res)
         r0, r1, c0, c1 = rows.min() + m, rows.max() - m, cols.min() + m, cols.max() - m
         x0, y0 = ox + c0 * res, oy + r0 * res

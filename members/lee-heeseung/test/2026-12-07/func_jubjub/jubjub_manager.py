@@ -131,6 +131,7 @@ class JubjubManager:
             if result == 'sensor':
                 return self.halt('device_failure')
             if result == 'arrived':
+                self.server.path('patrol_plan', self.patrol_id, [])   # 순찰 종료 시 앱의 파란선 지우기
                 self.server.event('patrol_end', {'patrol_id': self.patrol_id, 'result': end})
                 print('집 도착, 순찰 끝')
                 return self.reset('idle')
@@ -139,6 +140,8 @@ class JubjubManager:
     def halt(self, code, detail=None):   # 고장 시 서버에 에러 보고 후 안전 정지
         detail = detail or 'No data: ' + ', '.join(self.inputs.broken())
         p = self.inputs.last_position
+        if self.patrol_id is not None:
+            self.server.path('patrol_plan', self.patrol_id, [])
         self.server.event('error', {'code': code, 'patrol_id': self.patrol_id, 'action': 'stopped',
                                     'position': {'x': p['x'], 'y': p['y']}, 'detail': detail})
         print('정지:', code, detail)
@@ -180,6 +183,8 @@ class JubjubManager:
                     await asyncio.wait({task}, timeout=0.1)   # 최대 0.1초씩 끊어 기다리며 중간에 센서·경로 확인
                     if self.inputs.add_trail():
                         self.server.path('patrol_trail', self.patrol_id, self.inputs.trail)
+                    if (plan := self.inputs.take_plan()) is not None:
+                        self.server.path('patrol_plan', self.patrol_id, plan)
                     why = self.problem(home, battery=False)
                     if why and not task.done():
                         print('가던 길 취소:', why)

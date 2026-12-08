@@ -21,6 +21,8 @@ LIDAR_TIMEOUT = 2.0    # 라이다가 2초 넘게 안 오면 고장
 LIDAR_RESTART = 10.0   # 라이다 재시작 후 10초간 대기 (무한 재시작 방지)
 CAMERA_TIMEOUT = 5.0   # 카메라가 5초 넘게 안 오면 고장
 TRAIL_STEP = 0.2       # 0.2m 이동마다 지나온 길에 점 기록
+PLAN_STEP = 0.2        # 실시간 경로(/plan)를 0.2m 간격으로 줄여 전송
+PLAN_EVERY = 1.0       # 실시간 경로(patrol_plan) 최대 전송 간격 (초)
 # ================
 
 LIDAR_STATES = {(True, True): '정상', (False, False): '드라이버 끊김',
@@ -37,6 +39,9 @@ class RobotInputs(Node):
         self.at = {'battery': -1e9, 'raw': -1e9, 'scan': -1e9, 'camera': -1e9}
         self.lidar_restart_at = time.monotonic()   # time.monotonic: 경과 시간 측정용 타이머(초)
         self.trail = []
+        self.plan = []         # Nav2 실시간 경로(/plan) 최신 점 목록
+        self.plan_dirty = False
+        self.plan_at = 0.0     # 마지막으로 patrol_plan을 꺼낸 시각
 
         # Buffer / TransformListener: 지도 위 로봇 위치(TF)를 계속 받아 저장하는 ROS 장치
         self.tf_buffer = Buffer()
@@ -51,6 +56,7 @@ class RobotInputs(Node):
         self.create_subscription(CompressedImage, '/depth_cam/rgb/image_raw/compressed', self._on_camera, qos_profile_sensor_data)
         # setattr(self, 'map', m): self.map = m 과 동일 (한 줄 람다에서 대입할 때 사용)
         self.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map', m), latched)
+        self.create_subscription(Path, '/plan', self._on_plan, 10)   # Nav2 실시간 회피 경로(파란선) 받기
 
         # create_publisher: ROS 토픽 보내기 창구 생성 (갈 경로·지나온 길·초기 위치)
         self.route_pub = self.create_publisher(Path, '/patrol_route', latched)
@@ -64,6 +70,18 @@ class RobotInputs(Node):
     def _on_camera(self, msg):    # 카메라 영상 수신 시각 기록
         if msg.data and ('jpeg' in msg.format.lower() or 'jpg' in msg.format.lower()):
             self.at['camera'] = time.monotonic()
+
+    def _on_plan(self, msg):      # Nav2 실시간 경로(/plan)를 0.2m 간격으로 줄여 저장
+        # round(..., 3): 좌표를 소수점 3자리(1mm)로 정리해 중복 비교·용량 절감
+        raw = [(round(ps.pose.position.x, 3), round(ps.pose.position.y, 3)) for ps in msg.poses]
+        pts = []
+        for p in raw:
+            if not pts or math.dist(pts[-1], p) >= PLAN_STEP:
+                pts.append(p)
+        if raw and pts[-1] != raw[-1]:   # 마지막 도착점은 항상 유지
+            pts.append(raw[-1])
+        if pts != self.plan:             # 이전과 달라졌을 때만 전송 대상 표시
+            self.plan, self.plan_dirty = pts, True
 
     # ===== 2. 라이다 감시 · 자동 복구 =====
     def check_lidar(self):   # 라이다가 멈추면 드라이버만 꺼서 자동 재시작
@@ -124,10 +142,19 @@ class RobotInputs(Node):
         msg.poses = [self.to_pose(x, y) for x, y in points]
         pub.publish(msg)   # publish: 토픽으로 메시지 발행
 
-    def show_route(self, points):   # 갈 경로 표시 + 지나온 길 초기화
+    def show_route(self, points):   # 갈 경로 표시 + 지나온 길·실시간 경로 초기화
         self._pub_path(self.route_pub, points)
         self.trail.clear()
+        self.plan.clear()
+        self.plan_dirty, self.plan_at = False, 0.0
         self._pub_path(self.trail_pub, self.trail)
+
+    def take_plan(self):   # 바뀐 실시간 경로(/plan)가 있고 1초 쿨다운이 지났으면 꺼내고, 아니면 None
+        now = time.monotonic()
+        if not self.plan_dirty or now - self.plan_at < PLAN_EVERY:
+            return None
+        self.plan_dirty, self.plan_at = False, now
+        return list(self.plan)
 
     def add_trail(self):   # 0.2m 움직일 때마다 지나온 점 기록
         p = self.pose()

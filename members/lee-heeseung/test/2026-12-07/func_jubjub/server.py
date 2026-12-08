@@ -2,7 +2,7 @@
 # 공통 형식: {type, message_id, (request_id), occurred_at, data}
 # 받음: patrol_start {patrol_id, home:{x,y}, points:[{seq,x,y}]} | patrol_stop {patrol_id} | ack {result:'ok'}
 # 보냄: hello/status {state, patrol_id, position:{x,y,yaw}, battery_voltage} | ack {result, (reason)}
-#      point_arrived / patrol_end / error | patrol_route / patrol_trail {patrol_id, points:[{x,y}]}
+#      point_arrived / patrol_end / error | patrol_route / patrol_plan / patrol_trail {patrol_id, points:[{x,y}]}
 
 import json
 import queue
