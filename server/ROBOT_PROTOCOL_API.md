@@ -21,6 +21,7 @@ DB `20261123_0015`와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.
 | GET | `/robots/{robot_id}/detections` | 탐지 UUID·분류·신뢰도·좌표·수거 결과 |
 | GET | `/robots/{robot_id}/errors` | 오류 코드·행동·좌표·설명·시각 |
 | GET | `/robots/{robot_id}/tasks/{task_id}/points` | 순찰 지점별 도착·건너뜀 기록 |
+| GET | `/robots/{robot_id}/live-path` | 진행 중인 순찰의 지나갈 경로(route)·지나간 경로(trail) |
 | POST | `/robots/{robot_id}/patrol/start` | 활성 경로로 순찰 시작 요청 |
 | POST | `/robots/{robot_id}/patrol/stop` | 진행 중 순찰 중지 후 복귀 요청 |
 | PUT | `/park/anchors` | 내 공원의 좌표 기준점 설정 |
@@ -31,6 +32,8 @@ DB `20261123_0015`와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.
 기준점 요청은 `{ "anchorPoints": [{"name":"기준점", "lat":37.5, "lng":127.0, "slam_x":0.0, "slam_y":0.0}, ...] }`예요. 서로 다른 두 위치가 필요하고 최대 20개까지 저장해요. 현재 변환은 앞의 두 점을 사용하며, 순찰 중에는 변경할 수 없어요.
 
 시작 응답은 작업 기록과 로봇 응답의 `accepted`, `reason`을 포함해요. 연결이 없거나 대기 상태가 아니면 `result: missed`인 작업과 관리자 알림을 남겨요. 중지는 `accepted: true`일 때 상태만 `returning`으로 바꾸며 실제 종료는 로봇의 `patrol_end`를 기다려요.
+
+`live-path` 응답은 `{taskId, route, trail}`이에요. 점은 지난 순찰 경로와 같은 `{x, y, latitude, longitude}`이고, 좌표 기준점이 없으면 위경도는 null이에요. 진행 중인 순찰이 없거나 아직 받은 경로가 없으면 빈 목록이에요. 순찰 중에만 몇 초마다 불러 쓰도록 `state`와 분리했어요 (지나간 경로는 점이 수천 개일 수 있어요).
 
 명령의 ack를 시간 안에 못 받으면 504 `robot_command_timeout`을 반환해요. 실제 로봇은 이미 출발했을 수 있으므로 시작 작업을 자동으로 missed로 바꾸거나 다시 명령하지 않아요. 진행 중 기록은 이후 hello/status/종료 기록으로 대조해요. 진행 중 기록이 있는 로봇은 offline이어도 재배정·회수하지 못해요.
 
@@ -48,6 +51,7 @@ Authorization: Bearer <발급받은 로봇 토큰>
 - 첫 메시지는 `hello`예요. message_id와 request_id는 UUID, occurred_at은 시간대가 있는 ISO 8601이에요.
 - `hello`, `status`로 상태·SLAM 좌표·방향·전압을 갱신해요. offline은 로봇이 보낼 수 없어요.
 - `point_arrived`, `patrol_end`, `detection`, `pick_result`, `error`를 저장하고 ack(ok)를 보내요. status에는 ack를 보내지 않아요.
+- `patrol_route`(지나갈 경로, 순찰 시작 때 1번)와 `patrol_trail`(지나간 경로, 0.2 m마다 전부)은 `{patrol_id, points:[{x,y}]}`예요. DB에 저장하지 않고 로봇마다 진행 중인 순찰의 최신 것 하나만 메모리에 둬요. ack를 보내지 않고, 끝난 순찰이나 다른 로봇의 순찰 번호로 온 경로는 조용히 버려요. 형식 오류·점 개수 초과(`ROBOT_LIVE_PATH_MAX_POINTS`)에는 항상 `robot_message_invalid`로 답해요. 서버를 재시작하면 지나갈 경로는 다음 순찰까지 비어 있어요.
 - 결과 기록과 message_id 수신 기록은 같이 커밋해 재전송을 중복 저장하지 않아요. hello는 재접속 시 같은 UUID로 재전송돼도 최신 상태를 다시 반영해요.
 - 과거 오류를 재전송하면 기록과 알림은 남기되 더 최신인 상태를 덮어쓰지 않아요.
 - 로봇이 보낸 순찰 ID와 지점 순서를 실제 소유 로봇·경로에 대조해요. 클라이언트가 임의의 robot_id를 메시지에 넣으면 검증 오류예요.
@@ -62,6 +66,7 @@ Authorization: Bearer <발급받은 로봇 토큰>
 ROBOT_COMMAND_TIMEOUT_SECONDS=5
 ROBOT_HEARTBEAT_TIMEOUT_SECONDS=10
 ROBOT_SCHEDULE_ENABLED=false
+ROBOT_LIVE_PATH_MAX_POINTS=20000
 ```
 
 자동 순찰은 마지막 설정을 true로 바꾸고 서버를 재시작하면 켜져요. 한국 시간의 반복 요일과 시각을 5초마다 확인하고, 같은 로봇·분의 schedule 작업이 있으면 중복 실행하지 않아요. 실제 로봇에 명령을 보내므로 개발 기본값은 false예요.

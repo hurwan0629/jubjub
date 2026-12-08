@@ -13,6 +13,7 @@ from app.routers import (
     patrol,
     patrol_history,
     photos,
+    proposals,
     reports,
     robot_assignment,
     robot_protocol,
@@ -41,3 +42,4 @@ router.include_router(photos.router)
 router.include_router(robot_protocol.router)
 router.include_router(reports.router)
 router.include_router(logs.router)
+router.include_router(proposals.router)

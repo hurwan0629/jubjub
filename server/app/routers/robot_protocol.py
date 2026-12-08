@@ -16,7 +16,7 @@ from app.core.errors import AppError, error_body
 from app.models import Park
 from app.routers.patrol import DB, Admin
 from app.schemas.robot_protocol import Finite, Input, RobotMessage
-from app.services import robot_api, robot_commands, robot_protocol
+from app.services import robot_api, robot_commands, robot_live_paths, robot_protocol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["robot-protocol"])
@@ -47,6 +47,11 @@ async def rotate(robot_id: RobotID, db: DB, user: Admin, request: Request, respo
 @router.get("/robots/{robot_id}/state")
 def state(robot_id: RobotID, db: DB, user: Admin):
     return robot_api.state(db, user, robot_id)
+
+
+@router.get("/robots/{robot_id}/live-path", summary="진행 중인 순찰의 지나갈 경로와 지나간 경로")
+def live_path(robot_id: RobotID, db: DB, user: Admin):
+    return robot_api.live_path(db, user, robot_id)
 
 
 @router.get("/robots/{robot_id}/tasks")
@@ -135,6 +140,11 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                 if message.type == "ack":
                     if connections.resolve(connection, message):
                         connection.last_seen = time.monotonic()
+                    continue
+                if message.type in robot_live_paths.KINDS:
+                    # 지나갈 경로·지나간 경로: 메모리에 최신 것만 두고 답(ack)은 보내지 않아요.
+                    robot_live_paths.receive(db, robot_id, message)
+                    connection.last_seen = time.monotonic()
                     continue
                 response = robot_protocol.process_message(db, robot_id, message)
                 connection.last_seen = time.monotonic()
