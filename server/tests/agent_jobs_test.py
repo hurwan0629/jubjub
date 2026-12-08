@@ -1,4 +1,4 @@
-"""총관리자 공원별 일일 보고, 일일 보고 수동 실행, 에이전트 주기 실행을 검증해요.
+"""총관리자 공원별 일일 보고, 일일 보고 수동 실행, 에이전트 주기 실행, 일일 보고 비교·알림을 검증해요.
 
 준비는 일일 보고 테스트의 setup_park(공원 승인, 로봇 1대, 경로 저장)를 써요.
 """
@@ -9,13 +9,13 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app.agent.stats import KST
+from app.agent.stats import KST, MATERIALS, collect_report, compare_day
 from app.core.config import get_settings
 from app.core.security import create_access_token
-from app.models import AgentRun, DailyReport, Robot, Route
+from app.models import AgentRun, DailyReport, Notification, Robot, Route
 from app.services import agent_scheduler, reports
 from tests import patrol_fixtures
-from tests.daily_report_test import add_task, kst, setup_park
+from tests.daily_report_test import DAY, add_detection, add_task, fake_llm, kst, setup_park
 
 setup_client = patrol_fixtures.setup_client
 WEEKDAYS = agent_scheduler.WEEKDAYS
@@ -191,3 +191,118 @@ def test_one_failure_does_not_stop_other_jobs(setup_client, scheduler, monkeypat
     scheduler(22, 0, WEEKDAYS[today().weekday()])
 
     assert len(runs(db, "advisor")) == 1  # 보고가 실패해도 제안은 돌아요
+
+
+# ---------- 전날·지난주 비교 ----------
+
+
+def add_pickups(db, ctx, day, count: int, material: str = "can") -> None:
+    """그날 순찰 하나와 주운 쓰레기 count개예요."""
+    task = add_task(db, ctx, kst(10, day=day))
+    for minute in range(count):
+        add_detection(db, ctx, task, kst(10, minute + 1, day=day), material=material)
+
+
+def test_report_compares_with_yesterday_and_last_week(setup_client):
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    add_pickups(db, ctx, DAY, 3)
+    add_pickups(db, ctx, DAY - timedelta(days=1), 1)
+    add_pickups(db, ctx, DAY - timedelta(days=7), 3)
+
+    compare = collect_report(db, ctx["park_id"], DAY)["compare"]
+
+    yesterday, last_week = compare["yesterday"], compare["last_week"]
+    assert (yesterday["date"], last_week["date"]) == ("2026-11-29", "2026-11-23")
+    assert yesterday["pickups"] == {"before": 1, "diff": 2, "trend": "증가", "rate": 200.0}
+    assert yesterday["by_material"]["can"]["trend"] == "증가"
+    assert last_week["pickups"] == {"before": 3, "diff": 0, "trend": "같음", "rate": 0.0}
+    assert last_week["patrols"]["trend"] == "같음"
+
+    # LLM이 없으면 템플릿 문장에 전날 비교가 들어가요. 저장된 숫자에도 비교가 있어요
+    assert "전날보다 2개 더 주웠어요." in client.get(f"/reports/{DAY}").json()["summary"]
+    assert db.scalar(select(DailyReport.metrics))["compare"] == compare
+
+
+def test_change_values():
+    today = {"patrols": 1, "pickups": 1, "failed": 0, "errors": [], "by_material": dict.fromkeys(MATERIALS, 0)}
+    before = {**today, "patrols": 0, "pickups": 4, "errors": [{}, {}]}
+
+    result = compare_day(today, before, DAY)
+
+    assert result["pickups"] == {"before": 4, "diff": 3, "trend": "감소", "rate": 75.0}
+    assert result["patrols"] == {"before": 0, "diff": 1, "trend": "증가", "rate": None}  # 0에서는 비율 없음
+    assert result["errors"]["diff"] == 2
+    assert result["failed"] == {"before": 0, "diff": 0, "trend": "같음", "rate": None}
+
+
+def test_no_compare_sentence_when_yesterday_had_no_patrol(setup_client):
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    add_pickups(db, ctx, DAY, 2)
+
+    assert "전날" not in client.get(f"/reports/{DAY}").json()["summary"]
+
+
+def test_llm_may_use_compare_numbers(setup_client, monkeypatch):
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    add_pickups(db, ctx, DAY, 3)
+    add_pickups(db, ctx, DAY - timedelta(days=1), 1)
+    calls = fake_llm(monkeypatch, "전날보다 2개 더 주웠고, 캔이 200% 늘었어요.")
+
+    body = client.get(f"/reports/{DAY}").json()
+
+    assert body["summary"] == "전날보다 2개 더 주웠고, 캔이 200% 늘었어요."  # 비교 숫자는 지어낸 숫자가 아니에요
+    assert '"compare"' in calls[0]
+
+
+# ---------- 일일 보고 알림 ----------
+
+
+def notifications(db) -> list[Notification]:
+    return list(db.scalars(select(Notification).where(Notification.notification_type == "daily_report")))
+
+
+def test_manual_run_notifies_park_manager(setup_client):
+    client, db = setup_client
+    ctx = setup_park(client, db)
+
+    body = client.post(f"/admin/agent/daily-report?parkId={ctx['park_id']}", headers=super_admin()).json()
+
+    [sent] = notifications(db)
+    day = today().date()
+    assert (sent.park_id, sent.recipient_role, sent.robot_id) == (ctx["park_id"], "manager", None)
+    assert sent.title == f"{day.month}월 {day.day}일 일일 보고"
+    assert sent.body == body["summary"]
+    # 하위관리자 알림함에서 보여요
+    inbox = client.get("/notifications").json()
+    assert [n["type"] for n in inbox] == ["daily_report"]
+
+
+def test_schedule_notifies_but_viewing_does_not(setup_client, scheduler):
+    client, db = setup_client
+    setup_park(client, db)
+
+    client.get(f"/reports/{today().date() - timedelta(days=1)}")  # 지난 날 조회가 보고를 만들어도 알리지 않아요
+    assert notifications(db) == []
+
+    scheduler(22, 0, WEEKDAYS[(today().weekday() + 1) % 7])
+    scheduler(22, 30)
+
+    assert len(notifications(db)) == 1
+
+
+def test_failed_report_sends_no_notification(setup_client, monkeypatch):
+    client, db = setup_client
+    ctx = setup_park(client, db)
+
+    def broken(stats):
+        raise RuntimeError("요약 실패")
+
+    monkeypatch.setattr("app.agent.daily_report.llm_report_text", broken)
+    with pytest.raises(RuntimeError):
+        reports.make_report(db, ctx["park_id"], today().date(), trigger="schedule", notify=True)
+    db.rollback()
+
+    assert notifications(db) == []

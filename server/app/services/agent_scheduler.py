@@ -1,4 +1,4 @@
-"""에이전트 주기 실행이에요. 매일 일일 보고를, 매주 한 번 운영 개선 제안을 만들어요 (AGENT_ENABLED).
+"""에이전트 주기 실행이에요. 매일 일일 보고(하위관리자 알림 포함)를, 매주 한 번 운영 개선 제안을 만들어요 (AGENT_ENABLED).
 
 정한 시각이 지났는데 오늘 주기 실행 기록(agent_runs, trigger schedule)이 없으면 실행해요.
 그래서 서버가 그 시각에 꺼져 있었어도 켜진 뒤 같은 날 안에 한 번 실행돼요. 실패한 실행도 기록이라
@@ -41,6 +41,7 @@ def run_due_jobs(now: datetime | None = None, session_factory=SessionLocal) -> N
                         park_id,
                         local.date(),
                         trigger="schedule",
+                        notify=True,
                     )
 
         weekday = WEEKDAYS.index(settings.agent_advisor_weekday)

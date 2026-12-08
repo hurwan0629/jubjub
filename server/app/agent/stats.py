@@ -159,3 +159,36 @@ def collect_day(db: Session, park_id: int, day: date) -> dict:
         "errors": error_info,
         "failed_pickups": failed_pickups,
     }
+
+
+# 일일 보고에서 비교할 날: 전날, 지난주 같은 요일
+COMPARE_DAYS = {"yesterday": 1, "last_week": 7}
+
+
+def collect_report(db: Session, park_id: int, day: date) -> dict:
+    """일일 보고용 집계예요. 그날 숫자(collect_day)에 전날·지난주 같은 요일과의 비교(compare)를 더해요."""
+    stats = collect_day(db, park_id, day)
+    stats["compare"] = {
+        name: compare_day(stats, collect_day(db, park_id, day - timedelta(days=days)), day - timedelta(days=days))
+        for name, days in COMPARE_DAYS.items()
+    }
+    return stats
+
+
+def compare_day(stats: dict, before: dict, before_day: date) -> dict:
+    """그날과 비교할 날의 주요 숫자 차이를 코드가 계산해요. LLM은 이 값을 그대로 옮겨 쓰기만 해요."""
+    return {
+        "date": before_day.isoformat(),
+        "patrols": _change(stats["patrols"], before["patrols"]),
+        "pickups": _change(stats["pickups"], before["pickups"]),
+        "failed": _change(stats["failed"], before["failed"]),
+        "errors": _change(len(stats["errors"]), len(before["errors"])),
+        "by_material": {m: _change(stats["by_material"][m], before["by_material"][m]) for m in MATERIALS},
+    }
+
+
+def _change(now: int, before: int) -> dict:
+    """before: 비교할 날 값, diff: 차이(양수), trend: 증가·감소·같음, rate: 변화율(%, 비교할 날이 0이면 None)."""
+    trend = "증가" if now > before else "감소" if now < before else "같음"
+    rate = round(abs(now - before) / before * 100, 1) if before else None
+    return {"before": before, "diff": abs(now - before), "trend": trend, "rate": rate}

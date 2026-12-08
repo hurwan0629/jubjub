@@ -1,4 +1,7 @@
-"""공원의 일일 보고를 만들어요. 하위관리자 조회, 총관리자 조회, 수동·주기 실행이 같은 함수를 써요."""
+"""공원의 일일 보고를 만들어요. 하위관리자 조회, 총관리자 조회, 수동·주기 실행이 같은 함수를 써요.
+
+주기 실행과 총관리자 수동 실행은 보고를 만든 뒤 공원 하위관리자에게 "일일 보고" 알림을 보내요.
+"""
 
 from datetime import date, datetime
 
@@ -7,10 +10,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.agent import daily_report, logbook
-from app.agent.stats import KST, collect_day
+from app.agent.stats import KST, collect_report
 from app.core.errors import AppError
-from app.models import DailyReport, Park, User
+from app.models import DailyReport, Notification, Park, User
 from app.services.auth import require_super_admin
+from app.services.notifications import enqueue_notification
 from app.services.patrol import _park
 
 
@@ -31,7 +35,7 @@ def run_daily_report(db: Session, user: User, park_id: int, day: date | None) ->
     park = _approved_park(db, park_id)
     day = day or datetime.now(KST).date()
     _check_not_future(day)
-    return make_report(db, park.id, day, trigger="manual")
+    return make_report(db, park.id, day, trigger="manual", notify=True)
 
 
 def park_report(db: Session, park_id: int, day: date) -> dict:
@@ -41,7 +45,7 @@ def park_report(db: Session, park_id: int, day: date) -> dict:
     오늘 보고는 주기 실행(AGENT_DAILY_REPORT_AT)이나 수동 실행이 만들어요.
     """
     _check_not_future(day)
-    stats = collect_day(db, park_id, day)
+    stats = collect_report(db, park_id, day)
     saved = _saved(db, park_id, day)
     if saved and saved.metrics == stats:
         return daily_report.build_daily_report(stats, day, saved.summary, saved.check_points)
@@ -50,9 +54,14 @@ def park_report(db: Session, park_id: int, day: date) -> dict:
     return make_report(db, park_id, day, trigger="manual", stats=stats)
 
 
-def make_report(db: Session, park_id: int, day: date, *, trigger: str, stats: dict | None = None) -> dict:
-    """기록을 모아 요약 문장(GPT, 실패하면 템플릿)을 만들고 저장해요. 판단 로그에 실행으로 남아요."""
-    stats = stats if stats is not None else collect_day(db, park_id, day)
+def make_report(
+    db: Session, park_id: int, day: date, *, trigger: str, stats: dict | None = None, notify: bool = False
+) -> dict:
+    """기록을 모아 요약 문장(GPT, 실패하면 템플릿)을 만들고 저장해요. 판단 로그에 실행으로 남아요.
+
+    notify면 하위관리자에게 알림도 보내요 (보고 저장과 같이 확정돼요). 조회하다 만든 지난 날 보고는 알리지 않아요.
+    """
+    stats = stats if stats is not None else collect_report(db, park_id, day)
     saved = _saved(db, park_id, day)
     run = logbook.start_run(db, kind="daily_report", trigger=trigger, park_id=park_id)
 
@@ -106,6 +115,9 @@ def make_report(db: Session, park_id: int, day: date, *, trigger: str, stats: di
             saved.check_points = check_points
             saved.run_id = run.id
 
+        if notify:
+            _notify(db, park_id, day, summary)
+
         logbook.finish_run(db, run, f"{day} 일일 보고를 만들었어요")
 
     except SQLAlchemyError as exc:
@@ -118,6 +130,22 @@ def make_report(db: Session, park_id: int, day: date, *, trigger: str, stats: di
         logbook.fail_run(db, run, "일일 보고를 만들다 실패했어요")
         raise
     return daily_report.build_daily_report(stats, day, summary, check_points)
+
+
+def _notify(db: Session, park_id: int, day: date, summary: str) -> None:
+    """공원 하위관리자에게 일일 보고 알림을 보내요. 앱은 daily_report 종류를 일일 보고 알림으로 보여 줘요."""
+    park = db.get(Park, park_id)
+    enqueue_notification(
+        db,
+        Notification(
+            user_id=park.user_id,
+            recipient_role="manager",
+            park_id=park.id,
+            notification_type="daily_report",
+            title=f"{day.month}월 {day.day}일 일일 보고",
+            body=summary,
+        ),
+    )
 
 
 def _saved(db: Session, park_id: int, day: date) -> DailyReport | None:
