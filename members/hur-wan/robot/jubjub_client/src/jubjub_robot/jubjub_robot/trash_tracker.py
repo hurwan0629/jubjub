@@ -1,12 +1,15 @@
 import math
 import time
+from threading import Thread
 from builtin_interfaces.msg import Time as TimeMsg
 
 from dataclasses import dataclass
 
 import rclpy
 
+from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 
 from geometry_msgs.msg import Point, PointStamped
@@ -32,6 +35,12 @@ class TrackState:
     last_seen_at: float
 
 
+def calibrate_debug_depth(measured, prediction):
+    """Keep the existing debug import working."""
+    from .depth_calibration import calibrate_depth
+    return calibrate_depth(measured, prediction)
+
+
 class TrashTracker(Node):
 
     def __init__(self) -> None:
@@ -44,12 +53,22 @@ class TrashTracker(Node):
         # Tracking state
         self.next_track_id = 1
         self.tracks: dict[int, TrackState] = {}
+        self.pending_detection: TrashDetectionArray | None = None
+        self.pending_since = 0.0
+        self.pending_tf_error: str | None = None
+        self.last_processed_stamp = 0
 
         # TF
         self.tf_buffer = Buffer()
+        self.tf_node = Node("trash_tracker_tf")
         self.tf_listener = TransformListener(
-            self.tf_buffer, self
+            self.tf_buffer, self.tf_node,
+            qos=QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT),
         )
+        self.tf_executor = SingleThreadedExecutor()
+        self.tf_executor.add_node(self.tf_node)
+        self.tf_thread = Thread(target=self.tf_executor.spin, daemon=True)
+        self.tf_thread.start()
 
         # Publisher / Subscriber
         self.track_pub = self.create_publisher(
@@ -64,6 +83,7 @@ class TrashTracker(Node):
             self.on_detections,
             10,
         )
+        self.create_timer(.02, self.retry_pending)
 
         self.get_logger().info("TrashTracker started")
 
@@ -72,6 +92,32 @@ class TrashTracker(Node):
     # ----------------------------------------
 
     def on_detections(self, message: TrashDetectionArray) -> None:
+        if not self._process_detections(message):
+            self.pending_detection = message
+            self.pending_since = time.monotonic()
+
+    def retry_pending(self) -> None:
+        message = self.pending_detection
+        if message is None:
+            return
+        stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+        if stamp <= self.last_processed_stamp:
+            self.pending_detection = None
+            return
+        if time.monotonic() - self.pending_since > .25:
+            self.get_logger().warning(
+                f"TF unavailable after 0.25 s: {self.pending_tf_error}",
+                throttle_duration_sec=5.0,
+            )
+            self.pending_detection = None
+            return
+        if self._process_detections(message):
+            self.pending_detection = None
+
+    def _process_detections(self, message: TrashDetectionArray) -> bool:
+        stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+        if stamp <= self.last_processed_stamp:
+            return True
 
         now = time.monotonic()
 
@@ -79,7 +125,8 @@ class TrashTracker(Node):
         observations = self.transform_detections(message)
 
         if observations is None:
-            return
+            return False
+        self.last_processed_stamp = stamp
 
         # 2. Remove expired tracks
         self.remove_expired_tracks(now)
@@ -112,6 +159,7 @@ class TrashTracker(Node):
 
         # 6. Publish current tracking state
         self.publish_tracks(message.header.stamp)
+        return True
 
     # ----------------------------------------
     # Coordinate transformation
@@ -137,9 +185,7 @@ class TrashTracker(Node):
             )
 
         except TransformException as error:
-            self.get_logger().warning(
-                f"TF unavailable: {error}"
-            )
+            self.pending_tf_error = str(error)
             return None
 
         observations: list[tuple[TrashDetection, Point]] = []
@@ -319,6 +365,10 @@ def main(args: list[str] | None = None) -> None:
 
     finally:
         if node is not None:
+            node.tf_executor.shutdown()
+            node.tf_thread.join()
+            del node.tf_listener
+            node.tf_node.destroy_node()
             node.destroy_node()
 
         if rclpy.ok():

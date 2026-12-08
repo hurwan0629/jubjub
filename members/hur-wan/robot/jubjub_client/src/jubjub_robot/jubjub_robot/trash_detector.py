@@ -1,5 +1,7 @@
 import math
 import time
+from collections import deque
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -25,7 +27,10 @@ from hurwan_robot_interfaces.msg import (
     TrashDetection,
     TrashDetectionArray,
 )
+from hurwan_robot_interfaces.srv import RefineDepth
 from ultralytics import YOLO
+from .depth_calibration import calibrate_depth
+from .grasp_surface import choose_grasp
 
 
 class TrashDetector(Node):
@@ -40,6 +45,7 @@ class TrashDetector(Node):
         self.declare_parameter("depth_unit_m", 0.001)
         self.declare_parameter("min_depth_ratio", 0.3)
         self.declare_parameter("debug", False)
+        self.declare_parameter("depth_model_path", "~/hurwan_ws/models/indoor_small.onnx")
 
         self.declare_parameter(
             "rgb_topic", "/depth_cam/rgb/image_raw"
@@ -59,6 +65,9 @@ class TrashDetector(Node):
         self.model = YOLO(model_path, task="detect")
         self.bridge = CvBridge()
         self.last_inference_at: float | None = None
+        self.depth_model = None
+        self.frame_cache = deque(maxlen=12)
+        self.create_service(RefineDepth, "/jubjub/refine_depth", self.refine_depth)
 
         # Publishers
         self.detection_pub = self.create_publisher(
@@ -166,6 +175,8 @@ class TrashDetector(Node):
         # 4. Create output message
         output = TrashDetectionArray()
         output.header = rgb_msg.header
+        if depth is not None:
+            self.frame_cache.append((rgb_msg.header, rgb, depth, depth_msg.encoding, info_msg))
 
         # 5. Process each detection
         if result.boxes is not None:
@@ -200,6 +211,90 @@ class TrashDetector(Node):
                 rgb,
                 rgb_msg.header,
             )
+
+    def refine_depth(self, request, response):
+        """Refine one cached detection frame only when explicitly requested."""
+        frame = next((item for item in reversed(self.frame_cache)
+                      if item[0].stamp == request.image_header.stamp
+                      and item[0].frame_id == request.image_header.frame_id), None)
+        if frame is None:
+            response.reason = "frame_expired"
+            return response
+        header, bgr, depth, encoding, info = frame
+        age = (self.get_clock().now().nanoseconds -
+               (header.stamp.sec * 10**9 + header.stamp.nanosec)) / 1e9
+        if age < -0.5 or age > 3.0:
+            response.reason = "frame_stale"
+            return response
+        if bgr.shape[1] * 9 != bgr.shape[0] * 16 or encoding not in ("16UC1", "32FC1"):
+            response.reason = "frame_incompatible"
+            return response
+        unit = self.get_parameter("depth_unit_m").value if encoding == "16UC1" else 1.0
+        if not math.isfinite(unit) or unit <= 0:
+            response.reason = "depth_unit_invalid"
+            return response
+        measured = depth.astype(np.float32) * unit
+        bbox = list(request.bbox)
+        if (bbox[0] < 0 or bbox[1] < 0 or bbox[2] > depth.shape[1]
+            or bbox[3] > depth.shape[0] or bbox[2] <= bbox[0] or bbox[3] <= bbox[1]):
+            response.reason = "bbox_invalid"
+            return response
+        sensor, ratio = self.sample_depth(depth, bbox, encoding)
+        response.sensor_ratio = ratio
+        response.sensor_depth_m = sensor or 0.0
+        try:
+            if self.depth_model is None:
+                import onnxruntime as ort
+                options = ort.SessionOptions()
+                options.intra_op_num_threads = 2
+                options.inter_op_num_threads = 1
+                options.enable_cpu_mem_arena = False
+                self.depth_model = ort.InferenceSession(
+                    str(Path(self.get_parameter("depth_model_path").value).expanduser()),
+                    options, providers=["CPUExecutionProvider"])
+            rgb = cv2.cvtColor(cv2.resize(bgr, (448, 252), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2RGB)
+            image = rgb.astype(np.float32) / 255.0
+            image = (image - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
+            prediction = self.depth_model.run(
+                ["depth"], {"image": np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0]
+            if prediction.shape != (1, 252, 448):
+                raise ValueError("model_output_invalid")
+            prediction = cv2.resize(prediction[0], (depth.shape[1], depth.shape[0]))
+            aligned, stats = calibrate_depth(measured, prediction)
+            merged = np.where(np.isfinite(measured) & (measured > 0), measured, aligned)
+            corrected, valid_ratio = self.sample_depth(merged, bbox, "32FC1")
+            if corrected is None or valid_ratio < .95:
+                raise ValueError("corrected_region_incomplete")
+            x1, y1, x2, y2 = bbox
+            point = self.project_to_camera((x1 + x2) / 2, (y1 + y2) / 2, corrected, info)
+            if point is None:
+                raise ValueError("camera_projection_failed")
+            if request.plan_grasp:
+                grasp, reason = choose_grasp(merged, np.isfinite(measured) & (measured > 0), bbox, info.k)
+                if grasp is not None:
+                    position, axis, width = grasp
+                    response.grasp_point_camera = Point(x=position[0], y=position[1], z=position[2])
+                    response.grasp_axis_camera.x, response.grasp_axis_camera.y, response.grasp_axis_camera.z = axis
+                    response.grasp_width_m = width
+                    response.grasp_valid = True
+                else:
+                    response.reason = reason
+            if request.include_map:
+                response.aligned_depth = self.bridge.cv2_to_imgmsg(
+                    aligned.astype(np.float32), encoding="32FC1")
+                response.aligned_depth.header = header
+        except Exception as error:
+            response.reason = str(error)[:120]
+            self.get_logger().warning(f"Depth refinement skipped: {error}", throttle_duration_sec=10.0)
+            return response
+        response.success = True
+        response.depth_m = corrected
+        response.point_camera = point
+        response.fit_error_m = stats["median_error"]
+        response.fit_scale = stats["scale"]
+        response.fit_offset = stats["offset"]
+        response.fit_anchors = stats["anchors"]
+        return response
 
     # ----------------------------------------
     # Build one detection

@@ -22,6 +22,8 @@ def create_processes(context):
         package="jubjub_robot",
         executable="trash_detector",
         output="screen",
+        respawn=True,
+        respawn_delay=5.0,
         parameters=[{
             "model_path": ParameterValue(model_path, value_type=str),
             "debug": ParameterValue(debug, value_type=bool),
@@ -31,6 +33,8 @@ def create_processes(context):
         package="jubjub_robot",
         executable="trash_tracker",
         output="screen",
+        respawn=True,
+        respawn_delay=5.0,
     )
     processes = [detector, tracker]
 
@@ -46,14 +50,13 @@ def create_processes(context):
             cmd.append("--debug")
         processes.append(ExecuteProcess(cmd=cmd, name="jubjub_client", output="screen"))
 
-    # Stop the rest of this launch if one required process exits.
-    handlers = [
-        RegisterEventHandler(OnProcessExit(
-            target_action=process,
-            on_exit=[EmitEvent(event=Shutdown(reason="Jubjub process exited"))],
-        ))
-        for process in processes
-    ]
+    # A client crash restarts the service; perception nodes respawn in place.
+    handlers = []
+    if start_client:
+        handlers.append(RegisterEventHandler(OnProcessExit(
+            target_action=processes[-1],
+            on_exit=[EmitEvent(event=Shutdown(reason="Jubjub client exited"))],
+        )))
     return handlers + processes
 
 

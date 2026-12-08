@@ -66,6 +66,10 @@ class Navigator:
     def ready(self) -> bool:
         return not self._faulted and self.client.server_is_ready()
 
+    @property
+    def moving(self) -> bool:
+        return self._busy
+
     def on_feedback(self, message: Any) -> None:
         feedback = message.feedback
         self.distance_remaining = float(feedback.distance_remaining)
@@ -73,7 +77,7 @@ class Navigator:
         self.estimated_time_remaining = duration.sec + duration.nanosec / 1e9
 
     async def go_to(self, x: float, y: float) -> NavigationResult:
-        if self._busy or not self.ready() or not self.node.ready():
+        if self._busy or not self.ready() or not self.node.motion_ready():
             return NavigationResult.FAILED
         pose = self.node.position
         if pose is None or not all(math.isfinite(v) for v in (x, y)):

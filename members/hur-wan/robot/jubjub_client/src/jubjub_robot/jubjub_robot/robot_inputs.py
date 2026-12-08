@@ -1,34 +1,50 @@
 import asyncio
 import math
+import re
 import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from builtin_interfaces.msg import Time as TimeMsg
-from .robot_types import DebugFrame, MapTrack, Pose, Stamp, TrackMetadata
+from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, TrackMetadata
 
 if TYPE_CHECKING:
-    from .jubjub_manager import JubjubManager
+    from .robot_ports import TrackReceiver
 
 from geometry_msgs.msg import PointStamped
-from hurwan_robot_interfaces.msg import TrashTrack, TrashTrackArray
+from hurwan_robot_interfaces.msg import TrashDetectionArray, TrashTrack, TrashTrackArray
+from hurwan_robot_interfaces.srv import RefineDepth
 from message_filters import Subscriber, TimeSynchronizer
 
 from rclpy.node import Node
 from rclpy.time import Time
 
 from sensor_msgs.msg import CompressedImage
-from std_msgs.msg import UInt16
+from std_msgs.msg import Bool, UInt16
 
 from tf2_geometry_msgs import do_transform_point
 from tf2_ros import Buffer, TransformException, TransformListener
+
+
+KST = timezone(timedelta(hours=9))
+
+
+def tf_error_kst(error: Exception) -> str:
+    def replace(match: re.Match[str]) -> str:
+        when = datetime.fromtimestamp(int(match[1]), KST)
+        return f"{when:%Y-%m-%d %H:%M:%S}.{match[2].ljust(9, '0')} KST"
+
+    return re.sub(r"\b(\d{10})\.(\d{1,9})\b", replace, str(error))
 
 
 class RobotInputs(Node):
 
     MAX_AGE_SEC = 5.0
     FUTURE_TOLERANCE_SEC = 0.5
+    MIN_MOTION_VOLTAGE = 10.0
 
-    def __init__(self, manager: "JubjubManager", debug: bool = False) -> None:
+    def __init__(self, manager: "TrackReceiver", debug: bool = False) -> None:
         super().__init__("jubjub_robot_inputs")
 
         self.manager = manager
@@ -38,9 +54,14 @@ class RobotInputs(Node):
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
         self.battery_received_at: float = 0.0
+        self.lidar_healthy = False
+        self.lidar_received_at = 0.0
 
         self.jpeg_received_at = 0.0
         self.tracks_received_at = 0.0
+        self.latest_candidates: list[ImageCandidate] = []
+        self.candidate_frames: deque[list[ImageCandidate]] = deque(maxlen=12)
+        self.refine_client = self.create_client(RefineDepth, "/jubjub/refine_depth")
 
         # Debug state
         self.debug_frame: tuple[CompressedImage, TrashTrackArray] | None = None
@@ -61,6 +82,8 @@ class RobotInputs(Node):
             10,
         )
 
+        self.create_subscription(Bool, "/jubjub/lidar_healthy", self.on_lidar_health, 10)
+
         self.create_subscription(
             CompressedImage,
             "/depth_cam/rgb/image_raw/compressed",
@@ -76,6 +99,7 @@ class RobotInputs(Node):
         )
 
         self.tracks_sub.registerCallback(self.on_tracks)
+        self.create_subscription(TrashDetectionArray, "/trash_detections", self.on_detections, 10)
 
         # Debug synchronization
         if debug:
@@ -103,6 +127,10 @@ class RobotInputs(Node):
         self.battery_voltage = message.data / 1000.0
         self.battery_received_at = time.monotonic()
 
+    def on_lidar_health(self, message: Bool) -> None:
+        self.lidar_healthy = message.data
+        self.lidar_received_at = time.monotonic()
+
     def on_image(self, message: CompressedImage) -> None:
         if self.is_jpeg(message):
             self.jpeg = bytes(message.data)
@@ -111,6 +139,105 @@ class RobotInputs(Node):
     # ----------------------------------------
     # Trash tracks
     # ----------------------------------------
+
+    def on_detections(self, message: TrashDetectionArray) -> None:
+        if not self.is_fresh(message.header.stamp):
+            return
+        stamp = self.stamp_data(message.header.stamp)
+        candidates: list[ImageCandidate] = [
+            {"stamp": stamp, "frame_id": message.header.frame_id,
+             "bbox": [int(v) for v in d.bbox], "class_id": d.class_id,
+             "class_name": d.class_name, "confidence": float(d.confidence),
+             "depth_sample_ratio": float(d.depth_sample_ratio), "has_depth": bool(d.has_depth)}
+            for d in message.detections
+        ]
+        self.latest_candidates = candidates
+        self.candidate_frames.append(candidates)
+        self.manager.update_candidates(candidates)
+
+    def candidate_for_track(self, track: MapTrack) -> ImageCandidate | None:
+        return next((c for frame in reversed(self.candidate_frames) for c in frame
+                     if c["stamp"] == track["last_seen"] and c["bbox"] == track["bbox"]
+                     and c["class_id"] == track["class_id"]), None)
+
+    async def refine_candidate(self, candidate: ImageCandidate) -> MapTrack | None:
+        if not self.is_track_fresh(candidate["stamp"]) or not self.refine_client.service_is_ready():
+            return None
+        from .navigator import await_ros_future
+        request = RefineDepth.Request()
+        request.image_header.frame_id = candidate["frame_id"]
+        request.image_header.stamp = TimeMsg(**candidate["stamp"])
+        request.bbox = candidate["bbox"]
+        try:
+            response = await asyncio.wait_for(await_ros_future(self.refine_client.call_async(request)), 5.0)
+            if response is None or not response.success:
+                self.get_logger().warning(f"Depth refinement failed: {response.reason if response else 'no_response'}")
+                return None
+            transform = self.tf_buffer.lookup_transform(
+                "map", candidate["frame_id"], Time.from_msg(request.image_header.stamp))
+            point = do_transform_point(PointStamped(header=request.image_header,
+                                                    point=response.point_camera), transform).point
+        except Exception as error:
+            self.get_logger().warning(f"Depth refinement unavailable: {tf_error_kst(error)}")
+            return None
+        if not all(math.isfinite(v) for v in (point.x, point.y, point.z, response.depth_m)):
+            return None
+        return {"track_id": -(candidate["stamp"]["sec"] * 10**9 + candidate["stamp"]["nanosec"]),
+                "class_id": candidate["class_id"], "class_name": candidate["class_name"],
+                "material": candidate["class_name"], "confidence": candidate["confidence"],
+                "bbox": candidate["bbox"], "depth_m": float(response.depth_m),
+                "depth_sample_ratio": candidate["depth_sample_ratio"], "observed": True,
+                "last_seen": candidate["stamp"], "x": point.x, "y": point.y, "z": point.z}
+
+    async def grasp_point(self, track: MapTrack) -> tuple[dict[str, float], float, float] | None:
+        """Request one cached depth frame and return a measured grasp point and axis angle."""
+        candidate = self.candidate_for_track(track)
+        if candidate is None:
+            self.get_logger().info(f"Grasp surface unavailable: grasp_frame_missing track={track.get('track_id')}")
+            return None
+        if not self.refine_client.service_is_ready():
+            self.get_logger().info("Grasp surface unavailable: grasp_service_unavailable")
+            return None
+        from .navigator import await_ros_future
+        request = RefineDepth.Request()
+        request.image_header.frame_id = candidate["frame_id"]
+        request.image_header.stamp = TimeMsg(**candidate["stamp"])
+        request.bbox = candidate["bbox"]
+        request.plan_grasp = True
+        try:
+            response = await asyncio.wait_for(await_ros_future(self.refine_client.call_async(request)), 5.0)
+            if response is None or not response.success or not response.grasp_valid:
+                reason = response.reason if response and response.reason else "grasp_response_missing_reason"
+                self.get_logger().info(f"Grasp surface unavailable: {reason}")
+                return None
+            transform = self.tf_buffer.lookup_transform(
+                "map", candidate["frame_id"], Time.from_msg(request.image_header.stamp))
+            origin = PointStamped(header=request.image_header, point=response.grasp_point_camera)
+            endpoint = PointStamped(header=request.image_header)
+            endpoint.point.x = origin.point.x + response.grasp_axis_camera.x * .05
+            endpoint.point.y = origin.point.y + response.grasp_axis_camera.y * .05
+            endpoint.point.z = origin.point.z + response.grasp_axis_camera.z * .05
+            position = do_transform_point(origin, transform).point
+            end = do_transform_point(endpoint, transform).point
+            angle = math.atan2(end.y - position.y, end.x - position.x)
+            values = (position.x, position.y, position.z, angle, response.grasp_width_m)
+            if not all(math.isfinite(value) for value in values):
+                self.get_logger().info("Grasp surface unavailable: grasp_geometry_nonfinite")
+                return None
+            if math.hypot(end.x - position.x, end.y - position.y) < .025:
+                self.get_logger().info("Grasp surface unavailable: grasp_axis_horizontal_short")
+                return None
+            shift = math.dist((position.x, position.y), (track["x"], track["y"]))
+            if shift > .06:
+                self.get_logger().info(f"Grasp surface unavailable: grasp_point_shift_m={shift:.3f} limit=0.060")
+                return None
+            if not 0 <= position.z <= .09:
+                self.get_logger().info(f"Grasp surface unavailable: grasp_height_m={position.z:.3f} limit=0-0.090")
+                return None
+            return {"x": position.x, "y": position.y, "z": position.z}, angle, response.grasp_width_m
+        except Exception as error:
+            self.get_logger().warning(f"Grasp point unavailable: {tf_error_kst(error)}")
+            return None
 
     def on_tracks(self, message: TrashTrackArray) -> None:
 
@@ -134,7 +261,11 @@ class RobotInputs(Node):
             )
 
         except TransformException as error:
-            self.get_logger().warning(f"Track TF odom->map unavailable: {error}", throttle_duration_sec=5.0)
+            now = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+            self.get_logger().warning(
+                f"{now} KST Track TF odom->map unavailable: {tf_error_kst(error)}",
+                throttle_duration_sec=5.0,
+            )
             self.clear_tracks()
             return
 
@@ -287,6 +418,20 @@ class RobotInputs(Node):
             and time.monotonic() - self.battery_received_at <= self.MAX_AGE_SEC
             and 0 < self.battery_voltage <= 100
         )
+
+    def motion_ready(self) -> bool:
+        return self.motion_block_reason() is None
+
+    def motion_block_reason(self) -> str | None:
+        if not self.ready():
+            return "pose_or_battery_unavailable"
+        if self.battery_voltage < self.MIN_MOTION_VOLTAGE:
+            return "low_battery"
+        if time.monotonic() - self.lidar_received_at > 3.0:
+            return "lidar_heartbeat_missing"
+        if not self.lidar_healthy:
+            return "lidar_unhealthy"
+        return None
 
     # ----------------------------------------
     # Utility methods

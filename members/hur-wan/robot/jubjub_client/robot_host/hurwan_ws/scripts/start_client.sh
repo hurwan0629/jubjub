@@ -11,6 +11,7 @@ source "$HOME/.config/jubjub/robot.env"
 : "${ROBOT_TOKEN:?ROBOT_TOKEN is missing}"
 
 # ROS2 Workspace
+source "$HOME/ros2_ws/install/setup.bash"
 source "$HOME/jubjub_client/install/setup.bash"
 
 # Launch

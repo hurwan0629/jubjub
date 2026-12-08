@@ -1,0 +1,172 @@
+import asyncio
+import json
+import unittest
+
+from jubjub_robot.jubjub_manager import JubjubManager, RobotState
+from jubjub_robot.robot_types import NavigationResult
+from jubjub_robot.server_adapter import ServerAdapter
+
+
+class TestEventRetry(unittest.IsolatedAsyncioTestCase):
+    async def test_event_waits_for_connection_and_reuses_message_id(self):
+        adapter = ServerAdapter("ws://unused", 1, "test-token")
+        sent = []
+
+        class Socket:
+            async def send(self, raw):
+                sent.append(json.loads(raw))
+                if len(sent) == 1:
+                    raise ConnectionError("lost ACK")
+                adapter.pending_events[sent[-1]["message_id"]].set_result({"result": "ok"})
+
+        task = asyncio.create_task(adapter.send_event("point_arrived", {
+            "patrol_id": 1, "seq": 1, "result": "arrived",
+        }))
+        await asyncio.sleep(0)
+        self.assertFalse(task.done())
+        self.assertEqual(len(adapter.unacknowledged_events), 1)
+        adapter.websocket = Socket()
+        adapter.connected.set()
+        await asyncio.wait_for(task, 3)
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]["message_id"], sent[1]["message_id"])
+        self.assertEqual(len(adapter.unacknowledged_events), 0)
+
+
+class TestReturnHome(unittest.IsolatedAsyncioTestCase):
+    async def test_canceled_return_clears_task_only_after_server_ack(self):
+        acknowledged = asyncio.Event()
+        sent = []
+
+        class Adapter:
+            async def send_event(self, kind, data):
+                sent.append((kind, data))
+                await acknowledged.wait()
+
+        class Navigator:
+            moving = False
+
+            def ready(self):
+                return True
+
+            async def go_to(self, _x, _y):
+                return NavigationResult.CANCELED
+
+        class Inputs:
+            position = {"x": 1.9, "y": 0.0, "yaw": 0.0}
+
+            def motion_ready(self):
+                return True
+
+        manager = JubjubManager(Adapter(), navigator=Navigator(), inputs=Inputs())
+        manager.patrol_id = 55
+        manager.home = {"x": 0.0, "y": 0.0}
+        task = asyncio.create_task(manager.return_home("stopped"))
+        await asyncio.sleep(0)
+        self.assertEqual(manager.patrol_id, 55)
+        self.assertEqual(sent[0][0], "error")
+        self.assertEqual(sent[0][1]["action"], "stopped")
+        acknowledged.set()
+        await task
+        self.assertEqual(manager.state, RobotState.ERROR)
+        self.assertIsNone(manager.patrol_id)
+        self.assertIsNone(manager.home)
+
+    def test_finished_task_reconciles_only_when_stopped_in_error(self):
+        class Navigator:
+            moving = True
+
+        nav = Navigator()
+        manager = JubjubManager(object(), navigator=nav)
+        manager.state = RobotState.ERROR
+        manager.patrol_id = 55
+        self.assertFalse(manager.reconcile_finished_patrol())
+        self.assertEqual(manager.patrol_id, 55)
+        nav.moving = False
+        self.assertTrue(manager.reconcile_finished_patrol())
+        self.assertEqual(manager.state, RobotState.ERROR)
+        self.assertIsNone(manager.patrol_id)
+
+    async def test_two_skipped_points_return_home(self):
+        class Adapter:
+            def __init__(self):
+                self.events = []
+
+            async def send_event(self, kind, data):
+                self.events.append((kind, data))
+
+        class Navigator:
+            def __init__(self):
+                self.goals = []
+
+            def ready(self):
+                return True
+
+            async def go_to(self, x, y):
+                self.goals.append((x, y))
+                return NavigationResult.SUCCEEDED if (x, y) == (0, 0) else NavigationResult.FAILED
+
+        class Inputs:
+            position = {"x": 0.0, "y": 0.0, "yaw": 0.0}
+
+            def ready(self):
+                return True
+
+            def motion_ready(self):
+                return True
+
+        adapter = Adapter()
+        navigator = Navigator()
+        manager = JubjubManager(adapter, navigator=navigator, inputs=Inputs())
+        accepted, _ = await manager.accept_start({
+            "patrol_id": 7, "home": {"x": 0, "y": 0},
+            "points": [{"seq": 1, "x": 1, "y": 1}, {"seq": 2, "x": 2, "y": 2}],
+        })
+        self.assertTrue(accepted)
+        await manager.run_patrol()
+        self.assertEqual(navigator.goals[-1], (0, 0))
+        self.assertEqual([kind for kind, _ in adapter.events],
+                         ["point_arrived", "point_arrived", "error", "patrol_end"])
+        self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 7, "result": "aborted"}))
+        self.assertEqual(manager.state, RobotState.IDLE)
+
+    async def test_offline_point_report_does_not_delay_home_goal(self):
+        point_ack = asyncio.Event()
+
+        class Adapter:
+            async def send_event(self, kind, _data):
+                if kind == "point_arrived":
+                    await point_ack.wait()
+
+        class Navigator:
+            def __init__(self):
+                self.goals = []
+
+            def ready(self):
+                return True
+
+            async def go_to(self, x, y):
+                self.goals.append((x, y))
+                return NavigationResult.SUCCEEDED
+
+        class Inputs:
+            def ready(self):
+                return True
+
+            def motion_ready(self):
+                return True
+
+        navigator = Navigator()
+        manager = JubjubManager(Adapter(), navigator=navigator, inputs=Inputs())
+        await manager.accept_start({
+            "patrol_id": 8, "home": {"x": 0, "y": 0},
+            "points": [{"seq": 1, "x": 1, "y": 1}],
+        })
+        task = asyncio.create_task(manager.run_patrol())
+        await asyncio.sleep(0.1)
+        self.assertEqual(navigator.goals, [(1, 1), (0, 0)])
+        self.assertEqual(manager.state, RobotState.RETURNING)
+        self.assertFalse(task.done())
+        point_ack.set()
+        await asyncio.wait_for(task, 1)
+        self.assertEqual(manager.state, RobotState.IDLE)

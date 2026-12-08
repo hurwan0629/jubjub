@@ -4,11 +4,12 @@ import asyncio
 import base64
 import logging
 import math
+import os
 import time
 from enum import Enum
 from uuid import uuid4
 
-from .robot_types import EndResult, JsonObject, MapTrack, NavigationResult, Pose, XY, Waypoint
+from .robot_types import EndResult, ImageCandidate, JsonObject, MapTrack, NavigationResult, Pose, XY, Waypoint
 from .robot_ports import InputsPort, NavigatorPort, PickPort
 from .server_adapter import ServerAdapter
 
@@ -53,15 +54,19 @@ class JubjubManager:
         self.home: XY | None = None
         self.points: list[Waypoint] = []
         self.latest_tracks: list[MapTrack] = []
+        self.latest_candidates: list[ImageCandidate] = []
+        self.stable_candidates: list[ImageCandidate] = []
+        self.candidate_revision = 0
         self.stop_event = asyncio.Event()
         self.shutdown_requested = False
-        self.tracks_updated = asyncio.Event()
-        self.patrol_failed = asyncio.Event()
+        self.perception_updated = asyncio.Event()
         self.patrol_task: asyncio.Task[None] | None = None
+        self.event_tail: asyncio.Task[None] | None = None
         self.handled_tracks: set[int] = set()
         self.active_track_id: int | None = None
         # Provisional collection policy; physical picking stays disabled until verified.
         self.max_target_distance_m = 1.0
+        self.pick_distance_m = 0.30
         self.max_detour_m = 2.0
         self.detour_used_m = 0.0
         self.max_collection_attempts = 3
@@ -82,22 +87,84 @@ class JubjubManager:
     def update_tracks(self, tracks: list[MapTrack]) -> None:
         """Remember the latest map-frame tracks from hurwan_robot_interfaces."""
         self.latest_tracks = tracks
-        self.tracks_updated.set()
+        self.perception_updated.set()
+
+    def update_candidates(self, candidates: list[ImageCandidate]) -> None:
+        previous = self.latest_candidates
+        self.stable_candidates = [c for c in candidates if any(
+            p["class_id"] == c["class_id"] and self._box_overlap(p["bbox"], c["bbox"]) >= .5
+            for p in previous)]
+        self.latest_candidates = candidates
+        self.candidate_revision += 1
+        self.perception_updated.set()
+
+    @staticmethod
+    def _box_overlap(a: list[int], b: list[int]) -> float:
+        width = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+        height = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        intersection = width * height
+        area_a = max(0, a[2] - a[0]) * max(0, a[3] - a[1])
+        area_b = max(0, b[2] - b[0]) * max(0, b[3] - b[1])
+        return intersection / max(1, area_a + area_b - intersection)
+
+    def queue_event(self, kind: str, data: JsonObject) -> None:
+        """Report waypoint results in order without blocking the next safe movement."""
+        previous = self.event_tail
+
+        async def deliver() -> None:
+            if previous is not None:
+                await previous
+            await self.adapter.send_event(kind, data)
+
+        self.event_tail = asyncio.create_task(deliver(), name=f"event:{kind}")
+
+    def queue_error(self, code: str, detail: str) -> None:
+        pose = self.inputs.position if self.inputs is not None else None
+        if pose is None:
+            logger.error("Cannot report %s without a measured map pose", code)
+            return
+        self.queue_event("error", {
+            "code": code, "patrol_id": self.patrol_id, "action": "returning",
+            "position": {"x": pose["x"], "y": pose["y"]}, "detail": detail,
+        })
 
     def status_data(self, position: Pose, battery_voltage: float) -> JsonObject:
         """Build server status from a measured map pose and battery voltage."""
-        return {
+        data = {
             "state": to_server_state(self.state),
             "patrol_id": self.patrol_id,
             "position": position,
             "battery_voltage": battery_voltage,
         }
+        # The current server rejects extra fields. Enable only after its schema accepts servo_ready.
+        if os.environ.get("ROBOT_STATUS_SERVO_READY") == "1":
+            data["servo_ready"] = bool(self.pick_executor and self.pick_executor.ready())
+        return data
+
+    def reconcile_finished_patrol(self) -> bool:
+        """Accept the server's terminal task only after local motion has stopped."""
+        if (self.state != RobotState.ERROR or self.patrol_id is None
+            or (self.navigator is not None and self.navigator.moving)):
+            return False
+        logger.warning("Server already finished failed patrol_id=%s", self.patrol_id)
+        self._clear_patrol(RobotState.ERROR)
+        return True
+
+    def _clear_patrol(self, state: RobotState) -> None:
+        self.state = state
+        self.patrol_id = None
+        self.home = None
+        self.points = []
+        self.active_track_id = None
 
     async def command_loop(self) -> None:
         """Wait on the adapter queue while navigation runs in another task."""
         while True:
             command = await self.adapter.server_commands.get()
-            await self.handle_command(command)
+            try:
+                await self.handle_command(command)
+            except Exception:
+                logger.exception("Command failed; continuing to receive commands")
 
     async def handle_command(self, command: JsonObject) -> None:
         """Dispatch one complete server message and ACK its message_id."""
@@ -107,19 +174,26 @@ class JubjubManager:
             accepted, reason = await self.accept_stop(command["data"])
         else:
             accepted, reason = False, "unsupported_command"
-        await self.adapter.send_command_ack(command["message_id"], accepted, reason)
+        try:
+            await self.adapter.send_command_ack(command["message_id"], accepted, reason)
+        except Exception:
+            if accepted and command["type"] == "patrol_start":
+                # No motion begins until the server command ACK has been sent.
+                self.state = RobotState.IDLE
+                self.patrol_id = None
+                self.home = None
+                self.points = []
+            raise
         logger.info("command_processed type=%s message_id=%s accepted=%s reason=%s", command["type"], command["message_id"], accepted, reason)
         if accepted and command["type"] == "patrol_start":
             self.patrol_task = asyncio.create_task(self.run_patrol(), name=f"patrol:{self.patrol_id}")
             self.patrol_task.add_done_callback(self._patrol_done)
 
     def _patrol_done(self, task: asyncio.Task[None]) -> None:
-        if not task.cancelled() and task.exception() is not None:
-            self.patrol_failed.set()
-
-    async def watch_patrol_failure(self) -> None:
-        await self.patrol_failed.wait()
-        raise RuntimeError("Patrol task failed; shutting down client")
+        if not task.cancelled() and (error := task.exception()) is not None:
+            logger.error("Patrol task failed; client remains running",
+                         exc_info=(type(error), error, error.__traceback__))
+            self.state = RobotState.ERROR
 
     async def accept_start(self, data: JsonObject) -> tuple[bool, str | None]:
         """Validate a new patrol and save its home and ordered route."""
@@ -129,8 +203,8 @@ class JubjubManager:
             return False, "already_working"
         if self.navigator is None or not self.navigator.ready():
             return False, "navigation_not_ready"
-        if self.inputs is None or not self.inputs.ready():
-            return False, "map_pose_or_battery_not_ready"
+        if self.inputs is None or not self.inputs.motion_ready():
+            return False, "map_pose_lidar_or_battery_not_ready"
         try:
             patrol_id = data["patrol_id"]
             home = data["home"]
@@ -185,12 +259,13 @@ class JubjubManager:
                 if self.stop_requested:
                     break
                 if result == NavigationResult.CANCELED:
-                    self.state = RobotState.ERROR
-                    await self._report_error("device_failure", "Unexpected navigation cancellation", action="stopped")
+                    logger.error("Unexpected navigation cancellation; returning home")
+                    self.queue_error("device_failure", "Unexpected navigation cancellation")
+                    await self.return_home("aborted")
                     return
                 if result == NavigationResult.SUCCEEDED:
                     skipped = 0
-                    await self.adapter.send_event(
+                    self.queue_event(
                         "point_arrived",
                         {
                             "patrol_id": self.patrol_id,
@@ -201,7 +276,7 @@ class JubjubManager:
                     # Collection is coordinated inside _visit_point().
                 else:
                     skipped += 1
-                    await self.adapter.send_event(
+                    self.queue_event(
                         "point_arrived",
                         {
                             "patrol_id": self.patrol_id,
@@ -211,17 +286,22 @@ class JubjubManager:
                         },
                     )
                     if skipped >= 2:
-                        await self._report_error(
-                            "path_blocked", "Two consecutive points were skipped"
-                        )
+                        logger.error("Two consecutive points were skipped; returning home")
+                        self.queue_error("path_blocked", "Two consecutive points were skipped")
                         await self.return_home("aborted")
                         return
             if not self.shutdown_requested:
                 await self.return_home("stopped" if self.stop_requested else "completed")
         except Exception:
-            self.state = RobotState.ERROR
             logger.exception("Patrol failed")
-            raise
+            if (not self.shutdown_requested and self.state in (RobotState.PATROLLING, RobotState.PICKING)
+                and self.home is not None and self.navigator.ready()):
+                try:
+                    await self.return_home("aborted")
+                    return
+                except Exception:
+                    logger.exception("Fallback return failed")
+            self.state = RobotState.ERROR
 
     async def return_home(self, end_result: EndResult) -> None:
         """Navigate to the server's home point and report the final result."""
@@ -234,28 +314,36 @@ class JubjubManager:
         for _ in range(2):
             if self.shutdown_requested:
                 return
+            for _ in range(60):
+                if self.inputs is not None and self.inputs.motion_ready() and self.navigator.ready():
+                    break
+                await asyncio.sleep(0.5)
+            else:
+                logger.error("Return blocked: map pose, lidar, battery or Nav2 unavailable")
+                await self._finish_return_failure("Map pose, lidar, battery or Nav2 unavailable")
+                return
             result = await self.navigator.go_to(self.home["x"], self.home["y"])
             if self.shutdown_requested:
                 return
             if result == NavigationResult.CANCELED:
-                self.state = RobotState.ERROR
-                await self._report_error("return_failed", "Home navigation canceled", action="stopped")
+                await self._finish_return_failure("Home navigation canceled")
                 return
             if result == NavigationResult.SUCCEEDED:
+                if self.event_tail is not None:
+                    await self.event_tail
                 await self.adapter.send_event(
                     "patrol_end", {"patrol_id": self.patrol_id, "result": end_result}
                 )
-                self.state = RobotState.IDLE
-                self.patrol_id = None
-                self.home = None
-                self.points = []
-                self.active_track_id = None
+                self.event_tail = None
+                self._clear_patrol(RobotState.IDLE)
                 logger.info("Patrol ended: %s", end_result)
                 return
-        await self._report_error(
-            "return_failed", "Navigation to home failed twice", action="stopped"
-        )
+        await self._finish_return_failure("Navigation to home failed twice")
+
+    async def _finish_return_failure(self, detail: str) -> None:
         self.state = RobotState.ERROR
+        await self._report_error("return_failed", detail, action="stopped")
+        self._clear_patrol(RobotState.ERROR)
 
     async def _visit_point(self, point: Waypoint) -> NavigationResult:
         """Visit one waypoint, resuming the same waypoint after a collection."""
@@ -265,7 +353,7 @@ class JubjubManager:
                 return result
             if target is None and result == NavigationResult.SUCCEEDED:
                 # A new observation may have arrived at the same time as the goal result.
-                target = self._select_target(point)
+                target = self._select_target(point) or self._select_image_candidate()
             if target is None:
                 return result
             await self._approach_and_pick(target, point)
@@ -285,7 +373,7 @@ class JubjubManager:
 
     async def _move_until_target(
         self, point: Waypoint, *, allow_collection: bool = True
-    ) -> tuple[NavigationResult, MapTrack | None]:
+    ) -> tuple[NavigationResult, MapTrack | ImageCandidate | None]:
         """Own one movement and wait for observation, stop, or movement completion."""
         if self.navigator is None:
             raise RuntimeError("Navigator not configured")
@@ -299,7 +387,7 @@ class JubjubManager:
         try:
             while True:
                 tracks_task = (
-                    asyncio.create_task(self.tracks_updated.wait(), name="tracks_wait")
+                    asyncio.create_task(self.perception_updated.wait(), name="perception_wait")
                     if allow_collection else None
                 )
                 try:
@@ -311,8 +399,8 @@ class JubjubManager:
                         return await self._cancel_move(move_task, "patrol_stop"), None
                     if move_task in done:
                         return move_task.result(), None
-                    self.tracks_updated.clear()
-                    target = self._select_target(point)
+                    self.perception_updated.clear()
+                    target = self._select_target(point) or self._select_image_candidate()
                     if target is None:
                         continue
                     result = await self._cancel_move(move_task, "collection")
@@ -348,8 +436,11 @@ class JubjubManager:
         """Select only a fresh, unhandled candidate within the provisional budget."""
         inputs = self.inputs
         if (self.stop_requested or self.pick_executor is None
-            or not self.pick_executor.ready() or inputs is None
-            or not inputs.ready() or inputs.position is None or inputs.jpeg is None
+            or not self.pick_executor.ready()
+            or inputs is None
+            or not inputs.ready()
+            or inputs.position is None
+            or inputs.jpeg is None
             or time.monotonic() - inputs.jpeg_received_at > 5
             or time.monotonic() - inputs.tracks_received_at > 5
             or self.collection_attempts >= self.max_collection_attempts):
@@ -374,7 +465,51 @@ class JubjubManager:
                     self.patrol_id, point["seq"], track["track_id"], distance, cost)
         return track
 
-    async def _approach_and_pick(self, target: MapTrack, point: Waypoint) -> None:
+    def _select_image_candidate(self) -> ImageCandidate | None:
+        inputs = self.inputs
+        if (self.stop_requested or inputs is None or not inputs.ready()
+            or self.pick_executor is None or not self.pick_executor.ready()
+            or self.collection_attempts >= self.max_collection_attempts):
+            return None
+        candidates = [c for c in self.stable_candidates
+                      if not c["has_depth"] and c["confidence"] >= .6
+                      and c["class_name"] in ("plastic", "can", "glass", "general")
+                      and inputs.is_track_fresh(c["stamp"])]
+        # A 2D box has no distance; pause only for an unambiguous candidate.
+        return candidates[0] if len(candidates) == 1 else None
+
+    async def _wait_image_candidate(self, class_id: int, after: tuple[int, int]) -> ImageCandidate | None:
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline and not self.stop_requested:
+            inputs = self.inputs
+            if inputs is not None and inputs.ready():
+                matches = [c for c in self.latest_candidates
+                           if c["class_id"] == class_id and c["confidence"] >= .5
+                           and (c["stamp"]["sec"], c["stamp"]["nanosec"]) > after
+                           and inputs.is_track_fresh(c["stamp"])]
+                if len(matches) == 1:
+                    return matches[0]
+            await asyncio.sleep(.05)
+        return None
+
+    async def refine_target(self, track: MapTrack) -> MapTrack | None:
+        """Use sensor depth above 65%, otherwise request one same-frame model fit."""
+        inputs = self.inputs
+        if inputs is None or not inputs.is_track_fresh(track["last_seen"]):
+            return None
+        if track["depth_sample_ratio"] >= .65:
+            return track
+        candidate = inputs.candidate_for_track(track)
+        refined = await inputs.refine_candidate(candidate) if candidate is not None else None
+        if refined is None or math.dist((track["x"], track["y"]),
+                                        (refined["x"], refined["y"])) > .15:
+            return None
+        logger.info("depth_refined track_id=%s ratio=%.2f sensor=%.3f corrected=%.3f",
+                    track["track_id"], track["depth_sample_ratio"], track["depth_m"], refined["depth_m"])
+        return {**track, "x": refined["x"], "y": refined["y"], "z": refined["z"],
+                "depth_m": refined["depth_m"]}
+
+    async def _approach_and_pick(self, target: MapTrack | ImageCandidate, point: Waypoint) -> None:
         """Revalidate the target, approach provisionally, and reuse the pick workflow.
 
         Physical picking is disabled until approach clearance and actuator contracts
@@ -384,16 +519,35 @@ class JubjubManager:
         if (self.stop_requested or inputs is None or self.pick_executor is None
             or not self.pick_executor.ready() or not inputs.ready() or inputs.position is None):
             return
-        track_id = target["track_id"]
-        current = next((t for t in self.latest_tracks if t["track_id"] == track_id), None)
+        image_candidate = "stamp" in target
+        if image_candidate:
+            self.collection_attempts += 1
+            stamp = (target["stamp"]["sec"], target["stamp"]["nanosec"])
+            candidate = await self._wait_image_candidate(target["class_id"], stamp)
+            current = await inputs.refine_candidate(candidate) if candidate is not None else None
+            if current is None:
+                logger.info("image_candidate_refinement_failed")
+                return
+        else:
+            current = next((t for t in self.latest_tracks if t["track_id"] == target["track_id"]), None)
+        track_id = current["track_id"] if current is not None else target["track_id"]
         self.handled_tracks.add(track_id)
-        self.collection_attempts += 1
+        if not image_candidate:
+            self.collection_attempts += 1
         if (current is None or not current["observed"]
             or not inputs.is_track_fresh(current["last_seen"])
-            or current["material"] != target["material"]
+            or current["material"] != (target["class_name"] if image_candidate else target["material"])
             or not 0.5 <= current["confidence"] <= 1.0
             or not all(math.isfinite(current[k]) for k in ("x", "y", "z"))):
             logger.info("target_lost track_id=%s", track_id)
+            return
+        if not image_candidate:
+            current = await self.refine_target(current)
+            if current is None:
+                logger.info("target_depth_refinement_failed track_id=%s", track_id)
+                return
+        if (self.stop_requested or not inputs.motion_ready() or inputs.position is None
+            or not inputs.is_track_fresh(current["last_seen"])):
             return
         pose = inputs.position
         cost = self._collection_cost(current, point, pose)
@@ -403,7 +557,7 @@ class JubjubManager:
         self.detour_used_m += cost
         self.active_track_id = track_id
         try:
-            if distance > 0.25:
+            if distance > self.pick_distance_m:
                 # Provisional stand-off only; validate footprint and arm reach before enabling pick.
                 scale = (distance - 0.20) / distance
                 approach: Waypoint = {
@@ -419,11 +573,21 @@ class JubjubManager:
                 if result != NavigationResult.SUCCEEDED or self.stop_requested:
                     logger.warning("approach_ended track_id=%s result=%s", track_id, result.value)
                     return
-            confirmed = await self._confirm_track(current)
+            if image_candidate:
+                after = (current["last_seen"]["sec"], current["last_seen"]["nanosec"])
+                first = await self._wait_image_candidate(current["class_id"], after)
+                after = (first["stamp"]["sec"], first["stamp"]["nanosec"]) if first else after
+                observed = await self._wait_image_candidate(current["class_id"], after) if first else None
+                confirmed = current if observed is not None else None
+            else:
+                observed = None
+                confirmed = await self._confirm_track(current)
+                if confirmed is None:
+                    confirmed = await self._confirm_nearby_track(current)
             if confirmed is None or self.stop_requested:
                 logger.info("target_confirmation_failed track_id=%s", track_id)
                 return
-            await self.handle_detection(confirmed)
+            await self.handle_detection(confirmed, image_candidate=observed)
         finally:
             self.active_track_id = None
 
@@ -455,7 +619,7 @@ class JubjubManager:
                 continue
             if not all(math.isfinite(track[key]) for key in ("x", "y", "z")):
                 continue
-            if math.dist((track["x"], track["y"]), (pose["x"], pose["y"])) > 0.25:
+            if math.dist((track["x"], track["y"]), (pose["x"], pose["y"])) > self.pick_distance_m:
                 continue
             self.active_track_id = track["track_id"]
             try:
@@ -477,7 +641,7 @@ class JubjubManager:
             return None
         seen = (initial["last_seen"]["sec"], initial["last_seen"]["nanosec"])
         count = 0
-        deadline = time.monotonic() + 3.0
+        deadline = time.monotonic() + 6.0
         while time.monotonic() < deadline and not self.stop_requested:
             if self.inputs.ready() and self.inputs.position is not None:
                 pose = self.inputs.position
@@ -490,7 +654,7 @@ class JubjubManager:
                         continue
                     if not all(math.isfinite(track[k]) for k in ("x", "y", "z")):
                         continue
-                    if math.dist((track["x"], track["y"]), (pose["x"], pose["y"])) > 0.25:
+                    if math.dist((track["x"], track["y"]), (pose["x"], pose["y"])) > self.pick_distance_m:
                         continue
                     stamp = (track["last_seen"]["sec"], track["last_seen"]["nanosec"])
                     if stamp > seen:
@@ -499,9 +663,64 @@ class JubjubManager:
                         if count >= 2:
                             return track
             await asyncio.sleep(0.05)
+        logger.info("target_confirmation_timeout track_id=%s observations=%s latest=%s",
+                    initial["track_id"], count,
+                    [(t["track_id"], round(t["confidence"], 2),
+                      round(math.dist((t["x"], t["y"]), (self.inputs.position["x"], self.inputs.position["y"])), 3))
+                     for t in self.latest_tracks[:5]] if self.inputs.position is not None else [])
         return None
 
-    async def handle_detection(self, detection: MapTrack) -> None:
+    async def _confirm_nearby_track(self, initial: MapTrack) -> MapTrack | None:
+        """Find the same floor target after its tracker ID may have changed."""
+        if self.inputs is None:
+            return None
+        seen = (initial["last_seen"]["sec"], initial["last_seen"]["nanosec"])
+        candidate_id = None
+        count = 0
+        deadline = time.monotonic() + 6.0
+        while time.monotonic() < deadline and not self.stop_requested:
+            if self.inputs.ready():
+                matches = [track for track in self.latest_tracks
+                           if track["observed"] and track["material"] == initial["material"]
+                           and track["confidence"] >= .5
+                           and self.inputs.is_track_fresh(track["last_seen"])
+                           and (track["last_seen"]["sec"], track["last_seen"]["nanosec"]) > seen
+                           and all(math.isfinite(track[k]) for k in ("x", "y", "z"))
+                           and 0 <= track["z"] <= .09
+                           and math.dist((track["x"], track["y"]),
+                                         (initial["x"], initial["y"])) <= .12]
+                if len(matches) == 1:
+                    track = matches[0]
+                    stamp = (track["last_seen"]["sec"], track["last_seen"]["nanosec"])
+                    count = count + 1 if track["track_id"] == candidate_id else 1
+                    candidate_id, seen = track["track_id"], stamp
+                    if count >= 2:
+                        return track
+                elif len(matches) > 1:
+                    count = 0
+                else:
+                    candidates = [candidate for candidate in self.latest_candidates
+                                  if candidate["class_id"] == initial["class_id"]
+                                  and candidate["confidence"] >= .5
+                                  and self.inputs.is_track_fresh(candidate["stamp"])
+                                  and (candidate["stamp"]["sec"], candidate["stamp"]["nanosec"]) > seen]
+                    if len(candidates) == 1:
+                        candidate = candidates[0]
+                        stamp = (candidate["stamp"]["sec"], candidate["stamp"]["nanosec"])
+                        count = count + 1 if candidate_id == "image" else 1
+                        candidate_id, seen = "image", stamp
+                        if count >= 2:
+                            refined = await self.inputs.refine_candidate(candidate)
+                            if (refined is not None and 0 <= refined["z"] <= .09
+                                and math.dist((refined["x"], refined["y"]),
+                                              (initial["x"], initial["y"])) <= .12):
+                                return refined
+                            count = 0
+            await asyncio.sleep(.05)
+        return None
+
+    async def handle_detection(self, detection: MapTrack,
+                               image_candidate: ImageCandidate | None = None) -> None:
         """Store a detection before asking the pick action to collect it."""
         if self.inputs is None or self.pick_executor is None or self.inputs.jpeg is None:
             return
@@ -522,8 +741,20 @@ class JubjubManager:
         logger.info("pick_started patrol_id=%s track_id=%s detection_id=%s", self.patrol_id, detection["track_id"], detection_id)
         try:
             # Re-check after the network ACK, which may have taken seconds.
-            current = next((track for track in self.latest_tracks
+            if image_candidate is not None:
+                after = (image_candidate["stamp"]["sec"], image_candidate["stamp"]["nanosec"])
+                fresh = await self._wait_image_candidate(image_candidate["class_id"], after)
+                current = await self.inputs.refine_candidate(fresh) if fresh is not None else None
+                if (current is not None and math.dist(
+                    (current["x"], current["y"]), (detection["x"], detection["y"])) > .15):
+                    current = None
+            else:
+                raw = next((track for track in self.latest_tracks
                             if track["track_id"] == detection["track_id"]), None)
+                if (raw is None or not raw["observed"]
+                    or not self.inputs.is_track_fresh(raw["last_seen"])):
+                    raw = await self._confirm_nearby_track(detection)
+                current = await self.refine_target(raw) if raw is not None else None
             if (self.stop_requested or current is None or not current["observed"]
                 or not self.inputs.is_track_fresh(current["last_seen"])
                 or not self.inputs.ready() or self.inputs.position is None
@@ -532,10 +763,47 @@ class JubjubManager:
                 or not 0.5 <= current["confidence"] <= 1.0
                 or not all(math.isfinite(current[k]) for k in ("x", "y", "z"))
                 or math.dist((current["x"], current["y"]),
-                             (self.inputs.position["x"], self.inputs.position["y"])) > 0.25):
+                             (self.inputs.position["x"], self.inputs.position["y"])) > self.pick_distance_m):
                 success, reason = False, "target_not_ready"
             else:
-                success, reason = await self.pick_executor.pick(current)
+                grasp = await self.inputs.grasp_point(current)
+                pick_target = current
+                axis_angle = None
+                if grasp is not None:
+                    position, axis_angle, width = grasp
+                    pick_target = {**current, **position}
+                    logger.info("grasp_surface track_id=%s point=(%.3f,%.3f,%.3f) width_m=%.3f axis_map_deg=%.1f",
+                                current["track_id"], position["x"], position["y"], position["z"],
+                                width, math.degrees(axis_angle) % 180)
+                else:
+                    logger.info("grasp_surface_fallback track_id=%s target=track_center servo5=ik_default",
+                                current["track_id"])
+                success, reason = await self.pick_executor.pick(pick_target, grasp_axis_map=axis_angle)
+                if success:
+                    revision = self.candidate_revision
+                    absent = 0
+                    seen_frames = 0
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline and not self.stop_requested:
+                        if self.candidate_revision != revision:
+                            revision = self.candidate_revision
+                            seen_frames += 1
+                            present = any(
+                                c["class_id"] == current["class_id"] and c["confidence"] >= .5
+                                and self._box_overlap(c["bbox"], current["bbox"]) >= .25
+                                for c in self.latest_candidates)
+                            absent = 0 if present else absent + 1
+                            logger.info("pick_visual_check track_id=%s present=%s absent_frames=%s",
+                                        current["track_id"], present, absent)
+                            if absent >= 2:
+                                break
+                        await asyncio.sleep(.05)
+                    if absent < 2:
+                        logger.info("pick_visual_failed track_id=%s status=no_two_absent_frames observed_frames=%s absent_frames=%s grasp_source=%s",
+                                    current["track_id"], seen_frames, absent, "surface" if grasp else "track_center")
+                        success, reason = False, "visual_confirmation_failed"
+                    else:
+                        success, reason = await self.pick_executor.deposit(current["material"])
             result = {
                 "detection_id": detection_id,
                 "patrol_id": self.patrol_id,

@@ -31,6 +31,17 @@ class Stamp(TypedDict):
     nanosec: int
 
 
+class ImageCandidate(TypedDict):
+    stamp: Stamp
+    frame_id: str
+    bbox: list[int]
+    class_id: int
+    class_name: str
+    confidence: float
+    depth_sample_ratio: float
+    has_depth: bool
+
+
 class TrackMetadata(TypedDict):
     track_id: int
     class_id: int

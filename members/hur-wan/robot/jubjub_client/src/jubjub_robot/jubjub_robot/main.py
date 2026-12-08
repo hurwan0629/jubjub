@@ -4,12 +4,13 @@ import argparse
 import asyncio
 import logging
 import os
+import time
 
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .jubjub_manager import JubjubManager
+from .jubjub_manager import JubjubManager, RobotState
 from .server_adapter import ServerAdapter
 
 if TYPE_CHECKING:
@@ -28,8 +29,14 @@ async def spin_ros(node: RobotInputs) -> None:
 
 
 async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: RobotInputs) -> None:
-
+    last_servo_check_at = float("-inf")
     while True:
+        if manager.pick_executor is not None and time.monotonic() - last_servo_check_at >= 5.0:
+            last_servo_check_at = time.monotonic()
+            try:
+                await manager.pick_executor.verify_servos()
+            except Exception:
+                logger.exception("Servo feedback check failed")
 
         if (adapter.ready and inputs.ready()
             and inputs.position is not None and inputs.battery_voltage is not None):
@@ -39,9 +46,26 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
                 inputs.battery_voltage,
             )
 
-            await adapter.send_status(data)
+            try:
+                await adapter.send_status(data)
+            except Exception:
+                logger.exception("Status send failed; waiting for reconnect")
 
         await asyncio.sleep(2.0)
+
+
+async def motion_safety_loop(manager: JubjubManager, navigator, inputs: RobotInputs) -> None:
+    while True:
+        reason = inputs.motion_block_reason() if navigator.moving else None
+        if reason is not None:
+            logger.warning("motion_blocked patrol_id=%s reason=%s", manager.patrol_id, reason)
+            manager.request_stop()
+            try:
+                await navigator.cancel()
+                await asyncio.wait_for(navigator.wait_idle(), timeout=10.0)
+            except Exception:
+                logger.exception("Motion stop unconfirmed after lidar or battery fault")
+        await asyncio.sleep(0.2)
 
 
 async def send_latest_debug_frame(
@@ -103,6 +127,9 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
     )
 
     manager = JubjubManager(adapter)
+    if os.environ.get("ROBOT_RECOVERY_REQUIRED") == "1":
+        manager.state = RobotState.ERROR
+        logger.warning("Recovery required; refusing new patrols until the flag is cleared")
 
     rclpy.init(args=[])
 
@@ -115,9 +142,9 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
         if use_sim_time:
             inputs.set_parameters([Parameter("use_sim_time", value=True)])
         navigator = Navigator(inputs)
-        pick_executor = PickExecutor()
+        pick_executor = PickExecutor(inputs)
         if not pick_executor.ready():
-            logger.warning("Physical pick disabled: actuator contract not verified; patrol only")
+            logger.info("Waiting for initial servo feedback before physical pick")
 
         manager.inputs = inputs
         manager.navigator = navigator
@@ -127,28 +154,23 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
             asyncio.create_task(spin_ros(inputs), name="spin_ros")
         )
 
-        # Wait for basic robot observations
-        for _ in range(200):
-
-            if inputs.ready():
-                break
-
-            await asyncio.sleep(0.05)
-
-        else:
-            raise RuntimeError(
-                "Robot inputs are not ready"
-            )
+        # Keep the process alive while bringup supplies its first observations.
+        while not inputs.ready():
+            if tasks[0].done():
+                tasks[0].result()
+                raise RuntimeError("ROS spin stopped before robot inputs became ready")
+            await asyncio.sleep(0.5)
 
         if inputs.position is None or inputs.battery_voltage is None:
             raise RuntimeError("Robot observations are missing")
 
-        hello_data = manager.status_data(
-            inputs.position,
-            inputs.battery_voltage,
-        )
-
-        hello_data["pending_count"] = 0
+        def hello_data() -> dict:
+            if not inputs.ready() or inputs.position is None or inputs.battery_voltage is None:
+                raise RuntimeError("Robot observations are not ready for hello")
+            return {
+                **manager.status_data(inputs.position, inputs.battery_voltage),
+                "pending_count": len(adapter.unacknowledged_events),
+            }
 
         # Background tasks
         tasks.append(
@@ -162,6 +184,9 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
                 manager.command_loop(), name="command_loop"
             )
         )
+        tasks.append(asyncio.create_task(
+            motion_safety_loop(manager, navigator, inputs), name="motion_safety"
+        ))
 
         if debug:
             tasks.append(
@@ -172,11 +197,9 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
 
         tasks.append(
             asyncio.create_task(
-                adapter.run(hello_data), name="server_adapter"
+                adapter.run(hello_data, manager.reconcile_finished_patrol), name="server_adapter"
             )
         )
-
-        tasks.append(asyncio.create_task(manager.watch_patrol_failure(), name="patrol_supervisor"))
 
         # Detect unexpected task termination
         done, _ = await asyncio.wait(

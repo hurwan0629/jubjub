@@ -5,7 +5,7 @@ import asyncio
 import base64
 import json
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 from .robot_types import DebugFrame, EventKind, JsonObject
 
@@ -19,6 +19,14 @@ EVENT_ACK_TIMEOUT_SECONDS = 10
 logger = logging.getLogger(__name__)
 
 
+class ServerRejected(ValueError):
+    pass
+
+
+class TaskAlreadyFinished(ServerRejected):
+    pass
+
+
 class ServerAdapter:
     """Own one WebSocket connection and translate robot events into server messages."""
 
@@ -30,31 +38,45 @@ class ServerAdapter:
         self.websocket: ClientConnection | None = None
         self.server_commands: asyncio.Queue[JsonObject] = asyncio.Queue()
         self.pending_events: dict[str, asyncio.Future[JsonObject]] = {}
+        self.unacknowledged_events: set[str] = set()
+        self.connected = asyncio.Event()
         self.ready = False
 
-    async def run(self, hello_data: JsonObject) -> None:
-        """Connect, finish hello, then receive commands and event acknowledgements."""
+    async def run(
+        self, hello_data: Callable[[], JsonObject],
+        on_task_finished: Callable[[], bool] | None = None,
+    ) -> None:
+        """Reconnect after transport failures while the robot process stays alive."""
         from websockets.asyncio.client import connect
 
         headers = {
             "X-Robot-Id": str(self.robot_id),
             "Authorization": f"Bearer {self.token}",
         }
-        async with connect(self.server_url, additional_headers=headers) as websocket:
-            self.websocket = websocket
+        while True:
             try:
-                await self.send_hello(hello_data)
-                self.ready = True
-                logger.info("WebSocket hello acknowledged; ready")
-                await self.receive_loop()
+                async with connect(self.server_url, additional_headers=headers) as websocket:
+                    self.websocket = websocket
+                    await self.send_hello(hello_data())
+                    self.ready = True
+                    self.connected.set()
+                    logger.info("WebSocket hello acknowledged; ready")
+                    await self.receive_loop()
+            except TaskAlreadyFinished:
+                if on_task_finished is None or not on_task_finished():
+                    logger.error("Server finished a patrol that may still be moving; keeping local state")
+            except Exception:
+                logger.exception("WebSocket session failed; reconnecting")
             finally:
                 self.ready = False
+                self.connected.clear()
                 self.websocket = None
                 for future in self.pending_events.values():
                     if not future.done():
                         future.set_exception(ConnectionError("WebSocket disconnected"))
                 self.pending_events.clear()
                 logger.info("WebSocket session closed")
+            await asyncio.sleep(3.0)
 
     async def send_hello(self, data: JsonObject) -> None:
         """Send current robot state and wait for the matching server ACK."""
@@ -91,6 +113,8 @@ class ServerAdapter:
                 if len(early_commands) >= 100:
                     raise ValueError("Too many commands before hello ACK")
                 early_commands.append(response)
+            elif response.get("code") == "robot_task_finished":
+                raise TaskAlreadyFinished("Server already finished the local patrol")
             else:
                 raise ValueError(
                     f"Unexpected response to hello: {response.get('code', response.get('type'))}"
@@ -126,11 +150,13 @@ class ServerAdapter:
                 future = self.pending_events.get(request_id)
                 if future is not None and not future.done():
                     future.set_result(data)
-            # ack도 아니고 등록되지 않은 메시지면 오류내기
+            elif "status" in message and "code" in message:
+                error = ServerRejected(f"Server rejected message: {message['code']}")
+                for future in self.pending_events.values():
+                    if not future.done():
+                        future.set_exception(error)
             else:
-                raise ValueError(
-                    f"Unexpected server message: {message.get('code', message.get('type'))}"
-                )
+                logger.warning("Ignoring unexpected server message type=%s", message.get("type"))
 
     async def send_command_ack(
         self, command_id: str, accepted: bool, reason: str | None = None
@@ -157,8 +183,6 @@ class ServerAdapter:
 
     async def send_event(self, kind: EventKind, data: JsonObject) -> None:
         """Send a robot event and wait for the server to store and ACK it."""
-        if not self.ready or self.websocket is None:
-            raise ConnectionError("WebSocket hello is not complete")
         if kind not in (
             "point_arrived",
             "patrol_end",
@@ -174,33 +198,42 @@ class ServerAdapter:
             "occurred_at": datetime.now(timezone.utc).isoformat(),
             "data": data,
         }
-        future: asyncio.Future[JsonObject] = asyncio.get_running_loop().create_future()
-        self.pending_events[message_id] = future
+        encoded = json.dumps(message, allow_nan=False)
+        self.unacknowledged_events.add(message_id)
         logger.info("event_started type=%s message_id=%s patrol_id=%s", kind, message_id, data.get("patrol_id"))
-        response: JsonObject | None = None
         try:
-            for attempt in range(2):
-                if not future.done():
-                    # Retry with the same ID so the server's receipt check deduplicates it.
-                    await self.websocket.send(json.dumps(message))
+            while True:
+                await self.connected.wait()
+                websocket = self.websocket
+                if websocket is None:
+                    continue
+                future: asyncio.Future[JsonObject] = asyncio.get_running_loop().create_future()
+                self.pending_events[message_id] = future
                 try:
-                    response = await asyncio.wait_for(
-                        asyncio.shield(future), EVENT_ACK_TIMEOUT_SECONDS
-                    )
-                    break
-                except asyncio.TimeoutError:  # noqa: UP041 - Ubuntu uses Python 3.10.
-                    logger.warning("event_ack_timeout type=%s message_id=%s attempt=%s", kind, message_id, attempt + 1)
-                    if attempt == 1:
-                        raise
-            if response != {"result": "ok"}:
-                raise ValueError(f"Server rejected {kind}: {response}")
-            logger.info("event_acknowledged type=%s message_id=%s", kind, message_id)
+                    for attempt in range(2):
+                        # Keep the same ID when an ACK is lost; the server deduplicates receipts.
+                        await websocket.send(encoded)
+                        try:
+                            response = await asyncio.wait_for(asyncio.shield(future), EVENT_ACK_TIMEOUT_SECONDS)
+                            if response != {"result": "ok"}:
+                                raise ServerRejected(f"Server rejected {kind}: {response}")
+                            logger.info("event_acknowledged type=%s message_id=%s", kind, message_id)
+                            return
+                        except asyncio.TimeoutError:
+                            logger.warning("event_ack_timeout type=%s message_id=%s attempt=%s", kind, message_id, attempt + 1)
+                except ServerRejected:
+                    raise
+                except Exception:
+                    logger.exception("Event delivery interrupted; retrying type=%s message_id=%s", kind, message_id)
+                finally:
+                    self.pending_events.pop(message_id, None)
+                    if not future.done():
+                        future.cancel()
+                    elif not future.cancelled():
+                        future.exception()
+                await asyncio.sleep(1.0)
         finally:
-            self.pending_events.pop(message_id, None)
-            if not future.done():
-                future.cancel()
-            elif not future.cancelled():
-                future.exception()
+            self.unacknowledged_events.discard(message_id)
 
     async def send_debug_frame(
         self, frame: DebugFrame, active_track_id: int | None = None
