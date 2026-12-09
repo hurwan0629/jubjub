@@ -22,7 +22,7 @@ from statistics import median
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agent import llm, logbook
+from app.agent import llm, logbook, tracing
 from app.agent.stats import HOURS, KST, MATERIALS, NEAR_POINT_METERS, PATROL_RESULTS, day_range_kst, utc
 from app.core.config import get_settings
 from app.models import (
@@ -646,7 +646,9 @@ def _call_tool(db: Session, robot: Robot, run: AgentRun, name: str, arguments: s
     elif name not in STEP_TYPES:
         result = {"error": f"없는 도구예요. 쓸 수 있는 도구: {', '.join(STEP_TYPES)}"}
     else:
-        result = _run_tool(db, robot, run, name, args, today)
+        with tracing.tool_span(name, args) as span:
+            result = _run_tool(db, robot, run, name, args, today)
+            span.update(output=result)
 
     why = args.pop("why", None)
     logbook.add_step(
@@ -773,25 +775,26 @@ def run_advisor(
     """
     if run is None:
         run = logbook.start_run(db, kind="advisor", trigger=trigger, park_id=robot.park_id, robot_id=robot.id)
-    try:
-        basics = collect_basics(db, robot, today=today)
-        logbook.add_step(
-            db,
-            run,
-            step_type="collect",
-            title=f"최근 {basics['period_days']}일 기록을 모았어요",
-            input={"days": basics["period_days"]},
-            output=_basics_summary(basics),
-        )
-        ended, summary = _agent_loop(db, robot, run, basics, today)
-    except Exception:
-        logbook.fail_run(db, run, "운영 개선 제안을 만들다 실패했어요")
-        raise
+    with tracing.trace_run(db, run):
+        try:
+            basics = collect_basics(db, robot, today=today)
+            logbook.add_step(
+                db,
+                run,
+                step_type="collect",
+                title=f"최근 {basics['period_days']}일 기록을 모았어요",
+                input={"days": basics["period_days"]},
+                output=_basics_summary(basics),
+            )
+            ended, summary = _agent_loop(db, robot, run, basics, today)
+        except Exception:
+            logbook.fail_run(db, run, "운영 개선 제안을 만들다 실패했어요")
+            raise
 
-    if ended:
-        logbook.finish_run(db, run, summary)
-    else:
-        logbook.fail_run(db, run, summary)
+        if ended:
+            logbook.finish_run(db, run, summary)
+        else:
+            logbook.fail_run(db, run, summary)
     return run
 
 

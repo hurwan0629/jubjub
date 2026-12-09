@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from app.agent import daily_report, logbook
+from app.agent import daily_report, logbook, tracing
 from app.agent.stats import KST, collect_report
 from app.core.errors import AppError
 from app.models import DailyReport, Notification, Park, User
@@ -64,71 +64,71 @@ def make_report(
     stats = stats if stats is not None else collect_report(db, park_id, day)
     saved = _saved(db, park_id, day)
     run = logbook.start_run(db, kind="daily_report", trigger=trigger, park_id=park_id)
-
-    try:
-        # agent step : 기록 수집
-        logbook.add_step(
-            db,
-            run,
-            step_type="collect",
-            title=f"{day} 기록을 모았어요",
-            output={
-                "pickups": stats["pickups"],
-                "failed": stats["failed"],
-                "patrols": stats["patrols"],
-                "errors": len(stats["errors"]),
-            },
-        )
-
-        # 요약 문장
-        text = daily_report.llm_report_text(stats)
-        if text is not None:
-            summary, check_points, source = text.summary, text.check_points, "llm"
-        else:
-            summary, check_points, source = daily_report.template_summary(stats), [], "template"
-
-        # agent step : 요약 문장
-        logbook.add_step(
-            db,
-            run,
-            step_type="report",
-            title="GPT로 요약 문장을 만들었어요" if source == "llm" else "템플릿으로 요약 문장을 만들었어요",
-            output={"source": source, "check_points": len(check_points)},
-        )
-
-        if saved is None:
-            db.add(
-                DailyReport(
-                    park_id=park_id,
-                    report_date=day,
-                    metrics=stats,
-                    summary=summary,
-                    source=source,
-                    check_points=check_points,
-                    run_id=run.id,
-                )
+    with tracing.trace_run(db, run):
+        try:
+            # agent step : 기록 수집
+            logbook.add_step(
+                db,
+                run,
+                step_type="collect",
+                title=f"{day} 기록을 모았어요",
+                output={
+                    "pickups": stats["pickups"],
+                    "failed": stats["failed"],
+                    "patrols": stats["patrols"],
+                    "errors": len(stats["errors"]),
+                },
             )
-        else:
-            saved.metrics = stats
-            saved.summary = summary
-            saved.source = source
-            saved.check_points = check_points
-            saved.run_id = run.id
 
-        if notify:
-            _notify(db, park_id, day, summary)
+            # 요약 문장
+            text = daily_report.llm_report_text(stats)
+            if text is not None:
+                summary, check_points, source = text.summary, text.check_points, "llm"
+            else:
+                summary, check_points, source = daily_report.template_summary(stats), [], "template"
 
-        logbook.finish_run(db, run, f"{day} 일일 보고를 만들었어요")
+            # agent step : 요약 문장
+            logbook.add_step(
+                db,
+                run,
+                step_type="report",
+                title="GPT로 요약 문장을 만들었어요" if source == "llm" else "템플릿으로 요약 문장을 만들었어요",
+                output={"source": source, "check_points": len(check_points)},
+            )
 
-    except SQLAlchemyError as exc:
-        db.rollback()
-        logbook.fail_run(db, run, "보고서를 저장하지 못했어요")
-        raise AppError(
-            503, "보고서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요", code="report_unavailable"
-        ) from exc
-    except Exception:
-        logbook.fail_run(db, run, "일일 보고를 만들다 실패했어요")
-        raise
+            if saved is None:
+                db.add(
+                    DailyReport(
+                        park_id=park_id,
+                        report_date=day,
+                        metrics=stats,
+                        summary=summary,
+                        source=source,
+                        check_points=check_points,
+                        run_id=run.id,
+                    )
+                )
+            else:
+                saved.metrics = stats
+                saved.summary = summary
+                saved.source = source
+                saved.check_points = check_points
+                saved.run_id = run.id
+
+            if notify:
+                _notify(db, park_id, day, summary)
+
+            logbook.finish_run(db, run, f"{day} 일일 보고를 만들었어요")
+
+        except SQLAlchemyError as exc:
+            db.rollback()
+            logbook.fail_run(db, run, "보고서를 저장하지 못했어요")
+            raise AppError(
+                503, "보고서를 저장하지 못했어요. 잠시 후 다시 시도해 주세요", code="report_unavailable"
+            ) from exc
+        except Exception:
+            logbook.fail_run(db, run, "일일 보고를 만들다 실패했어요")
+            raise
     return daily_report.build_daily_report(stats, day, summary, check_points)
 
 
