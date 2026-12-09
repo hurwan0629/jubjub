@@ -7,6 +7,7 @@ import { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { deleteNotification, MAX_KEPT_NOTIFICATIONS } from '@/api/notifications';
 import type { AppNotification, NotificationType } from '@/api/types';
 import { AlertCard, FilterChip, Header, Icon, Text } from '@/components';
 import { useNotifications } from '@/hooks/useNotifications';
@@ -16,6 +17,8 @@ import type { RootParams, TabParams } from '@/navigation';
 import { colors, space } from '@/theme';
 import type { Tone } from '@/theme';
 import { NOTIFICATION_TYPE_LABEL } from '@/utils/labels';
+
+import { SwipeToDelete } from './alerts/SwipeToDelete';
 
 const FILTERS: { key: 'all' | NotificationType; label: string }[] = [
   { key: 'all', label: '전체' },
@@ -35,20 +38,30 @@ const TYPE_ICON: Record<NotificationType, { icon: ImageSource; tone: Tone }> = {
   other: { icon: icons.bot, tone: 'neutral' },
 };
 
-/** 알림 한 줄. 누르면 알림 상세(A-06)로 가요. */
-function Item({ a, onRead }: { a: AppNotification; onRead: (a: AppNotification) => void }) {
+/** 알림 한 줄. 누르면 알림 상세(A-06)로 가요. 왼쪽으로 밀면 지워요 (확인하지 않은 알림도). */
+function Item({
+  a,
+  onRead,
+  onDelete,
+}: {
+  a: AppNotification;
+  onRead: (a: AppNotification) => void;
+  onDelete: (a: AppNotification) => void;
+}) {
   const k = TYPE_ICON[a.type];
   const meta = a.note ? `${a.time} · ${a.note}` : a.time;
   return (
-    <AlertCard
-      icon={k.icon}
-      tone={k.tone}
-      title={a.title}
-      body={a.place}
-      meta={meta}
-      unread={a.status === 'new'}
-      onPress={() => onRead(a)}
-    />
+    <SwipeToDelete onDelete={() => onDelete(a)} accessibilityLabel={a.title}>
+      <AlertCard
+        icon={k.icon}
+        tone={k.tone}
+        title={a.title}
+        body={a.place}
+        meta={meta}
+        unread={a.status === 'new'}
+        onPress={() => onRead(a)}
+      />
+    </SwipeToDelete>
   );
 }
 
@@ -65,9 +78,18 @@ export function AlertsScreen({ navigation }: Props) {
     setReadError(undefined);
     navigation.navigate('AlertDetail', { id: a.id });
   };
-  const pinned = list.filter((a) => a.pinned);
-  const recent = list.filter((a) => !a.pinned);
-  const unreadCount = list.filter((a) => a.status === 'new').length;
+  // 지운 알림은 다시 불러오기 전에도 바로 목록에서 빼요
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
+  const remove = async (a: AppNotification) => {
+    setRemoved((prev) => new Set(prev).add(a.id));
+    await deleteNotification(a.id);
+    reload();
+  };
+  const shown = list.filter((a) => !removed.has(a.id));
+  const pinned = shown.filter((a) => a.pinned);
+  const recent = shown.filter((a) => !a.pinned);
+  const unreadCount = shown.filter((a) => a.status === 'new').length;
+  const canSwipe = shown.length > 0;
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
@@ -92,7 +114,7 @@ export function AlertsScreen({ navigation }: Props) {
               </Text>
             </View>
             {pinned.map((a) => (
-              <Item key={a.id} a={a} onRead={markRead} />
+              <Item key={a.id} a={a} onRead={markRead} onDelete={remove} />
             ))}
           </>
         ) : null}
@@ -110,8 +132,13 @@ export function AlertsScreen({ navigation }: Props) {
             {readError}
           </Text>
         ) : null}
+        {canSwipe ? (
+          <Text variant="11-regular" color="textSub">
+            최근 알림 {MAX_KEPT_NOTIFICATIONS}개까지 보여요 · 왼쪽으로 밀어서 지울 수 있어요
+          </Text>
+        ) : null}
         {recent.map((a) => (
-          <Item key={a.id} a={a} onRead={markRead} />
+          <Item key={a.id} a={a} onRead={markRead} onDelete={remove} />
         ))}
         {/* 빈 안내는 불러오기가 끝난 뒤에만 보여 줘요 (불러오는 중에 깜빡이지 않게) */}
         {!loading && recent.length === 0 ? (

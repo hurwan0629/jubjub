@@ -92,7 +92,7 @@ function scene(props) {
     React.createElement(ClassroomCanvas, { bounds, robots: [], markers: [], now: Date.now(), ...props }),
   );
 }
-test('original classroom image is displayed without obsolete controls', () => {
+test('classroom plan image is displayed without obsolete controls', () => {
   const html = scene({});
   assert.ok(html.includes('classroom-original.png'));
   assert.ok(html.includes('viewBox="0 0 975 1095"'));
@@ -100,29 +100,35 @@ test('original classroom image is displayed without obsolete controls', () => {
   assert.ok(!html.includes('map.png'));
   assert.ok(html.includes('position:absolute'));
   assert.ok(html.includes('z-index:1'));
-  assert.equal((html.match(/<image /g) ?? []).length, 28);
+  assert.equal((html.match(/<image /g) ?? []).length, 1);
   assert.equal((html.match(/<svg[ >]/g) ?? []).length, 1);
-  assert.equal((html.match(/<clipPath /g) ?? []).length, 28);
+  assert.equal((html.match(/<clipPath /g) ?? []).length, 1);
 });
 
-test('image walls and locker front match SLAM while the origin lies on the floor in front', () => {
+test('plan image covers the full SLAM canvas 1:1, so its walls sit at their SLAM meters', () => {
   const r = config.imageRegistration;
-  const topLeft = registrationUtils.registeredImagePoint(r, { x: 110, y: 78 });
-  assert.equal(topLeft.x, 56);
-  assert.equal(topLeft.y, 111);
-  const bottomRight = registrationUtils.registeredImagePoint(r, { x: 1085, y: 1237 });
-  assert.equal(bottomRight.x, 865);
-  assert.equal(bottomRight.y, 977);
-  const front = registrationUtils.registeredImagePoint(r, { x: 205, y: 1125 });
-  const startX = config.width * config.startRatio.fx;
-  assert.ok(startX > front.x);
+  // 이미지 200 px/m, 화면 100 unit/m. 벽 안쪽 모서리 (-0.3, 7.73) · (6.67, -0.67) m
+  const toImage = (x, y) => ({ x: (x + 1.19) * 200, y: (9.06 - y) * 200 });
+  const toCanvas = (x, y) => ({ x: (x + 1.19) * 100, y: (9.06 - y) * 100 });
+  for (const [x, y] of [
+    [-0.3, 7.73],
+    [6.67, -0.67],
+    [0, 0],
+  ]) {
+    const p = registrationUtils.registeredImagePoint(r, toImage(x, y));
+    const q = toCanvas(x, y);
+    assert.ok(Math.abs(p.x - q.x) < 1e-8);
+    assert.ok(Math.abs(p.y - q.y) < 1e-8);
+  }
   const tiles = registrationUtils.registeredImageTiles(r);
+  assert.equal(tiles.length, 1);
   assert.ok(Math.abs(tiles.reduce((area, tile) => area + tile.width * tile.height, 0) - 975 * 1095) < 1e-8);
 });
 
-test('SLAM origin is a separate labeled marker at the map start even without a robot', () => {
+test('SLAM origin is a separate marker at the map start even without a robot', () => {
   const html = scene({});
-  assert.ok(html.includes('시작점 (0, 0)'));
+  // 분리수거장 이름과 겹쳐서 "시작점 (0, 0)" 글씨는 빼고 점만 그려요
+  assert.ok(!html.includes('시작점 (0, 0)'));
   const group = html.match(/<g id="slam-start-point">([\s\S]*?)<\/g>/);
   assert.ok(group);
   const point = group[1].match(/<circle cx="([^"]+)" cy="([^"]+)"/);
