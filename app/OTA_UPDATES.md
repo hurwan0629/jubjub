@@ -24,3 +24,9 @@ runtimeVersion은 appVersion 정책입니다. 네이티브 모듈·Expo SDK·플
 EAS의 Android 빌드와 업데이트 양쪽 runtimeVersion이 1.0.1이고 채널이 preview인지 확인합니다. 실제 OTA 적용은 새 APK 설치 후 별도 업데이트를 배포하여 기기에서 확인해야 합니다.
 
 공식 문서: https://docs.expo.dev/eas-update/getting-started/
+
+## 3D classroom map (runtime 1.0.2)
+
+The live classroom view embeds the team Three.js preview in react-native-webview. Web uses a sandboxed iframe. Robot positions, headings, route/plan and map markers use existing API hooks; credentials never enter the document. Past patrol and route editing remain 2D. Rotate by dragging and zoom with a pinch/wheel. A failed renderer falls back to 2D.
+
+A new preview APK is required because WebView is a native dependency. Build with `npx eas-cli@latest build --profile preview --platform android`. Runtime 1.0.2 prevents this update from reaching older 1.0.1 APKs. After changing the original preview or overlay, run `npm run build:classroom3d` to regenerate the offline document.

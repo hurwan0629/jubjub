@@ -1,5 +1,6 @@
 // A-02 시연 장소 지도 (실시간 · 지난 순찰). 서버 기준점으로 기존 순찰 지점을 자동 변환해요.
 import { useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -15,11 +16,16 @@ import { geoToCanvas, isRobotFresh, referenceTargets } from '@/utils/classroomCo
 import { formatTime } from '@/utils/date';
 import { loopPath } from '@/utils/route';
 
+import { Classroom3dCanvas } from './Classroom3dCanvas';
 import { ClassroomCanvas } from './ClassroomCanvas';
 import { MapRefreshArea } from './MapRefreshArea';
 import { errorText, geoOf, pathCoords, patrolHeadline } from './pastPatrol';
 import { PastPatrolPanel } from './PastPatrolPanel';
 import { usePastPatrol } from './usePastPatrol';
+
+function LiveMapArea({ children }: { children: ReactNode; onRefresh: () => Promise<void> }) {
+  return <View style={s.canvas}>{children}</View>;
+}
 
 type Props = { park: ManagedPark; onBack: () => void; onEditRoute: () => void };
 export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
@@ -71,6 +77,8 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
     robot?.lat != null &&
     robot.lng != null &&
     !geoToCanvas(park.bounds, classroomDemo, { latitude: robot.lat, longitude: robot.lng }).inside;
+  const MapCanvas = pastOn ? ClassroomCanvas : Classroom3dCanvas;
+  const MapArea = pastOn ? MapRefreshArea : LiveMapArea;
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title={park.name} onBack={onBack} />
@@ -79,9 +87,9 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
         <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={104} />
       </FilterBar>
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        <MapRefreshArea onRefresh={refreshMap}>
-          <View style={[s.canvas, { transform: [{ scale: zoom }] }]}>
-            <ClassroomCanvas
+        <MapArea onRefresh={refreshMap}>
+          <View style={[s.canvas, { transform: [{ scale: pastOn ? zoom : 1 }] }]}>
+            <MapCanvas
               key={classroomDemo.mapId}
               bounds={park.bounds}
               robots={pastOn ? [] : robots}
@@ -89,7 +97,7 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
               markers={markers}
               detections={pastOn ? [] : detections}
               now={now}
-              patrolRoute={pastOn ? undefined : fullRoute.length > 1 ? fullRoute : planned}
+              patrolRoute={pastOn ? undefined : fullRoute}
               planned={pastOn ? undefined : liveRoute}
               walked={pastOn ? pathCoords(pastPath) : undefined}
               stops={pastOn ? stops : undefined}
@@ -107,32 +115,34 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
                     : `실시간 · ${robot?.lastSeenAt ? formatTime(new Date(robot.lastSeenAt)) : '--:--'} 갱신`}
             </Text>
           </View>
-          <View style={pastOn ? s.pastControls : s.controls}>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom(1)}
-              accessibilityRole="button"
-              accessibilityLabel="지도 가운데로"
-            >
-              <Icon source={icons.locateFixed} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom((value) => Math.min(3, value + 0.25))}
-              accessibilityRole="button"
-              accessibilityLabel="확대"
-            >
-              <Icon source={icons.plus} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom((value) => Math.max(1, value - 0.25))}
-              accessibilityRole="button"
-              accessibilityLabel="축소"
-            >
-              <Icon source={icons.minus} size={20} />
-            </Pressable>
-          </View>
+          {pastOn ? (
+            <View style={s.pastControls}>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => setZoom(1)}
+                accessibilityRole="button"
+                accessibilityLabel="지도 가운데로"
+              >
+                <Icon source={icons.locateFixed} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => setZoom((value) => Math.min(3, value + 0.25))}
+                accessibilityRole="button"
+                accessibilityLabel="확대"
+              >
+                <Icon source={icons.plus} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => setZoom((value) => Math.max(1, value - 0.25))}
+                accessibilityRole="button"
+                accessibilityLabel="축소"
+              >
+                <Icon source={icons.minus} size={20} />
+              </Pressable>
+            </View>
+          ) : null}
           {!pastOn ? (
             <View style={s.bottomInfo}>
               {robots.length > 1 ? (
@@ -155,7 +165,7 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
               <Button label="경로 편집" onPress={onEditRoute} />
             </View>
           ) : null}
-        </MapRefreshArea>
+        </MapArea>
         {pastOn ? (
           <PastPatrolPanel
             availableHeight={bodyHeight}

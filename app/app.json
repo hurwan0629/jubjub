@@ -3,7 +3,7 @@
     "name": "jubjub",
     "slug": "jubjub",
     "owner": "baesungwook",
-    "version": "1.0.1",
+    "version": "1.0.2",
     "runtimeVersion": { "policy": "appVersion" },
     "updates": {
       "url": "https://u.expo.dev/e51576fe-45e5-44be-85e9-a30979c0f799",

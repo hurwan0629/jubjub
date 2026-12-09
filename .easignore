@@ -122,3 +122,5 @@ GoogleService-Info.plist
 /.ruff_cache/
 /app/.expo/
 /app/dist/
+!/app/src/screens/logs/
+!/app/src/screens/logs/**

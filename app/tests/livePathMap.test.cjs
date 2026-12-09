@@ -15,7 +15,7 @@ const saved = {
   robotName: 'Jubbot',
   position: point(1, 1),
 };
-function renderMap(indoor, route, past = false) {
+function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
   const jsx = (type, props) => ({ type, props });
   const components = Object.fromEntries(
     ['Button', 'FilterBar', 'FilterChip', 'Header', 'Icon', 'ParkMap', 'Text'].map((name) => [name, name]),
@@ -23,7 +23,7 @@ function renderMap(indoor, route, past = false) {
   const dependencies = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
-      useState: (v) => [past && v === 'live' ? 'past' : v, () => {}],
+      useState: (v) => [past && v === 'live' ? 'past' : v === 1 ? zoom : v, () => {}],
       useMemo: (fn) => fn(),
       useRef: () => ({}),
       useCallback: (fn) => fn,
@@ -44,7 +44,7 @@ function renderMap(indoor, route, past = false) {
       useClassroomDetections: () => ({ detections: [] }),
     },
     '@/hooks/useLivePaths': {
-      useLivePaths: () => ({ 7: { route: full, plan: route, trail } }),
+      useLivePaths: () => ({ 7: { route: fullRoute, plan: route, trail } }),
       livePathCoords: (p) => p ?? [],
     },
     '@/hooks/useMap': {
@@ -53,7 +53,12 @@ function renderMap(indoor, route, past = false) {
       }),
     },
     '@/hooks/usePatrols': { usePatrolPath: () => ({ data: { points: trail, errors: [], detections: [] } }) },
-    '@/theme': { colors: { brand: 'blue', textSub: 'gray' }, space: {}, radius: {}, layout: {} },
+    '@/theme': {
+      colors: { brand: 'blue', textSub: 'gray', patrolRoute: '#22c55e', navPlan: '#38bdf8' },
+      space: {},
+      radius: {},
+      layout: {},
+    },
     '@/icons': { icons: {} },
     '@/config/classroomDemo': { classroomDemo: {} },
     '@/utils/classroomCoordinates': { referenceTargets: () => [], isRobotFresh: () => true },
@@ -73,6 +78,7 @@ function renderMap(indoor, route, past = false) {
         if (name.endsWith('/usePastPatrol'))
           return { usePastPatrol: () => ({ patrols: [], selected: { id: '42', hasPath: true } }) };
         if (name.endsWith('/pastPatrol')) return { pathCoords: () => trail, patrolHeadline: () => '' };
+        if (name === './Classroom3dCanvas') return { Classroom3dCanvas: 'Classroom3dCanvas' };
         if (name === './ClassroomCanvas') return { ClassroomCanvas: 'ClassroomCanvas' };
         return { MapRefreshArea: 'MapRefreshArea' };
       },
@@ -82,7 +88,12 @@ function renderMap(indoor, route, past = false) {
   if (!indoor) tree = tree.type(tree.props);
   function find(node) {
     if (!node || typeof node !== 'object') return;
-    if (node.type === (indoor ? 'ClassroomCanvas' : 'ParkMap')) return node.props;
+    if (indoor && !past && node.type?.name === 'LiveMapArea') assert.equal(node.type(node.props).props.style.flex, 1);
+    if (indoor && !past && Array.isArray(node.props?.style)) {
+      const transform = node.props.style.find((s) => s?.transform)?.transform;
+      if (transform) assert.equal(transform[0].scale, 1);
+    }
+    if (node.type === (indoor ? (past ? 'ClassroomCanvas' : 'Classroom3dCanvas') : 'ParkMap')) return node.props;
     for (const child of [node.props?.children].flat(Infinity)) {
       const found = find(child);
       if (found) return found;
@@ -103,7 +114,10 @@ for (const indoor of [true, false]) {
       } else {
         assert.deepEqual(map.routes[0].coords, full);
         assert.deepEqual(map.routes[1].coords, ahead);
-        assert.notEqual(map.routes[0].color, map.routes[1].color);
+        assert.equal(map.routes[0].color, '#22c55e');
+        assert.equal(map.routes[1].color, '#38bdf8');
+        assert.equal(map.routes[0].solid, true);
+        assert.equal(map.routes[1].solid, true);
         assert.equal(map.routes.length, 2);
         const robot = map.markers.find((marker) => marker.kind === 'robot');
         assert.ok(robot);
@@ -130,3 +144,15 @@ for (const indoor of [true, false]) {
     }
   });
 }
+
+test('switching from zoomed past patrol keeps the live 3D viewport full size', () => {
+  const map = renderMap(true, ahead, false, 3);
+  assert.equal(map.robots[0].id, '7');
+});
+
+for (const indoor of [true, false])
+  test((indoor ? 'indoor' : 'outdoor') + ' does not connect saved patrol points when robot route is absent', () => {
+    const map = renderMap(indoor, [], false, 1, []);
+    if (indoor) assert.equal(map.patrolRoute.length, 0);
+    else assert.equal(map.routes.length, 0);
+  });

@@ -43,7 +43,6 @@ function nearestPlace(data: SavedRouteMap, position: LatLng) {
 }
 
 /** 로봇마다 경로 색을 달리해요 (시안: Jubi 1 파랑 · Jubi 2 주황) */
-const ROUTE_COLORS = [colors.brand, colors.robotAlt, colors.brandText, colors.done];
 
 /** 분리수거장에서 출발해 순찰 지점을 순서대로 돌고 분리수거장으로 돌아오는 점선 */
 function loopOf(route: SavedRobotRoute): LatLng[] {
@@ -154,21 +153,19 @@ function OutdoorMapScreen({ navigation }: Props) {
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  // 전체 순찰 경로는 회색, 현재 Nav2 예정 경로는 로봇 색상으로 겹쳐 보여줘요.
+  // 로봇이 보낸 전체 경로는 초록, 현재 이동 경로는 하늘색 실선으로 표시해요.
   const robotIds = (data?.routes ?? []).flatMap((route) => (route.robotId ? [route.robotId] : []));
   const livePaths = useLivePaths(layer === 'live' ? robotIds : []);
   const routes = useMemo<ParkMapRoute[]>(
     () =>
       data?.routes.flatMap((route, i) => {
         const id = route.robotId ?? `route-${i}`;
-        const color = ROUTE_COLORS[i % ROUTE_COLORS.length];
         const live = route.robotId ? livePaths[route.robotId] : undefined;
         const full = livePathCoords(live?.route);
-        const patrolRoute = full.length > 1 ? full : loopOf(route);
         const ahead = livePathCoords(live?.plan);
         return [
-          ...(patrolRoute.length > 1 ? [{ id: `${id}-full`, coords: patrolRoute, color: colors.textSub }] : []),
-          ...(ahead.length > 1 ? [{ id: `${id}-plan`, coords: ahead, color, solid: true }] : []),
+          ...(full.length > 1 ? [{ id: `${id}-full`, coords: full, color: colors.patrolRoute, solid: true }] : []),
+          ...(ahead.length > 1 ? [{ id: `${id}-plan`, coords: ahead, color: colors.navPlan, solid: true }] : []),
         ];
       }) ?? [],
     [data, livePaths],

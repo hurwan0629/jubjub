@@ -28,11 +28,11 @@ type Props = {
   detections?: { id: string; position: LatLng }[];
   now: number;
   /**
-   * 계획 경로(점선)와 로봇이 실제로 지나간 길(실선).
+   * 현재 이동 경로(하늘색 실선)와 로봇이 실제로 지나간 길(실선).
    * 실시간에는 순찰 중 로봇이 보낸 지나갈 경로 · 지나간 경로, 지난 순찰에는 저장된 경로예요.
    */
   planned?: LatLng[];
-  /** 전체 순찰 경로: 실시간 Nav2 경로 아래 회색 점선으로 표시해요. */
+  /** 로봇이 보낸 전체 경로: 현재 이동 경로 아래 초록색 실선으로 표시해요. */
   patrolRoute?: LatLng[];
   walked?: LatLng[];
   /** 지난 순찰: 멈춘 곳 · 줍지 못한 쓰레기 표시 */
@@ -158,9 +158,8 @@ export function ClassroomCanvas({
           <Polyline
             points={line(patrolRoute)}
             fill="none"
-            stroke={colors.textSub}
+            stroke={colors.patrolRoute}
             strokeWidth={unit}
-            strokeDasharray={`${5 * unit} ${4 * unit}`}
             strokeLinecap="round"
           />
         ) : null}
@@ -168,9 +167,8 @@ export function ClassroomCanvas({
           <Polyline
             points={line(planned)}
             fill="none"
-            stroke={colors.brand}
+            stroke={colors.navPlan}
             strokeWidth={patrolRoute.length > 1 ? 2 * unit : 1.2 * unit}
-            strokeDasharray={patrolRoute.length > 1 ? undefined : `${3 * unit} ${3 * unit}`}
             strokeLinecap="round"
           />
         ) : null}
