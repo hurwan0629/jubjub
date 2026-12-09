@@ -10,7 +10,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { HomeRobotStatus, RobotState } from '@/api/types';
 import { AlertCard, Button, Card, Icon, ROBOT_STATE, SectionHeader, StatRow, Text } from '@/components';
 import { useProfile } from '@/hooks/useAccount';
-import { useDecisions } from '@/hooks/useDecisions';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useManagedPark } from '@/hooks/useParkChange';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
@@ -26,6 +25,7 @@ import { SLOT_LABEL, SLOT_WARN_PERCENT } from '@/utils/labels';
 
 import { NoRobotCard } from './home/NoRobotCard';
 import { PatrolControl } from './home/PatrolControl';
+import { ProposalSection } from './home/ProposalSection';
 
 /** 로봇 상태 카드를 빨간색으로 보여 주는 상태 (시안: 로봇 오류 · 연결 끊김) */
 const ALARM_STATES = new Set<RobotState>(['error', 'disconnected']);
@@ -197,7 +197,7 @@ type HomeContentProps = {
   refreshToken: number;
 };
 
-/** 경로를 정한 뒤의 홈: 알림 → 로봇 선택 → 로봇 상태 → (남은 로봇 경로 설정) → 오늘 요약 → 칸별 적재율 → 에이전트가 방금 한 일 */
+/** 경로를 정한 뒤의 홈: 알림 → 로봇 선택 → 로봇 상태 → (남은 로봇 경로 설정) → 오늘 요약 → 칸별 적재율 → 이번 주 제안 */
 function HomeContent({
   navigation,
   robots,
@@ -212,15 +212,13 @@ function HomeContent({
   const robot = robots?.find((item) => item.id === selectedRobotId) ?? robots?.[0];
   const { data: today, reload: reloadToday } = useTodaySummary();
   const { data: notifications, reload: reloadNotifications } = useNotifications();
-  const { data: decisions, reload: reloadDecisions } = useDecisions({ limit: 3 });
 
-  // 홈을 당겨서 새로고침하면 요약 · 알림 · 기록도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요)
+  // 홈을 당겨서 새로고침하면 요약 · 알림도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요). 제안은 ProposalSection이 불러요
   useEffect(() => {
     if (refreshToken === 0) return;
     reloadToday();
     reloadNotifications();
-    reloadDecisions();
-  }, [refreshToken, reloadToday, reloadNotifications, reloadDecisions]);
+  }, [refreshToken, reloadToday, reloadNotifications]);
 
   const unread = notifications?.filter((n) => n.status === 'new') ?? [];
   const latest = unread.find((n) => !n.pinned) ?? unread[0];
@@ -417,28 +415,15 @@ function HomeContent({
         </View>
       ) : null}
 
-      {/* 에이전트가 방금 한 일 */}
-      {decisions ? (
-        <View style={s.section}>
-          <SectionHeader title="에이전트가 방금 한 일" action="더보기" />
-          <Text variant="12-regular" color="textSub">
-            최근 판단 {decisions.length}개
-          </Text>
-          {decisions.map((d) => (
-            <Card key={d.id} style={s.logCard}>
-              <Icon source={icons.timeline} width={12} height={94} />
-              <View style={s.logBody}>
-                <Text variant="11-semibold" color="brandText">
-                  {d.time}
-                </Text>
-                <Text variant="15-bold">{d.title}</Text>
-                <Text variant="13-regular" color="textSub" lineHeight="loose">
-                  {d.details.join('\n')}
-                </Text>
-              </View>
-            </Card>
-          ))}
-        </View>
+      {/* 이번 주 제안 (에이전트가 방금 한 일 자리) */}
+      {robot ? (
+        <ProposalSection
+          robotId={robot.id}
+          robotName={robot.name}
+          refreshToken={refreshToken}
+          onOpenEvidence={(p) => navigation.navigate('ProposalEvidence', { robotId: robot.id, proposalId: p.id })}
+          onOpenPast={() => navigation.navigate('PastProposals', { robotId: robot.id })}
+        />
       ) : null}
     </>
   );
@@ -535,6 +520,4 @@ const s = StyleSheet.create({
   loadCount: { width: 67, textAlign: 'right' },
   track: { height: 6, borderRadius: 4, backgroundColor: colors.bgPhoto, overflow: 'hidden' },
   fill: { height: 6, borderRadius: 4 },
-  logCard: { flexDirection: 'row', gap: space[12], minHeight: 142 },
-  logBody: { flex: 1, gap: space[8] },
 });

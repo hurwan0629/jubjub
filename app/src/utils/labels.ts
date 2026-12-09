@@ -1,6 +1,6 @@
 // 서버 값(영문 코드) → 화면에 보여 줄 한국어 이름
 import type { RobotErrorCode } from '@/api/robotProtocol';
-import type { NotificationType, Slot } from '@/api/types';
+import type { NotificationType, ProposalKind, Slot } from '@/api/types';
 
 /** 로봇 오류 코드 (robot_errors.code) */
 export const ROBOT_ERROR_LABEL: Record<RobotErrorCode, string> = {
@@ -36,3 +36,10 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
 
 /** 적재율이 이 값 이상이면 주의 색으로 강조해요 (운영 설정 확장 전까지 고정값) */
 export const SLOT_WARN_PERCENT = 80;
+
+/** 운영 개선 제안 종류 (agent_proposals.kind) */
+export const PROPOSAL_KIND_LABEL: Record<ProposalKind, string> = {
+  check_point: '지점 확인',
+  reorder_points: '순서 바꾸기',
+  add_schedule: '시간표 추가',
+};
