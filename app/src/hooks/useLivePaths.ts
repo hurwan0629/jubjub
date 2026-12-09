@@ -7,9 +7,9 @@ import { useApi } from './useApi';
 /** 순찰 중 경로를 다시 불러오는 간격. 로봇은 0.2 m마다 지나간 경로를 보내요. */
 const LIVE_PATH_MS = 3000;
 
-/** 순찰 중(working · returning)인 로봇만 경로를 불러와요. */
+/** 순찰 중(working · returning · paused)인 로봇만 경로를 불러와요. 멈춘 동안에도 남은 경로를 보여 줘요. */
 export const isPatrolling = (status: AssignedRobot['status'] | undefined) =>
-  status === 'working' || status === 'returning';
+  status === 'working' || status === 'returning' || status === 'paused';
 
 /**
  * A-02 지도 - 실시간: 순찰 중인 로봇들의 지나갈 경로 · 지나간 경로 (GET /robots/{id}/live-path).

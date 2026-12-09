@@ -5,6 +5,7 @@
 /** 로봇 상태 (화면설계서 A-01 로봇 상태 카드 + 연결 끊김 예외) */
 export type RobotState =
   | 'returning'
+  | 'paused' // 순찰 중지로 그 자리에 멈춤 (재개 · 복귀 · 위치 초기화 대기)
   | 'patrolling' // 순찰 중
   | 'picking' // 줍는 중
   | 'toStation' // 분리수거장 이동 중
@@ -154,7 +155,7 @@ export type AssignedRobot = {
   name: string;
   serialNo: string;
   parkId: string | null;
-  status: 'idle' | 'working' | 'returning' | 'emptying' | 'offline' | 'error';
+  status: 'idle' | 'working' | 'returning' | 'paused' | 'emptying' | 'offline' | 'error';
   slamX: number | null;
   slamY: number | null;
   lat: number | null;

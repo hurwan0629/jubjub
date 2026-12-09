@@ -33,7 +33,7 @@ const ALARM_STATES = new Set<RobotState>(['error', 'disconnected']);
 /** 파란 · 빨간 카드 위 상태 배지 색 (시안: 정상 진한 파랑 · 대기 흰색 · 복귀 중 노랑 · 오류 흰색) */
 function badgeTone(state: RobotState): { bg: ColorName; fg: ColorName } {
   if (ALARM_STATES.has(state)) return { bg: 'card', fg: 'error' };
-  if (state === 'returning') return { bg: 'robotIcon', fg: 'robotIconText' };
+  if (state === 'returning' || state === 'paused') return { bg: 'robotIcon', fg: 'robotIconText' };
   if (state === 'idle') return { bg: 'card', fg: 'brandText' };
   return { bg: 'brandBadge', fg: 'card' };
 }
@@ -351,7 +351,8 @@ function HomeContent({
               </Text>
             </Pressable>
           ) : null}
-          {/* 순찰 제어: 순찰 중 → 멈추기, 대기 → 지금 순찰 시작, 돌아가는 중 → 그 자리에서 멈추기 */}
+          {/* 순찰 제어: 순찰 중 → 멈추기, 대기 → 지금 순찰 시작, 돌아가는 중 → 그 자리에서 멈추기,
+              멈춤 → 다시 시작 · 분리수거장으로 · 위치 초기화, 오류 → 위치 초기화 */}
           <PatrolControl key={robot.id} robot={robot} onChanged={reloadRobots} />
         </Pressable>
       ) : null}
