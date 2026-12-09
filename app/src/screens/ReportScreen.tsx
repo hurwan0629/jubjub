@@ -15,6 +15,7 @@ import type { TabParams } from '@/navigation';
 import { colors, radius, space } from '@/theme';
 
 import { RobotErrorSheet } from './report/RobotErrorSheet';
+import { SkippedPointSheet } from './report/SkippedPointSheet';
 
 type Period = 'day' | 'week' | 'month' | 'custom';
 const PERIODS: { key: Period; label: string }[] = [
@@ -47,6 +48,12 @@ const DAILY_MATERIAL: Record<ReportMaterial, MaterialKey> = {
   can: 'can',
   glass: 'glass',
   general: 'general',
+};
+
+/** 처리 못 한 일 카드 → 눌러서 여는 목록 */
+const DETAIL_OF: Partial<Record<UnresolvedKind, { sheet: 'errors' | 'points'; label: string }>> = {
+  robotError: { sheet: 'errors', label: '오류 목록 전체 보기' },
+  missedPoint: { sheet: 'points', label: '건너뛴 지점 전체 보기' },
 };
 
 const UNRESOLVED_ICON: Record<UnresolvedKind, keyof typeof icons> = {
@@ -107,11 +114,11 @@ function rangeTitle(period: Period, [from, to]: [Date, Date], today: Date) {
 }
 
 /** 눌러서 목록을 여는 카드 아래 안내 */
-function SeeAll() {
+function SeeAll({ label }: { label: string }) {
   return (
     <View style={s.seeAll}>
       <Text variant="12-semibold" color="brandText">
-        오류 목록 전체 보기
+        {label}
       </Text>
       <Icon source={icons.chevronRight} size={14} />
     </View>
@@ -177,7 +184,8 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const [anchor, setAnchor] = useState(today);
   const [custom, setCustom] = useState<[Date, Date]>([addDays(today, -6), today]);
   const [picking, setPicking] = useState(false);
-  const [showErrors, setShowErrors] = useState(false);
+  // 처리 못 한 일에서 눌러서 여는 목록
+  const [detail, setDetail] = useState<'errors' | 'points' | null>(null);
   const range = rangeOf(period, anchor, custom);
   const { data, error, loading, reload, refresh } = useReport(range[0], range[1], period === 'day');
   // 하루는 서버 일일 보고, 여러 날은 앱에서 계산한 기간 보고
@@ -377,37 +385,37 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                   처리 못 한 일이 없어요
                 </Text>
               ) : null}
-              {daily?.unresolved.map((u) =>
-                u.kind === 'robotError' ? (
-                  // 로봇 오류는 눌러서 그날 난 오류를 모두 볼 수 있어요
+              {daily?.unresolved.map((u) => {
+                // 로봇 오류 · 돌지 못한 순찰 지점은 눌러서 그날 기록을 모두 볼 수 있어요
+                const open = DETAIL_OF[u.kind];
+                const content = (
+                  <>
+                    <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
+                    <View style={s.flexGap6}>
+                      <Text variant="14-bold">{u.title}</Text>
+                      <Text variant="12-regular" color="textSub" lineHeight="loose">
+                        {u.body}
+                      </Text>
+                      {open ? <SeeAll label={open.label} /> : null}
+                    </View>
+                  </>
+                );
+                return open ? (
                   <Pressable
                     key={u.kind}
                     style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
-                    onPress={() => setShowErrors(true)}
+                    onPress={() => setDetail(open.sheet)}
                     accessibilityRole="button"
-                    accessibilityHint="오류 목록을 열어요"
+                    accessibilityHint={`${open.label}를 열어요`}
                   >
-                    <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
-                    <View style={s.flexGap6}>
-                      <Text variant="14-bold">{u.title}</Text>
-                      <Text variant="12-regular" color="textSub" lineHeight="loose">
-                        {u.body}
-                      </Text>
-                      <SeeAll />
-                    </View>
+                    {content}
                   </Pressable>
                 ) : (
                   <View key={u.kind} style={s.todo}>
-                    <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
-                    <View style={s.flexGap6}>
-                      <Text variant="14-bold">{u.title}</Text>
-                      <Text variant="12-regular" color="textSub" lineHeight="loose">
-                        {u.body}
-                      </Text>
-                    </View>
+                    {content}
                   </View>
-                ),
-              )}
+                );
+              })}
               {periodReport && periodReport.unpickable > 0 ? (
                 <View style={s.todo}>
                   <Icon source={icons.reportHand} size={22} />
@@ -422,7 +430,7 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
               {periodReport && periodReport.errors.length > 0 ? (
                 <Pressable
                   style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
-                  onPress={() => setShowErrors(true)}
+                  onPress={() => setDetail('errors')}
                   accessibilityRole="button"
                   accessibilityHint="오류 목록을 열어요"
                 >
@@ -435,7 +443,7 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                         .map((e) => `${e.robotName} · ${ERROR_TEXT[e.code]}`)
                         .join('\n')}
                     </Text>
-                    <SeeAll />
+                    <SeeAll label={DETAIL_OF.robotError!.label} />
                   </View>
                 </Pressable>
               ) : null}
@@ -470,12 +478,21 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
         )}
       </ScrollView>
 
-      {showErrors ? (
+      {detail === 'errors' ? (
         <RobotErrorSheet
           from={range[0]}
           to={range[1]}
           rangeLabel={rangeTitle(period, range, today)}
-          onClose={() => setShowErrors(false)}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+
+      {detail === 'points' ? (
+        <SkippedPointSheet
+          from={range[0]}
+          to={range[1]}
+          rangeLabel={rangeTitle(period, range, today)}
+          onClose={() => setDetail(null)}
         />
       ) : null}
 

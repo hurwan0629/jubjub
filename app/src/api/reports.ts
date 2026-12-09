@@ -5,7 +5,7 @@ import { distanceMeters } from '@/utils/geo';
 
 import { mockFor, mockResponse, request } from './client';
 import { mockReport } from './mock/reports';
-import { getDetections, getRobotErrors, getRobotTasks } from './robotProtocol';
+import { getDetections, getRobotErrors, getRobotTasks, getTaskPoints } from './robotProtocol';
 import type { Detection, RobotErrorCode, RobotErrorRecord, RobotTask } from './robotProtocol';
 import { getPatrolRobots, getRouteConfig } from './route';
 import type { DailyReport, PatrolPoint } from './types';
@@ -262,6 +262,84 @@ export async function getRobotErrorList(from: Date, to: Date): Promise<ReportRob
           detail: e.detail,
           occurredAt: e.occurredAt,
         }));
+    }),
+  );
+  return all.flat().sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+}
+
+/** A-10 처리 못 한 일 → 돌지 못한 순찰 지점 한 줄 */
+export type ReportSkippedPoint = {
+  id: string;
+  robotName: string;
+  pointName: string;
+  order: number; // 순찰 안에서 몇 번째 지점인지 (1부터)
+  reason: string; // 로봇이 보낸 건너뛴 이유
+  occurredAt: string;
+  patrolStartedAt: string; // 어느 순찰이었는지
+};
+
+/** 목업: 기간 시작부터 몇 시간 뒤에 건너뛴 지점 예시 */
+function mockSkippedPoints(from: Date): ReportSkippedPoint[] {
+  const at = (hours: number) => new Date(from.getTime() + hours * 3600000).toISOString();
+  return [
+    {
+      id: 'p2',
+      robotName: 'Jubi',
+      pointName: '벤치 쉼터',
+      order: 3,
+      reason: '로봇 오류로 순찰을 멈춤',
+      occurredAt: at(14.1),
+      patrolStartedAt: at(13.5),
+    },
+    {
+      id: 'p1',
+      robotName: 'Jubi',
+      pointName: '벤치',
+      order: 2,
+      reason: '사람이 많아 지나갈 수 없음',
+      occurredAt: at(10.33),
+      patrolStartedAt: at(10),
+    },
+  ];
+}
+
+/**
+ * 기간 안에 시작한 순찰에서 건너뛴 지점 전부 (최신순). from: 시작일 0시, to: 다음 날 0시 (미포함)
+ * 로봇마다 순찰 기록(GET /robots/{id}/tasks)을 찾고, 순찰마다 지점 기록(…/tasks/{taskId}/points)을 불러요.
+ * 순찰 수만큼 요청해서 하루 보고에서만 써요.
+ */
+export async function getSkippedPointList(from: Date, to: Date): Promise<ReportSkippedPoint[]> {
+  if (mockFor('route')) return mockResponse(mockSkippedPoints(from));
+  const robots = await getPatrolRobots();
+  const all = await Promise.all(
+    robots.map(async (r) => {
+      const [tasks, route] = await Promise.all([
+        pages(
+          (o) => getRobotTasks(r.id, PAGE, o),
+          (t) => t.startedAt,
+          from.getTime(),
+        ),
+        getRouteConfig(r.id).catch(() => null),
+      ]);
+      const names = new Map((route?.points ?? []).map((p) => [p.id, p.name]));
+      const patrols = tasks.filter((t) => t.taskType === 'patrol' && within(t.startedAt, from.getTime(), to.getTime()));
+      const perPatrol = await Promise.all(
+        patrols.map(async (t) => {
+          const points = await getTaskPoints(r.id, t.id).catch(() => []);
+          return points
+            .filter((p) => p.result === 'skipped')
+            .map((p) => ({
+              id: p.id,
+              robotName: r.name,
+              pointName: names.get(p.pointId) ?? '삭제된 지점',
+              order: p.seq + 1,
+              reason: p.reason ?? '',
+              occurredAt: p.occurredAt,
+              patrolStartedAt: t.startedAt,
+            }));
+        }),
+      );
+      return perPatrol.flat();
     }),
   );
   return all.flat().sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
