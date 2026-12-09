@@ -5,12 +5,15 @@ from typing import Any, Literal, TypedDict
 JsonObject = dict[str, Any]
 EventKind = Literal["point_arrived", "patrol_end", "detection", "pick_result", "error"]
 EndResult = Literal["completed", "stopped", "aborted"]
+LIDAR_FAULTS = frozenset({"lidar_heartbeat_missing", "lidar_unhealthy"})
+PAUSABLE_MOTION_FAULTS = LIDAR_FAULTS | {"pose_or_battery_unavailable", "navigation_not_ready"}
 
 
 class NavigationResult(str, Enum):
     SUCCEEDED = "succeeded"
     FAILED = "failed"
     CANCELED = "canceled"
+    PAUSED = "paused"
 
 
 class XY(TypedDict):

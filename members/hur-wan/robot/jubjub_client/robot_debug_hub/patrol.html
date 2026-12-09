@@ -49,7 +49,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:12p
 </div>
 <p id="mapInfo">지도를 선택하지 않았습니다.</p>
 <div class="map-wrap"><canvas id="map" aria-label="SLAM 지도와 로봇 위치, 순찰 목표"></canvas></div>
-<div class="map-key"><span><b style="background:#40d6ff"></b>로봇</span><span><b style="background:#ffd166"></b>현재 요청 목표</span><span><b style="background:#77d99a"></b>경유점</span><span><b style="background:#ff8c8c"></b>Home</span></div>
+<div class="map-key"><span><b style="background:#40d6ff"></b>로봇</span><span><b style="background:#ffd166"></b>현재 요청 목표</span><span><b style="background:#77d99a"></b>경유점</span><span><b style="background:#225bad"></b>계획 경로</span><span><b style="background:#aa286c"></b>이동 궤적</span><span><b style="background:#ff8c8c"></b>Home</span></div>
 <p id="liveStatus">로봇을 조회하면 위치를 갱신합니다.</p>
 <p>점 사이 선은 요청할 방문 순서이며 Nav2의 실제 경로가 아닙니다. 위치가 오래됐거나 지도가 Nav2와 다르면 화면도 정확하지 않습니다.</p>
 </section>
@@ -85,6 +85,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);padding:12p
 const $ = id => document.getElementById(id);
 let token = sessionStorage.getItem("jubjub-debug-token") || "", plan = null, selectedId = "", rows = [], busy = false, preview = null;
 let mapData = null, robotState = null, activePatrol = null, pollBusy = false, startLocked = false;
+let livePaths = null;
 $("robotId").value = new URLSearchParams(location.search).get("robot_id") || "";
 function notice(v) { $("notice").textContent = v; }
 function parseYaml(source, imageName) {
@@ -157,15 +158,20 @@ function drawMap() {
   const points = active ? activePatrol.points : rows
     .map(row => ({seq:row.seq,...inputPoint(row.x,row.y)}))
     .filter(point => Number.isFinite(point.x) && Number.isFinite(point.y));
-  if (home && points.length) {
+  function pathLine(path, color, width) {
+    if (!path || path.length < 2) return;
     ctx.beginPath();
-    for (const [index, point] of [home,...points,home].entries()) {
+    for (const [index, point] of path.entries()) {
       const pixel = worldToPixel(point);
       if (index === 0) ctx.moveTo(pixel.x,pixel.y);
       else ctx.lineTo(pixel.x,pixel.y);
     }
-    ctx.strokeStyle = "#77d99a"; ctx.lineWidth = 1.5; ctx.stroke();
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
   }
+  const paths = robotState?.currentTaskId && livePaths?.taskId === robotState.currentTaskId ? livePaths : null;
+  if (paths?.route?.length >= 2) pathLine(paths.route, "#225bad", 2.5);
+  else if (home && points.length) pathLine([home,...points,home], "#77d99a", 1.5);
+  pathLine(paths?.trail, "#aa286c", 1.5);
   function marker(point, color, label, radius=3) {
     if (!point) return;
     const pixel = worldToPixel(point);
@@ -209,11 +215,13 @@ async function refreshStatus() {
   pollBusy = true;
   const id = selectedId;
   try {
-    const [state,telemetry] = await Promise.all([
-      api("/robots/"+id+"/state"),api("/debug/robots/"+id+"/telemetry")
+    const [state,telemetry,paths] = await Promise.all([
+      api("/robots/"+id+"/state"),api("/debug/robots/"+id+"/telemetry"),
+      api("/robots/"+id+"/live-path").catch(() => null)
     ]);
     if (id !== selectedId || !token) return;
     robotState = state;
+    livePaths = paths;
     plan.status = state.status;
     plan.connected = telemetry.connected;
     plan.position = {x:state.slamX,y:state.slamY};
@@ -251,6 +259,7 @@ function updateButtons() {
   $("mapTarget").disabled = !loaded || !mapData;
 }
 function clearPlan() {
+  livePaths = null;
   plan = null; selectedId = ""; rows = []; robotState = null; activePatrol = null; startLocked = false;
   $("points").replaceChildren();
   $("mapTarget").replaceChildren(new Option("Home","home"));

@@ -1,19 +1,22 @@
-"""Thin Nav2 action client for map-frame x/y goals."""
+"""Own Nav2 actions for corridor patrols and precise pickup approaches."""
 
 import asyncio
 import math
 import logging
+from pathlib import Path
 from typing import Any
+from .corridor import STEP, TURN_FIRST, corridor_route, find_corridor
 
 from rclpy.task import Future as RosFuture
 from rclpy.action.client import ClientGoalHandle
 from .robot_inputs import RobotInputs
-from .robot_types import NavigationResult
+from .robot_types import NavigationResult, Pose
 
 
 from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
 from geometry_msgs.msg import PoseStamped
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import NavigateThroughPoses, NavigateToPose, Spin
 from rclpy.action import ActionClient
 
 
@@ -51,7 +54,12 @@ class Navigator:
 
     def __init__(self, node: RobotInputs) -> None:
         self.node = node
+        self.tree_dir = Path(get_package_share_directory("jubjub_robot")) / "config"
         self.client = ActionClient(node, NavigateToPose, "navigate_to_pose")
+        self.through = ActionClient(node, NavigateThroughPoses, "navigate_through_poses")
+        self.spin = ActionClient(node, Spin, "spin")
+        self.corridors = None
+        self._corridor_grid = None
         self.goal_handle: ClientGoalHandle | None = None
         self.cancel_requested = False
         self._cancel_sent = False
@@ -64,7 +72,7 @@ class Navigator:
         self.estimated_time_remaining: float | None = None
 
     def ready(self) -> bool:
-        return not self._faulted and self.client.server_is_ready()
+        return not self._faulted and self.client.server_is_ready() and self.through.server_is_ready()
 
     @property
     def moving(self) -> bool:
@@ -76,8 +84,44 @@ class Navigator:
         duration = feedback.estimated_time_remaining
         self.estimated_time_remaining = duration.sec + duration.nanosec / 1e9
 
+    def _locate_corridors(self, pose: Pose) -> None:
+        self._corridor_grid = self.node.map_grid
+        self.corridors = find_corridor(self._corridor_grid, pose["x"], pose["y"])
+
+    def plan(self, points: list[tuple[float, float]]) -> list[tuple[float, float]]:
+        pose = self.node.position
+        if pose is None:
+            self.corridors = self._corridor_grid = None
+            return []
+        origin = (pose["x"], pose["y"])
+        self._locate_corridors(pose)
+        route = [origin]
+        for waypoint in points:
+            route.extend(corridor_route(self.corridors, route[-1], waypoint))
+        return route
+
+    def home_distance(self, start: tuple[float, float], home: tuple[float, float]) -> float:
+        route = [start, *corridor_route(self.corridors, start, home)]
+        return sum(math.dist(a, b) for a, b in zip(route, route[1:]))
+
+    def _pose(self, x: float, y: float, yaw: float) -> PoseStamped:
+        pose = PoseStamped()
+        pose.header.frame_id = "map"
+        pose.header.stamp = self.node.get_clock().now().to_msg()
+        pose.pose.position.x, pose.pose.position.y = float(x), float(y)
+        pose.pose.orientation.z = math.sin(yaw / 2)
+        pose.pose.orientation.w = math.cos(yaw / 2)
+        return pose
+
+    async def go_patrol(self, x: float, y: float) -> NavigationResult:
+        return await self._drive(x, y, None, patrol=True)
+
     async def go_to(self, x: float, y: float, yaw: float | None = None) -> NavigationResult:
-        if self._busy or not self.ready() or not self.node.motion_ready():
+        return await self._drive(x, y, yaw, patrol=False)
+
+    async def _drive(self, x: float, y: float, yaw: float | None, *, patrol: bool) -> NavigationResult:
+        client = self.through if patrol else self.client
+        if self._busy or self._faulted or not client.server_is_ready() or not self.node.motion_ready():
             return NavigationResult.FAILED
         pose = self.node.position
         if pose is None or not all(math.isfinite(v) for v in (x, y)) or (yaw is not None and not math.isfinite(yaw)):
@@ -90,36 +134,19 @@ class Navigator:
         self.distance_remaining = None
         self.estimated_time_remaining = None
         try:
-            if yaw is None:
-                yaw = math.atan2(y - pose["y"], x - pose["x"])
-            goal = NavigateToPose.Goal()
-            goal.pose = PoseStamped()
-            goal.pose.header.frame_id = "map"
-            goal.pose.header.stamp = self.node.get_clock().now().to_msg()
-            goal.pose.pose.position.x = float(x)
-            goal.pose.pose.position.y = float(y)
-            goal.pose.pose.orientation.z = math.sin(yaw / 2)
-            goal.pose.pose.orientation.w = math.cos(yaw / 2)
-
-            logger.info("navigation_started goal=(%.3f, %.3f)", x, y)
-            handle = await await_ros_future(
-                self.client.send_goal_async(goal, feedback_callback=self.on_feedback)
-            )
-            if not handle.accepted:
-                logger.warning("navigation_goal_rejected goal=(%.3f, %.3f)", x, y)
-                return NavigationResult.FAILED
-            self.goal_handle = handle
-            if self.cancel_requested:
-                await self.cancel()
-            response = await await_ros_future(handle.get_result_async())
-            if response.status == GoalStatus.STATUS_SUCCEEDED:
-                result = NavigationResult.SUCCEEDED
-            elif response.status == GoalStatus.STATUS_CANCELED:
-                result = NavigationResult.CANCELED
-            else:
-                result = NavigationResult.FAILED
-            logger.info("navigation_finished result=%s ros_status=%s", result.value, response.status)
-            return result
+            logger.info("navigation_started goal=(%.3f, %.3f) mode=%s", x, y, "patrol" if patrol else "pick")
+            if not patrol:
+                if yaw is None:
+                    yaw = math.atan2(y - pose["y"], x - pose["x"])
+                return await self._send(self.client, NavigateToPose.Goal(
+                    pose=self._pose(x, y, yaw), behavior_tree=str(self.tree_dir / "pick_to_pose.xml")))
+            if self.node.map_grid is not self._corridor_grid:
+                self._locate_corridors(pose)
+            for wx, wy in corridor_route(self.corridors, (pose["x"], pose["y"]), (x, y)):
+                result = await self._patrol_leg(wx, wy)
+                if result != NavigationResult.SUCCEEDED:
+                    return result
+            return NavigationResult.SUCCEEDED
         except BaseException:
             # An unknown goal outcome must not permit a second motion goal.
             self._faulted = True
@@ -130,8 +157,54 @@ class Navigator:
             self._busy = False
             self._idle.set()
 
+    async def _patrol_leg(self, x: float, y: float) -> NavigationResult:
+        if self.cancel_requested:
+            return NavigationResult.CANCELED
+        pose = self.node.position
+        if pose is None or not self.node.motion_ready() or not self.through.server_is_ready():
+            return NavigationResult.FAILED
+        dx, dy = x - pose["x"], y - pose["y"]
+        yaw = math.atan2(dy, dx) if dx or dy else pose["yaw"]
+        turn = (yaw - pose["yaw"] + math.pi) % (2 * math.pi) - math.pi
+        if abs(math.degrees(turn)) > TURN_FIRST and self.spin.server_is_ready():
+            spin = Spin.Goal(target_yaw=turn)
+            spin.time_allowance.sec = 10
+            result = await self._send(self.spin, spin)
+            if self.cancel_requested or result == NavigationResult.CANCELED:
+                return NavigationResult.CANCELED
+            if result == NavigationResult.FAILED:
+                logger.warning("patrol_pre_turn_failed; Nav2 will attempt the leg")
+        if not self.node.motion_ready():
+            return NavigationResult.FAILED
+        count = max(1, int(math.hypot(dx, dy) / STEP))
+        poses = [self._pose(pose["x"] + dx * i / count, pose["y"] + dy * i / count, yaw)
+                 for i in range(1, count + 1)]
+        logger.info("patrol_leg goal=(%.3f, %.3f) poses=%d", x, y, count)
+        return await self._send(self.through, NavigateThroughPoses.Goal(poses=poses))
+
+    async def _send(self, client, goal) -> NavigationResult:
+        if self.cancel_requested:
+            return NavigationResult.CANCELED
+        self._cancel_sent = False
+        feedback = None if client is self.spin else self.on_feedback
+        handle = await await_ros_future(client.send_goal_async(goal, feedback_callback=feedback))
+        if not handle.accepted:
+            logger.warning("navigation_goal_rejected")
+            return NavigationResult.FAILED
+        self.goal_handle = handle
+        try:
+            if self.cancel_requested:
+                await self.cancel()
+            response = await await_ros_future(handle.get_result_async())
+        finally:
+            self.goal_handle = None
+        result = {GoalStatus.STATUS_SUCCEEDED: NavigationResult.SUCCEEDED,
+                  GoalStatus.STATUS_CANCELED: NavigationResult.CANCELED}.get(response.status, NavigationResult.FAILED)
+        logger.info("navigation_finished result=%s ros_status=%s", result.value, response.status)
+        return result
+
     async def cancel(self) -> None:
-        """Request cancellation; go_to still owns the final action result."""
+        """Request cancellation and leave the terminal result to the goal owner."""
         if not self._busy:
             return
         self.cancel_requested = True
@@ -142,7 +215,8 @@ class Navigator:
                 response = await asyncio.wait_for(
                     await_ros_future(handle.cancel_goal_async()), timeout=5.0
                 )
-                self._cancel_sent = True
+                if self.goal_handle is handle:
+                    self._cancel_sent = True
                 if not response.goals_canceling:
                     logger.warning("navigation_cancel_not_accepted; waiting for final result")
 

@@ -27,7 +27,7 @@ PICK = {"running": False, "lines": [], "line_no": 0, "exit_code": None, "track_i
 SSH = ["ssh", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", HOST]
 API_ROUTES = (
     ("POST", re.compile(r"^/auth/login$")),
-    ("GET", re.compile(r"^/robots/[1-9][0-9]*/state$")),
+    ("GET", re.compile(r"^/robots/[1-9][0-9]*/(?:state|live-path)$")),
     ("POST", re.compile(r"^/robots/[1-9][0-9]*/patrol/stop$")),
     ("GET", re.compile(r"^/debug/robots/[1-9][0-9]*/telemetry$")),
     ("GET", re.compile(r"^/debug/robots/[1-9][0-9]*/patrol/plan$")),

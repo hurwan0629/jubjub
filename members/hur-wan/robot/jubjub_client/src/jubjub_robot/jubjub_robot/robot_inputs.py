@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from builtin_interfaces.msg import Time as TimeMsg
+from .patrol_policy import MIN_DRIVE_VOLTAGE
 from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, TrackMetadata
 
 if TYPE_CHECKING:
@@ -16,11 +17,13 @@ from geometry_msgs.msg import PointStamped
 from hurwan_robot_interfaces.msg import TrashDetectionArray, TrashTrack, TrashTrackArray
 from hurwan_robot_interfaces.srv import RefineDepth
 from message_filters import Subscriber, TimeSynchronizer
+from nav_msgs.msg import OccupancyGrid, Path
 
 from rclpy.node import Node
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 
-from sensor_msgs.msg import CompressedImage
+from sensor_msgs.msg import CameraInfo, CompressedImage
 from std_msgs.msg import Bool, UInt16
 
 from tf2_geometry_msgs import do_transform_point
@@ -42,7 +45,7 @@ class RobotInputs(Node):
 
     MAX_AGE_SEC = 5.0
     FUTURE_TOLERANCE_SEC = 0.5
-    MIN_MOTION_VOLTAGE = 10.0
+    MIN_MOTION_VOLTAGE = MIN_DRIVE_VOLTAGE
 
     def __init__(self, manager: "TrackReceiver", debug: bool = False) -> None:
         super().__init__("jubjub_robot_inputs")
@@ -51,8 +54,10 @@ class RobotInputs(Node):
 
         # Latest observations
         self.position: Pose | None = None
+        self.map_grid: OccupancyGrid | None = None
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
+        self.latest_plan: tuple[int, list[tuple[float, float]]] | None = None
         self.battery_received_at: float = 0.0
         self.lidar_healthy = False
         self.lidar_received_at = 0.0
@@ -83,6 +88,10 @@ class RobotInputs(Node):
         )
 
         self.create_subscription(Bool, "/jubjub/lidar_healthy", self.on_lidar_health, 10)
+        self.create_subscription(OccupancyGrid, "/map", self.on_map,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.create_subscription(Path, "/plan", self.on_plan, 1)
+        self.create_subscription(CameraInfo, "/depth_cam/rgb/camera_info", self.on_camera_info, qos_profile_sensor_data)
 
         self.create_subscription(
             CompressedImage,
@@ -130,6 +139,21 @@ class RobotInputs(Node):
     def on_lidar_health(self, message: Bool) -> None:
         self.lidar_healthy = message.data
         self.lidar_received_at = time.monotonic()
+
+    def on_map(self, grid: OccupancyGrid) -> None:
+        self.map_grid = grid
+
+    def on_plan(self, message: Path) -> None:
+        patrol_id = self.manager.patrol_id
+        if patrol_id is None or message.header.frame_id != "map" or not self.is_fresh(message.header.stamp):
+            return
+        points = [(p.pose.position.x, p.pose.position.y) for p in message.poses]
+        if all(math.isfinite(x) and math.isfinite(y) for x, y in points):
+            self.latest_plan = (patrol_id, points)
+
+    def on_camera_info(self, message: CameraInfo) -> None:
+        if message.width > 0 and message.height > 0:
+            self.manager.image_size = (message.width, message.height)
 
     def on_image(self, message: CompressedImage) -> None:
         if self.is_jpeg(message):

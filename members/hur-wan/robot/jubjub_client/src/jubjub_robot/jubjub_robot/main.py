@@ -30,6 +30,7 @@ async def spin_ros(node: RobotInputs) -> None:
 
 async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: RobotInputs) -> None:
     last_servo_check_at = float("-inf")
+    sent_plan = None
     while True:
         if manager.pick_executor is not None and time.monotonic() - last_servo_check_at >= 5.0:
             last_servo_check_at = time.monotonic()
@@ -48,6 +49,12 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
 
             try:
                 await adapter.send_status(data)
+                plan = inputs.latest_plan
+                if plan is not None and plan[0] == manager.patrol_id:
+                    version = (adapter.websocket, plan)
+                    if version != sent_plan:
+                        await adapter.send_path("patrol_route", *plan)
+                        sent_plan = version
             except Exception:
                 logger.exception("Status send failed; waiting for reconnect")
 
@@ -56,15 +63,8 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
 
 async def motion_safety_loop(manager: JubjubManager, navigator, inputs: RobotInputs) -> None:
     while True:
-        reason = inputs.motion_block_reason() if navigator.moving else None
-        if reason is not None:
-            logger.warning("motion_blocked patrol_id=%s reason=%s", manager.patrol_id, reason)
-            manager.request_stop()
-            try:
-                await navigator.cancel()
-                await asyncio.wait_for(navigator.wait_idle(), timeout=10.0)
-            except Exception:
-                logger.exception("Motion stop unconfirmed after lidar or battery fault")
+        if navigator.moving or manager.patrol_id is not None:
+            manager.check_motion(inputs.motion_block_reason(), driving=navigator.moving)
         await asyncio.sleep(0.2)
 
 

@@ -167,17 +167,25 @@ class ServerAdapter:
         await self.websocket.send(json.dumps(make_ack(command_id, accepted, reason)))
 
     async def send_status(self, data: JsonObject) -> None:
-        """Send periodic telemetry; the server does not ACK status messages."""
+        await self._send_telemetry("status", data)
+
+    async def send_path(self, kind: str, patrol_id: int, points: list[tuple[float, float]]) -> None:
+        if kind not in ("patrol_route", "patrol_trail"):
+            raise ValueError(f"Unknown patrol path: {kind}")
+        await self._send_telemetry(kind, {"patrol_id": patrol_id,
+                                         "points": [{"x": x, "y": y} for x, y in points]})
+
+    async def _send_telemetry(self, kind: str, data: JsonObject) -> None:
         if self.websocket is None:
             raise RuntimeError("WebSocket is not connected")
         await self.websocket.send(
             json.dumps(
                 {
-                    "type": "status",
+                    "type": kind,
                     "message_id": str(uuid4()),
                     "occurred_at": datetime.now(timezone.utc).isoformat(),
                     "data": data,
-                }
+                }, allow_nan=False
             )
         )
 

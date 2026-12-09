@@ -85,6 +85,7 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
         picker = Mock()
         picker.ready.return_value = True
         manager = JubjubManager(object(), pick_executor=picker, inputs=inputs)
+        manager.image_size = (640, 360)
         manager.update_candidates([candidate(1)])
         self.assertIsNone(manager._select_image_candidate())
         manager.update_candidates([candidate(2)])
@@ -117,6 +118,7 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
                  "bbox": [100, 100, 200, 200], "observed": True,
                  "last_seen": {"sec": 100, "nanosec": 1}, "x": .25, "y": 0, "z": .04}
         inputs = Mock(jpeg=b"image", position={"x": 0, "y": 0})
+        inputs.grasp_point = AsyncMock(return_value=None)
         inputs.ready.return_value = True
         inputs.is_track_fresh.return_value = True
         picker = Mock()
@@ -149,6 +151,7 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
                  "bbox": [100, 100, 200, 200], "observed": True,
                  "last_seen": {"sec": 100, "nanosec": 1}, "x": .25, "y": 0, "z": .04}
         inputs = Mock(jpeg=b"image", position={"x": 0, "y": 0})
+        inputs.grasp_point = AsyncMock(return_value=None)
         inputs.ready.return_value = True
         inputs.is_track_fresh.return_value = True
         picker = Mock()

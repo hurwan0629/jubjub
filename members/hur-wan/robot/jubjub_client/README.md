@@ -110,3 +110,19 @@ Do not run individual entry points alongside the combined launch.
 PickExecutor.ready() remains False until the actual grasp/store interface
 and physical safety conditions are verified. The client package was built on
 the Jetson and unit tests passed without starting Nav2, client, or arm motion.
+
+## 순찰 복구 시간과 배터리 예산
+
+주행 중 라이다가 끊기면 진행 중인 Nav2 목표를 취소하고 정지한다. 기본 30초 안에 복구되면 같은 경유점이나 홈을 다시 요청한다. 쓰레기에 접근 중이었다면 새 관측도 확인한다. 시간이 지나면 그 자리에서 오류를 보고하고 순찰을 종료한다. 이동할 수 없는 경유점은 한 번 재시도하고 다음 지점으로 넘어간다. 전부 실패하면 `path_blocked`를 보고하고 복귀한다. 정상 완주와 앱의 명시적 중단도 기존과 같이 홈으로 돌아간다.
+
+`~/.config/jubjub/robot.env`에서 다음 값을 설정하면 다음 클라이언트 시작 때 적용된다.
+
+```bash
+export JUBJUB_MOTION_RECOVERY_SECONDS=30
+export JUBJUB_RETURN_VOLTS_PER_M=0.047
+```
+
+주행 전과 주행 중 현재 전압이 `10.0 V + 홈까지 거리(m) × 소모율(V/m)` 이하이면 복귀한다. 10.0 V 미만이면 기존 주행 차단이 홈 이동에도 적용된다. 이 버전은 현재 지도 좌표와 홈 사이의 직선거리를 사용한다. 장애물을 따라 우회하면 실제 주행거리가 더 길 수 있다.
+초기 소모율은 순찰 #84의 오도메트리 1.376 m와 정지 전압 차이 0.064 V에서 구했다. 이동 전후 각각 5초를 제외한 10초간의 중앙값은 10.349 V와 10.285 V였다. 정지·회전 소비와 전압 강하가 섞인 짧은 시험값이므로 장거리·다른 배터리에서는 다시 측정한다.
+
+계산식을 교체할 때는 `patrol_policy.py`의 `PatrolPolicy.required_home_voltage(distance_m)`를 재정의하고 `JubjubManager(..., policy=...)`로 전달한다. 반환값은 홈에 도착하기 위해 현재 필요한 최소 전압(V)이다. 경유점 처리와 Nav2 취소·재개 코드는 이 계산식에 의존하지 않는다.

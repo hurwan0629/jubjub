@@ -2,7 +2,11 @@ import asyncio
 import json
 import os
 import unittest
-from unittest.mock import Mock, patch
+
+import yaml
+from pathlib import Path
+from xml.etree import ElementTree
+from unittest.mock import AsyncMock, Mock, patch
 
 from jubjub_robot.jubjub_manager import JubjubManager, RobotState
 from jubjub_robot.robot_types import NavigationResult
@@ -10,6 +14,81 @@ from jubjub_robot.server_adapter import ServerAdapter
 
 
 class TestEventRetry(unittest.IsolatedAsyncioTestCase):
+    def test_navigation_recovery_waits_before_short_backup(self):
+        config = Path(__file__).resolve().parents[1] / "config"
+        for filename in ("patrol_to_pose.xml", "pick_to_pose.xml"):
+            tree = ElementTree.parse(config / filename)
+            root = tree.find("BehaviorTree/RecoveryNode")
+            self.assertEqual(root.get("number_of_retries"), "2")
+            recovery = root.find("ReactiveFallback/RoundRobin")
+            self.assertEqual([n.tag for n in recovery], ["Wait", "BackUp"])
+            self.assertEqual(float(recovery[1].get("backup_dist")), .10)
+            self.assertIsNotNone(root.find(".//FollowPath"))
+            self.assertEqual(len(root.findall(".//ClearEntireCostmap")), 2)
+
+    def test_patrol_and_pick_trees_select_installed_profiles(self):
+        config = Path(__file__).resolve().parents[1] / "config"
+        with (config / "nav2_params_lidar_only.yaml").open(encoding="utf-8") as f:
+            nav = yaml.safe_load(f)
+        with (config / "nav2_controller_teb_trial.yaml").open(encoding="utf-8") as f:
+            controller = yaml.safe_load(f)["controller_server"]["ros__parameters"]
+        plans = nav["planner_server"]["ros__parameters"]
+        defaults = nav["bt_navigator"]["ros__parameters"]
+        for file, goal, xy, yaw, tolerance in [
+            (defaults["default_nav_through_poses_bt_xml"], "ComputePathThroughPoses", .15, 3.15, .5),
+            (defaults["default_nav_to_pose_bt_xml"], "ComputePathToPose", .15, 3.15, .5),
+            ("pick_to_pose.xml", "ComputePathToPose", .08, .15, .05),
+        ]:
+            tree = ElementTree.parse(config / file)
+            planner = tree.find(".//" + goal).get("planner_id")
+            checker = tree.find(".//FollowPath").get("goal_checker_id")
+            self.assertIn(planner, plans["planner_plugins"])
+            self.assertIn(checker, controller["goal_checker_plugins"])
+            self.assertEqual(plans[planner]["tolerance"], tolerance)
+            self.assertEqual((controller[checker]["xy_goal_tolerance"], controller[checker]["yaw_goal_tolerance"]),
+                             (xy, yaw))
+        follow = controller["FollowPath"]
+        self.assertEqual(follow["min_obstacle_dist"], .10)
+        self.assertEqual(follow["max_vel_y"], nav["velocity_smoother"]["ros__parameters"]["max_velocity"][1])
+        for name, layer in [("global_costmap", "obstacle_layer"), ("local_costmap", "voxel_layer")]:
+            params = nav[name][name]["ros__parameters"]
+            self.assertEqual(params[layer]["observation_sources"], "scan")
+            self.assertEqual(params.get("filters", []), ["keepout_filter"] if name == "global_costmap" else [])
+
+    async def test_matching_live_plan_is_resent_on_change_or_reconnect(self):
+        from jubjub_robot.main import status_loop
+
+        manager = JubjubManager(object())
+        manager.patrol_id = 85
+        adapter = ServerAdapter("ws://unused", 26, "test-token")
+        adapter.ready = True
+        first = adapter.websocket = Mock(send=AsyncMock())
+        second = Mock(send=AsyncMock())
+        route = [(0., 0.), (1., 1.), (2., 0.)]
+        inputs = Mock(position={"x": 0., "y": 0., "yaw": 0.}, battery_voltage=12., latest_plan=(84, route))
+        turns = 0
+
+        async def tick(_):
+            nonlocal turns
+            turns += 1
+            if turns == 1:
+                inputs.latest_plan = (85, route)
+            elif turns == 3:
+                inputs.latest_plan = (85, [(0., 0.), (1., -1.), (2., 0.)])
+            elif turns == 4:
+                adapter.websocket = second
+            elif turns == 5:
+                raise asyncio.CancelledError
+
+        with patch("jubjub_robot.main.asyncio.sleep", tick), self.assertRaises(asyncio.CancelledError):
+            await status_loop(adapter, manager, inputs)
+        def plans(socket):
+            packets = [json.loads(call.args[0]) for call in socket.send.await_args_list]
+            return [m["data"] for m in packets if m["type"] == "patrol_route"]
+        self.assertEqual([data["points"][1]["y"] for data in plans(first)], [1., -1.])
+        self.assertEqual(plans(second), plans(first)[-1:])
+        self.assertEqual(plans(second)[0]["patrol_id"], 85)
+
     async def test_event_waits_for_connection_and_reuses_message_id(self):
         adapter = ServerAdapter("ws://unused", 1, "test-token")
         sent = []
@@ -50,11 +129,13 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
 class TestReturnHome(unittest.IsolatedAsyncioTestCase):
     async def test_canceled_return_clears_task_only_after_server_ack(self):
         acknowledged = asyncio.Event()
+        reporting = asyncio.Event()
         sent = []
 
         class Adapter:
             async def send_event(self, kind, data):
                 sent.append((kind, data))
+                reporting.set()
                 await acknowledged.wait()
 
         class Navigator:
@@ -63,7 +144,7 @@ class TestReturnHome(unittest.IsolatedAsyncioTestCase):
             def ready(self):
                 return True
 
-            async def go_to(self, _x, _y):
+            async def go_patrol(self, _x, _y):
                 return NavigationResult.CANCELED
 
         class Inputs:
@@ -76,7 +157,7 @@ class TestReturnHome(unittest.IsolatedAsyncioTestCase):
         manager.patrol_id = 55
         manager.home = {"x": 0.0, "y": 0.0}
         task = asyncio.create_task(manager.return_home("stopped"))
-        await asyncio.sleep(0)
+        await asyncio.wait_for(reporting.wait(), 1)
         self.assertEqual(manager.patrol_id, 55)
         self.assertEqual(sent[0][0], "error")
         self.assertEqual(sent[0][1]["action"], "stopped")
@@ -116,7 +197,9 @@ class TestReturnHome(unittest.IsolatedAsyncioTestCase):
             def ready(self):
                 return True
 
-            async def go_to(self, x, y):
+            plan = staticmethod(list)
+
+            async def go_patrol(self, x, y):
                 self.goals.append((x, y))
                 return NavigationResult.SUCCEEDED if (x, y) == (0, 0) else NavigationResult.FAILED
 
@@ -159,7 +242,9 @@ class TestReturnHome(unittest.IsolatedAsyncioTestCase):
             def ready(self):
                 return True
 
-            async def go_to(self, x, y):
+            plan = staticmethod(list)
+
+            async def go_patrol(self, x, y):
                 self.goals.append((x, y))
                 return NavigationResult.SUCCEEDED
 

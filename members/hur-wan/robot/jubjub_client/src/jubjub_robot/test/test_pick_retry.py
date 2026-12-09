@@ -1,5 +1,6 @@
 import asyncio
 import math
+import time
 import unittest
 from unittest.mock import AsyncMock
 
@@ -36,6 +37,56 @@ class Inputs:
 
 
 class PickRetryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_patrol85_skips_clipped_views_and_can_select_a_fourth_candidate(self):
+        inputs = Inputs()
+        inputs.jpeg_received_at = inputs.tracks_received_at = time.monotonic()
+        picker = type("Picker", (), {"ready": lambda self: True})()
+        manager = JubjubManager(object(), inputs=inputs, pick_executor=picker)
+        manager.image_size = (640, 360)
+        point = {"seq": 0, "x": 1.0, "y": 0.0}
+        for track_id, box in [(8, [486, 0, 639, 228]), (11, [0, 0, 129, 328])]:
+            for stamp in (1, 2):
+                manager.update_tracks([{**track(track_id, stamp), "bbox": box}])
+                self.assertIsNone(manager._select_target(point))
+        manager._reobserve_approach = AsyncMock(return_value=None)
+        for track_id in (8, 11, 12):
+            manager.update_tracks([])
+            await manager._approach_and_pick(track(track_id), point)
+        bag = {**track(18, 8), "bbox": [320, 18, 449, 90]}
+        manager.update_tracks([bag])
+        self.assertIsNone(manager._select_target(point))
+        manager.update_tracks([bag])
+        self.assertIsNone(manager._select_target(point))
+        manager.update_tracks([{**bag, "last_seen": {"sec": 9, "nanosec": 0}}])
+        self.assertEqual(manager._select_target(point)["track_id"], 18)
+
+        tray = {**track(12, 10), "material": "plastic", "confidence": .424}
+        self.assertNotIn(12, manager.handled_tracks)
+        manager.update_tracks([tray])
+        manager.update_tracks([])
+        manager.update_tracks([{**tray, "confidence": .569, "last_seen": {"sec": 11, "nanosec": 580000000}}])
+        self.assertEqual(manager._select_target(point)["track_id"], 12)
+
+    async def test_failed_image_refinement_yields_until_the_candidate_changes(self):
+        inputs = Inputs()
+        picker = type("Picker", (), {"ready": lambda self: True})()
+        manager = JubjubManager(object(), inputs=inputs, pick_executor=picker)
+        manager.image_size = (640, 360)
+        manager._wait_image_candidate = AsyncMock(return_value=None)
+        def image_candidate(stamp, x=100):
+            return {"stamp": {"sec": stamp, "nanosec": 0}, "class_id": 0,
+                    "class_name": "general", "bbox": [x, 80, x+50, 150],
+                    "has_depth": False, "confidence": .8}
+        manager.update_candidates([image_candidate(1)])
+        manager.update_candidates([image_candidate(2)])
+        await manager._approach_and_pick(manager._select_image_candidate(), {"seq": 0, "x": 1., "y": 0.})
+        for stamp in range(3, 9):
+            manager.update_candidates([image_candidate(stamp)])
+            self.assertIsNone(manager._select_image_candidate())
+        manager.update_candidates([image_candidate(9, 300)])
+        manager.update_candidates([image_candidate(10, 300)])
+        self.assertIsNotNone(manager._select_image_candidate())
+
     @unittest.skipUnless(hasattr(JubjubManager, "_box_near"), "local retry variant")
     def test_shifted_box_is_still_visible_near_original_place(self):
         self.assertTrue(JubjubManager._box_near([165, 100, 225, 160],
@@ -57,6 +108,31 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
         found = await manager._confirm_nearby_track(track())
         await task
         self.assertEqual(found["track_id"], 2)
+
+    async def test_stationary_second_view_matches_the_selected_image_region(self):
+        manager = JubjubManager(object(), inputs=Inputs())
+        selected = [90, 80, 160, 150]
+        other = {"class_id": 0, "confidence": .9, "bbox": [425, 80, 495, 150], "stamp": {"sec": 2, "nanosec": 0}}
+        manager.latest_candidates = [other]
+        observe = asyncio.create_task(manager._wait_image_candidate(0, (1, 0), selected))
+        await asyncio.sleep(.075)
+        self.assertFalse(observe.done())
+        same = {**other, "bbox": [98, 85, 168, 155], "stamp": {"sec": 3, "nanosec": 0}}
+        manager.latest_candidates = [same]
+        self.assertEqual(await asyncio.wait_for(observe, .5), same)
+
+    async def test_target_lost_during_nav_cancel_is_reobserved_before_approach(self):
+        picker = type("Picker", (), {"ready": lambda self: True})()
+        manager = JubjubManager(object(), inputs=Inputs(), pick_executor=picker)
+        original, replacement = track(12), track(15, 2)
+        manager.latest_tracks = [{**original, "observed": False}]
+        manager._reobserve_approach = AsyncMock(return_value=replacement)
+        manager._confirm_track = AsyncMock(return_value=replacement)
+        manager.handle_detection = AsyncMock()
+        await manager._approach_and_pick(original, {"seq": 1, "x": 1., "y": 0.})
+        manager._reobserve_approach.assert_awaited_once_with(original)
+        manager.handle_detection.assert_awaited_once_with(replacement, image_candidate=None)
+        self.assertEqual(manager.handled_tracks, {12, 15})
 
     async def test_approach_uses_nearby_id_when_selected_id_disappears(self):
         picker = type("Picker", (), {"ready": lambda self: True})()
@@ -137,7 +213,6 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
         adapter.send_event = AsyncMock()
         manager = JubjubManager(adapter, pick_executor=picker, inputs=inputs)
         manager.latest_tracks = [track()]
-        manager.collection_attempts = 1
         manager.refine_target = AsyncMock(return_value=track())
         manager._pick_visual_status = AsyncMock(side_effect=["present", "absent"])
         manager._confirm_nearby_track = AsyncMock(return_value=track(2, 2))
@@ -150,7 +225,6 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(call.kwargs["grasp_axis_map"], math.pi / 4)
             self.assertEqual((call.args[0]["x"], call.args[0]["y"]), (.24, .02))
         picker.deposit.assert_awaited_once_with("general")
-        self.assertEqual(manager.collection_attempts, 2)
         self.assertEqual([call.args[0] for call in adapter.send_event.await_args_list],
                          ["detection", "pick_result"])
         self.assertEqual(adapter.send_event.await_args_list[-1].args[1]["result"], "collected")

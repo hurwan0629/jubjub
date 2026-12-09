@@ -54,7 +54,7 @@ def launch_setup(context):
         launch_arguments={
             'namespace': '',  
             'use_namespace': 'false',
-            'action_name': 'init',
+            'action_name': 'jubjub_patrol_init',
         }.items(),
     )
 
