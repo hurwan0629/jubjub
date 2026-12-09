@@ -4,6 +4,8 @@ Specification: `../indoor-classroom-map.md`.
 
 ## Active assets
 
+- `assets/classroom-demo/room-04-plan.png` (active since 2026-12-09): flat plan drawn from the team's annotations on the 4x room_04 SLAM image. Outer blue line = inner wall faces x [0.27, 6.67], y [-0.67, 7.73], except the left wall, moved out to x = -0.3 so the fixed SLAM start (0, 0) and station 26 sit 0.3 m inside on the floor; inner blue boxes = desk rows (desks toward the board, chairs behind); small lower-right box = teacher desk; a desk-colored box at x [0.30, 1.46], y [0.39, 1.06]. It covers the full SLAM extent at 200 px/m, so `imageRegistration` is identity (one tile). Room exterior is transparent. The 3D preview of the same layout is `../Claude outputs/room_04_3d_preview.html`.
+- The two classroom PNGs below are kept but no longer displayed.
 - `assets/classroom-demo/classroom-no-lockers.png`: active edited classroom image with the lower-left locker removed and replaced with floor; the original is retained separately.
 - `assets/classroom-demo/classroom-original.png`: restored original generated classroom image, copied byte-for-byte from its generation source. The original PNG remains byte-for-byte unchanged. Display-time rectangular registration aligns the inner walls, locker front and desk row centers to room_04. Coordinate bounds, tap editing and robot positioning are unchanged. Furniture remains illustrative rather than a surveyed drawing.
 - `assets/classroom-demo/floorplan.svg`: measured reference drawing retained for coordinate QA only; not displayed by the app.
