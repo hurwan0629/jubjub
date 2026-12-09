@@ -1,4 +1,6 @@
 # [순찰 판단] 서버 명령 처리, LAPS바퀴 순찰·귀가·정지, 센서 이상 대기
+# 역할 분담: 목적지·순서(seq)는 서버가 지정 → 점 사이의 복도 경로·회전·장애물 회피는 로봇(navigator+Nav2)이 결정
+# 경로 3종: patrol_route(빨강·전체 예정, 시작 1회) / patrol_plan(파랑·눈앞 회피, 최대 1초) / patrol_trail(초록·지나온 길, 0.2m마다)
 
 import asyncio
 import math
@@ -88,9 +90,9 @@ class JubjubManager:
 
     # ===== 2. 순찰 진행 · 귀가 · 정지 =====
     async def run_patrol(self):   # 점들을 LAPS바퀴 돌고 집으로 복귀
-        route = self.navigator.plan([(x, y) for _, x, y in self.points] + [self.home])
-        self.inputs.show_route(route)
-        self.server.path('patrol_route', self.patrol_id, route)
+        route = self.navigator.plan([(x, y) for _, x, y in self.points] + [self.home])   # 서버 점들 사이에 복도 코너를 끼워 전체 예정 경로 생성
+        self.inputs.show_route(route)                                                     # viewer.html 빨간선(/patrol_route) 표시
+        self.server.path('patrol_route', self.patrol_id, route)                           # 서버(앱)에도 전체 예정 경로 1회 전송
         print(f'순찰 {self.patrol_id} 시작: 점 {len(self.points)}개, {LAPS}바퀴')
         try:
             for lap in range(LAPS):

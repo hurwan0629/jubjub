@@ -1,4 +1,5 @@
 # [이동 · Nav2] Nav2 실행·속도·종료, 복도 찾기, 회전·직선 주행
+# 이동 방식: 서버 점 사이를 ①복도 코너 계산 → ②60도 초과 시 제자리 회전 + 0.5m 직선 → ③Nav2+금지구역으로 장애물 회피
 
 import asyncio
 import math
@@ -205,7 +206,7 @@ class Navigator:
     def ready(self):   # Nav2가 주행 명령을 받을 수 있는지
         return not self.faulted and self.line_client.server_is_ready()   # server_is_ready: 액션 서버 준비 확인
 
-    def plan(self, points):   # 순찰 시작 시 복도 탐색 + 전체 예상 경로 계산
+    def plan(self, points):   # 순찰 시작 시 1회: 서버 점들 사이에 복도 코너를 끼워 전체 예정 경로(빨간선) 계산
         p = self.node.last_position
         self.found = find_corridor(self.node.map, p['x'], p['y'])
         print('복도를 못 찾음 → 곧게 감' if self.found is None else f'가운데 통로 x = {self.found[0]:.2f}')

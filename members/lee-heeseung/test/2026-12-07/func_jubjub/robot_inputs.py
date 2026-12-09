@@ -56,11 +56,11 @@ class RobotInputs(Node):
         self.create_subscription(CompressedImage, '/depth_cam/rgb/image_raw/compressed', self._on_camera, qos_profile_sensor_data)
         # setattr(self, 'map', m): self.map = m 과 동일 (한 줄 람다에서 대입할 때 사용)
         self.create_subscription(OccupancyGrid, '/map', lambda m: setattr(self, 'map', m), latched)
-        self.create_subscription(Path, '/plan', self._on_plan, 10)   # Nav2 실시간 회피 경로(파란선) 받기
+        self.create_subscription(Path, '/plan', self._on_plan, 10)   # Nav2 실시간 회피 경로 (viewer 파란선 → 서버 patrol_plan)
 
         # create_publisher: ROS 토픽 보내기 창구 생성 (갈 경로·지나온 길·초기 위치)
-        self.route_pub = self.create_publisher(Path, '/patrol_route', latched)
-        self.trail_pub = self.create_publisher(Path, '/patrol_trail', latched)
+        self.route_pub = self.create_publisher(Path, '/patrol_route', latched)   # viewer 빨간선 (전체 예정, 시작 1회)
+        self.trail_pub = self.create_publisher(Path, '/patrol_trail', latched)   # viewer 초록선 (지나온 길, 0.2m마다)
         self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
         self.create_timer(0.5, self.check_lidar)   # create_timer: 0.5초마다 check_lidar 자동 실행
 
