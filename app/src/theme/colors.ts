@@ -18,7 +18,7 @@ export const colors = {
   chipText: '#162044', // 선택 안 된 로봇 칩 글자
   robotAlt: '#f09628', // 두 번째 로봇의 지도 경로 · 마커 (A-02 지도 Jubi 2)
   patrolRoute: '#22c55e', // 로봇이 보낸 전체 순찰 경로
-  navPlan: '#38bdf8', // 로봇이 현재 이동할 경로
+  navPlan: '#1d4ed8', // 로봇이 현재 이동할 경로
   robotIconText: '#4b3c0b', // 노란 받침 위 글자 (멈춤 · 복귀 중 배지)
   onBrandSoft: 'rgba(255, 255, 255, 0.22)', // 파란 카드 위 반투명 버튼 (순찰 멈추기)
 

@@ -96,7 +96,7 @@ test('live overlay updates robot and route geometry without reloading the scene'
   assert.equal(group.children.length, 0);
 });
 
-test('3D route is solid green and the current plan is solid sky blue', () => {
+test('3D route is solid green and the current plan is solid dark blue', () => {
   const THREE = require('three'),
     scene = new THREE.Scene();
   const context = vm.createContext({ THREE, scene, window: {}, dirty: false });
@@ -108,8 +108,10 @@ test('3D route is solid green and the current plan is solid sky blue', () => {
   context.window.updateClassroomLive({ type: 'classroom-live', route: points, plan: points, robot: null });
   const [route, plan] = scene.children[0].children;
   assert.equal(route.material.color.getHex(), 0x22c55e);
-  assert.equal(plan.material.color.getHex(), 0x38bdf8);
+  assert.equal(plan.material.color.getHex(), 0x1d4ed8);
   assert.equal(route.material.isLineDashedMaterial, undefined);
   assert.equal(plan.material.isLineDashedMaterial, undefined);
   assert.ok(plan.renderOrder > route.renderOrder);
+  assert.equal(plan.isMesh, true);
+  assert.ok(plan.geometry.attributes.position.count >= 6);
 });

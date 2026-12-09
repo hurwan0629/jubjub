@@ -153,7 +153,7 @@ function OutdoorMapScreen({ navigation }: Props) {
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  // 로봇이 보낸 전체 경로는 초록, 현재 이동 경로는 하늘색 실선으로 표시해요.
+  // 로봇이 보낸 전체 경로는 초록, 현재 이동 경로는 진한 파란색 실선으로 표시해요.
   const robotIds = (data?.routes ?? []).flatMap((route) => (route.robotId ? [route.robotId] : []));
   const livePaths = useLivePaths(layer === 'live' ? robotIds : []);
   const routes = useMemo<ParkMapRoute[]>(
@@ -165,7 +165,9 @@ function OutdoorMapScreen({ navigation }: Props) {
         const ahead = livePathCoords(live?.plan);
         return [
           ...(full.length > 1 ? [{ id: `${id}-full`, coords: full, color: colors.patrolRoute, solid: true }] : []),
-          ...(ahead.length > 1 ? [{ id: `${id}-plan`, coords: ahead, color: colors.navPlan, solid: true }] : []),
+          ...(ahead.length > 1
+            ? [{ id: `${id}-plan`, coords: ahead, color: colors.navPlan, width: 5, solid: true }]
+            : []),
         ];
       }) ?? [],
     [data, livePaths],

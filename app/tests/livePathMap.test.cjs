@@ -54,7 +54,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
     },
     '@/hooks/usePatrols': { usePatrolPath: () => ({ data: { points: trail, errors: [], detections: [] } }) },
     '@/theme': {
-      colors: { brand: 'blue', textSub: 'gray', patrolRoute: '#22c55e', navPlan: '#38bdf8' },
+      colors: { brand: 'blue', textSub: 'gray', patrolRoute: '#22c55e', navPlan: '#1d4ed8' },
       space: {},
       radius: {},
       layout: {},
@@ -115,9 +115,10 @@ for (const indoor of [true, false]) {
         assert.deepEqual(map.routes[0].coords, full);
         assert.deepEqual(map.routes[1].coords, ahead);
         assert.equal(map.routes[0].color, '#22c55e');
-        assert.equal(map.routes[1].color, '#38bdf8');
+        assert.equal(map.routes[1].color, '#1d4ed8');
         assert.equal(map.routes[0].solid, true);
         assert.equal(map.routes[1].solid, true);
+        assert.equal(map.routes[1].width, 5);
         assert.equal(map.routes.length, 2);
         const robot = map.markers.find((marker) => marker.kind === 'robot');
         assert.ok(robot);
