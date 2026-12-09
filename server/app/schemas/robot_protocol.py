@@ -23,14 +23,14 @@ class Pose(Position):
 
 
 class Status(Input):
-    state: Literal["idle", "working", "returning", "error", "emptying"]
+    state: Literal["idle", "working", "returning", "paused", "error", "emptying"]
     patrol_id: Identifier | None = None
     position: Pose
     battery_voltage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
 
     @model_validator(mode="after")
     def patrol_state(self):
-        if self.state in ("working", "returning") and self.patrol_id is None:
+        if self.state in ("working", "returning", "paused") and self.patrol_id is None:
             raise ValueError("작업 중이면 순찰 번호가 필요해요")
         if self.state == "idle" and self.patrol_id is not None:
             raise ValueError("대기 중에는 순찰 번호가 없어요")

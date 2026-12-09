@@ -346,7 +346,7 @@ def test_stop_ack_waits_for_real_patrol_end(setup_client):
             assert future.result(timeout=10).json()["accepted"] is True
         db.expire_all()
         assert db.get(RobotTask, start["data"]["patrol_id"]).result is None
-        assert db.get(Robot, robot.id).status == "returning"
+        assert db.get(Robot, robot.id).status == "paused"
         ws.send_json(message("patrol_end", {"patrol_id": start["data"]["patrol_id"], "result": "stopped"}))
         assert ws.receive_json()["data"]["result"] == "ok"
         db.expire_all()
