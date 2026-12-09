@@ -21,12 +21,15 @@ export function usePushNotifications() {
       const generation = ++revision;
       if (!current) return;
       const notifications = await import('expo-notifications');
+      // 앱을 보고 있을 때(포그라운드) 온 푸시는 배너 · 소리 · 알림 센터 모두 띄우지 않아요.
+      // 알림 탭은 30초마다 목록을 다시 불러와서 앱 안에서는 그대로 보여요.
+      // 앱이 백그라운드이거나 꺼져 있을 때는 이 설정과 관계없이 OS가 알림을 띄워요.
       notifications.setNotificationHandler({
         handleNotification: async () => ({
-          shouldPlaySound: true,
-          shouldSetBadge: true,
-          shouldShowBanner: true,
-          shouldShowList: true,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+          shouldShowBanner: false,
+          shouldShowList: false,
         }),
       });
       await registerDevicePush({
