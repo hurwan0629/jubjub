@@ -11,7 +11,7 @@ import type { LatLng, MapDetection, PatrolPath, SavedRobotRoute, SavedRouteMap }
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
 import type { ParkMapHandle, ParkMapMarker, ParkMapRoute } from '@/components';
 import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
-import { isPatrolling, livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
+import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { useSavedRouteMap } from '@/hooks/useMap';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { selectRobot } from '@/hooks/useSelectedRobot';
@@ -72,14 +72,7 @@ function markersOf(data: SavedRouteMap): ParkMapMarker[] {
   );
   const robots: ParkMapMarker[] = data.routes.flatMap((route, r) =>
     route.position
-      ? [
-          {
-            id: `robot-${route.robotId ?? r}`,
-            kind: 'robot' as const,
-            position: route.position,
-            label: route.robotName,
-          },
-        ]
+      ? [{ id: `robot-${route.robotId ?? r}`, kind: 'robot', position: route.position, showLabel: false }]
       : [],
   );
   // 집기 불가 쓰레기 (최근 7일, 줍지 못한 것)
@@ -138,12 +131,6 @@ const MATERIAL_SHORT: Record<MapDetection['material'], string> = {
   general: '쓰레기',
 };
 
-const LEGEND = [
-  { icon: icons.legendBot, label: '로봇' },
-  { icon: icons.legendRecycle, label: '분리수거장' },
-  { icon: icons.legendHand, label: '집기 불가' },
-];
-
 type Props = CompositeScreenProps<BottomTabScreenProps<TabParams, 'Map'>, NativeStackScreenProps<RootParams>>;
 
 export function MapScreen(props: Props) {
@@ -167,22 +154,21 @@ function OutdoorMapScreen({ navigation }: Props) {
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  // 순찰 중인 로봇은 로봇이 계산한 지나갈 경로(점선)와 지나간 경로(실선)를 그려요.
-  const patrollingIds = (data?.routes ?? []).flatMap((route) =>
-    route.robotId && isPatrolling(route.status) ? [route.robotId] : [],
-  );
-  const livePaths = useLivePaths(layer === 'live' ? patrollingIds : []);
+  // 전체 순찰 경로는 회색, 현재 Nav2 예정 경로는 로봇 색상으로 겹쳐 보여줘요.
+  const robotIds = (data?.routes ?? []).flatMap((route) => (route.robotId ? [route.robotId] : []));
+  const livePaths = useLivePaths(layer === 'live' ? robotIds : []);
   const routes = useMemo<ParkMapRoute[]>(
     () =>
       data?.routes.flatMap((route, i) => {
         const id = route.robotId ?? `route-${i}`;
         const color = ROUTE_COLORS[i % ROUTE_COLORS.length];
         const live = route.robotId ? livePaths[route.robotId] : undefined;
-        const ahead = livePathCoords(live?.route);
-        const trail = livePathCoords(live?.trail);
+        const full = livePathCoords(live?.route);
+        const patrolRoute = full.length > 1 ? full : loopOf(route);
+        const ahead = livePathCoords(live?.plan);
         return [
-          { id, coords: ahead.length > 1 ? ahead : loopOf(route), color },
-          ...(trail.length > 1 ? [{ id: `${id}-trail`, coords: trail, color, solid: true }] : []),
+          ...(patrolRoute.length > 1 ? [{ id: `${id}-full`, coords: patrolRoute, color: colors.textSub }] : []),
+          ...(ahead.length > 1 ? [{ id: `${id}-plan`, coords: ahead, color, solid: true }] : []),
         ];
       }) ?? [],
     [data, livePaths],
@@ -352,16 +338,6 @@ function OutdoorMapScreen({ navigation }: Props) {
             />
           ) : layer === 'past' ? null : (
             <View style={s.bottomInfo}>
-              <View style={s.legend}>
-                {LEGEND.map((l) => (
-                  <View key={l.label} style={s.legendItem}>
-                    <Icon source={l.icon} size={18} />
-                    <Text variant="11-regular" color="textSub">
-                      {l.label}
-                    </Text>
-                  </View>
-                ))}
-              </View>
               {hasRoute ? <Button label="경로 편집" onPress={() => navigation.navigate('RouteEdit')} /> : null}
             </View>
           )}
@@ -414,16 +390,6 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   bottomInfo: { position: 'absolute', left: space[16], right: space[16], bottom: 14, gap: space[12] },
-  legend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    paddingHorizontal: space[12],
-    paddingVertical: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    ...softShadow,
-  },
-  legendItem: { alignItems: 'center', gap: 5 },
   notice: {
     position: 'absolute',
     left: space[16],

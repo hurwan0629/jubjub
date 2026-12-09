@@ -62,6 +62,31 @@ Authorization: Bearer <발급받은 로봇 토큰>
 
 ## 실행 설정
 
+### 앱 실시간 경로 연결
+
+예정 경로의 실제 입력은 로봇의 ROS `/plan` (`nav_msgs/msg/Path`)이에요.
+희승이 브랜치의 `func_jubjub` 클라이언트가 토픽 변경을 `patrol_plan`으로 보내요.
+서버는 이 메시지도 `{patrol_id, points:[{x,y}]}`로 받고, 최신 값만 메모리에 두며
+ACK 없이 앱에 전달해요. HTTP 조회와 앱 WebSocket 응답에는 `plan` 배열로 들어가요.
+앱은 이 `plan`만 실시간 예정 경로로 표시해요. `route`(기존 `patrol_route`)와
+`trail`(`patrol_trail`)은 별도로 유지해서 서로 덮어쓰지 않아요.
+빈 `patrol_plan`을 받으면 앱의 예정 경로를 지워요. 끝난 순찰·다른 로봇의 순찰은
+버리고, 늦은 메시지·좌표 변환·점 개수 제한·인증 규칙은 기존 경로와 같아요.
+
+앱은 `WS /ws/robots/{robot_id}/live-path`에 연결한 뒤 첫 메시지로
+`{"token":"사용자 로그인 JWT"}`를 10초 안에 보내요. URL에는 토큰을 넣지 않아요.
+담당 공원의 승인된 관리자와 총관리자만 구독할 수 있어요.
+
+서버는 연결 직후 API 4-17과 같은 `{taskId, route, trail}` JSON을 보내고,
+로봇 경로를 받으면 즉시 최신 값을 다시 보내요. 새 경로가 계산되어 같은
+`patrol_id`로 더 최신 `occurred_at`의 `patrol_route`가 오면 기존 경로를 교체해요.
+로봇이 재계산한 경로를 서버로 보내야 앱도 바뀐 경로를 표시할 수 있어요.
+순찰 종료 시 빈 경로를 보내고, 앱이 재접속하면 최신 경로를 다시 받아요.
+인증·권한은 전송마다 다시 확인하고, 유휴 연결은 30초마다 확인해요.
+인증 실패는 4401, 권한 없음은 4403, 인증 후 예상하지 않은 메시지는 4400으로 닫아요.
+앱은 인증·권한 실패를 제외한 연결 종료 시 1초부터 최대 30초 간격으로 다시 연결해요.
+기존 HTTP 조회와 로봇용 `/ws/robots` 메시지 형식은 유지해요.
+
 ```dotenv
 ROBOT_COMMAND_TIMEOUT_SECONDS=5
 ROBOT_HEARTBEAT_TIMEOUT_SECONDS=10

@@ -1,6 +1,7 @@
 // 서버 통신 공통 함수.
 // EXPO_PUBLIC_API_URL 이 비어 있으면 목업 데이터(api/mock)를 써요. 주소를 넣으면 서버에 만들어진 API(SERVER_READY)만
 // 서버로 보내고, 나머지는 계속 목업을 써요. 백엔드가 API를 만들면 SERVER_READY에 추가해요.
+// 판단 로그는 목업 없이 실제 서버만 사용해요. 주소가 없으면 연결 설정 안내를 보여줘요.
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
 export const USE_MOCK = API_URL === '';
@@ -34,6 +35,7 @@ const SERVER_READY: readonly ApiResource[] = [
   'robotRequests',
   'notifications',
   'reports', // 일일 보고 GET /reports/{date} (API 명세서 9-1)
+  'decisions', // 판단 로그 목록·상세 (API 명세서 9-2·9-3)
   'patrols', // 지난 순찰 GET /patrols?date=, GET /patrols/{id}/path
 ];
 

@@ -7,10 +7,10 @@ import type { ManagedPark } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, Text } from '@/components';
 import { classroomDemo } from '@/config/classroomDemo';
 import { useClassroomRobots, useClassroomRoute, useClassroomDetections } from '@/hooks/useClassroomDemo';
-import { isPatrolling, livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
+import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { icons } from '@/icons';
-import { colors, layout, radius, softShadow, space } from '@/theme';
+import { colors, layout, softShadow, space } from '@/theme';
 import { geoToCanvas, isRobotFresh, referenceTargets } from '@/utils/classroomCoordinates';
 import { formatTime } from '@/utils/date';
 import { loopPath } from '@/utils/route';
@@ -35,11 +35,11 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const pastOn = layer === 'past';
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
-  // 실시간: 순찰 중이면 로봇이 계산한 지나갈 경로(점선)와 지나간 경로(실선)를 그려요.
-  const livePaths = useLivePaths(!pastOn && robot && isPatrolling(robot.status) ? [robot.id] : []);
+  // 전체 순찰 경로와 현재 Nav2 예정 경로를 함께 보여줘요.
+  const livePaths = useLivePaths(!pastOn && robot ? [robot.id] : []);
   const livePath = robot ? livePaths[robot.id] : undefined;
-  const liveRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);
-  const liveTrail = useMemo(() => livePathCoords(livePath?.trail), [livePath]);
+  const liveRoute = useMemo(() => livePathCoords(livePath?.plan), [livePath]);
+  const fullRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);
   const { data: pastPath, refresh: refreshPath } = usePatrolPath(
     pastOn && past.selected?.hasPath ? past.selected.id : undefined,
     planned,
@@ -89,8 +89,9 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
               markers={markers}
               detections={pastOn ? [] : detections}
               now={now}
-              planned={pastOn ? undefined : liveRoute.length > 1 ? liveRoute : planned}
-              walked={pastOn ? pathCoords(pastPath) : liveTrail}
+              patrolRoute={pastOn ? undefined : fullRoute.length > 1 ? fullRoute : planned}
+              planned={pastOn ? undefined : liveRoute}
+              walked={pastOn ? pathCoords(pastPath) : undefined}
               stops={pastOn ? stops : undefined}
             />
           </View>
@@ -151,20 +152,6 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
                   {routeError?.message || error?.message || '지도 밖 좌표가 있어요. 공원 기준점을 확인해 주세요.'}
                 </Text>
               ) : null}
-              <View style={s.legend}>
-                {[
-                  { icon: icons.legendBot, label: '로봇' },
-                  { icon: icons.legendRecycle, label: '분리수거장' },
-                  { icon: icons.legendHand, label: '집기 불가' },
-                ].map((item) => (
-                  <View key={item.label} style={s.legendItem}>
-                    <Icon source={item.icon} size={18} />
-                    <Text variant="11-regular" color="textSub">
-                      {item.label}
-                    </Text>
-                  </View>
-                ))}
-              </View>
               <Button label="경로 편집" onPress={onEditRoute} />
             </View>
           ) : null}
@@ -217,14 +204,4 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   bottomInfo: { position: 'absolute', bottom: 14, left: space[16], right: space[16], gap: space[12] },
-  legend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    paddingHorizontal: space[12],
-    paddingVertical: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    ...softShadow,
-  },
-  legendItem: { alignItems: 'center', gap: 5 },
 });

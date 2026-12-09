@@ -212,7 +212,7 @@ function HomeContent({
   const robot = robots?.find((item) => item.id === selectedRobotId) ?? robots?.[0];
   const { data: today, reload: reloadToday } = useTodaySummary();
   const { data: notifications, reload: reloadNotifications } = useNotifications();
-  const { data: decisions, reload: reloadDecisions } = useDecisions({ limit: 3 });
+  const { data: decisions, error: decisionError, reload: reloadDecisions } = useDecisions({ limit: 3 });
 
   // 홈을 당겨서 새로고침하면 요약 · 알림 · 기록도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요)
   useEffect(() => {
@@ -418,28 +418,56 @@ function HomeContent({
       ) : null}
 
       {/* 에이전트가 방금 한 일 */}
-      {decisions ? (
-        <View style={s.section}>
-          <SectionHeader title="에이전트가 방금 한 일" action="더보기" />
-          <Text variant="12-regular" color="textSub">
-            최근 판단 {decisions.length}개
+      <View style={s.section}>
+        <SectionHeader
+          title="에이전트가 방금 한 일"
+          action="더보기"
+          onPress={() => navigation.navigate('DecisionLog')}
+        />
+        {decisionError ? (
+          <>
+            <Text variant="13-regular" color="error">
+              {decisionError.message}
+            </Text>
+            <Button label="다시 불러오기" onPress={reloadDecisions} />
+          </>
+        ) : !decisions ? (
+          <Text variant="13-regular" color="textSub">
+            판단 기록을 불러오고 있어요…
           </Text>
-          {decisions.map((d) => (
-            <Card key={d.id} style={s.logCard}>
-              <Icon source={icons.timeline} width={12} height={94} />
-              <View style={s.logBody}>
-                <Text variant="11-semibold" color="brandText">
-                  {d.time}
-                </Text>
-                <Text variant="15-bold">{d.title}</Text>
-                <Text variant="13-regular" color="textSub" lineHeight="loose">
-                  {d.details.join('\n')}
-                </Text>
-              </View>
-            </Card>
-          ))}
-        </View>
-      ) : null}
+        ) : decisions.length === 0 ? (
+          <Text variant="13-regular" color="textSub">
+            아직 기록된 판단이 없어요
+          </Text>
+        ) : (
+          <>
+            <Text variant="12-regular" color="textSub">
+              최근 판단 {decisions.length}개
+            </Text>
+            {decisions.map((d) => (
+              <Pressable
+                key={d.id}
+                accessibilityRole="button"
+                accessibilityLabel={d.title}
+                onPress={() => navigation.navigate('DecisionDetail', { id: d.id })}
+              >
+                <Card style={s.logCard}>
+                  <Icon source={icons.timeline} width={12} height={94} />
+                  <View style={s.logBody}>
+                    <Text variant="11-semibold" color="brandText">
+                      {d.time}
+                    </Text>
+                    <Text variant="15-bold">{d.title}</Text>
+                    <Text variant="13-regular" color="textSub" lineHeight="loose">
+                      {d.details.join('\n')}
+                    </Text>
+                  </View>
+                </Card>
+              </Pressable>
+            ))}
+          </>
+        )}
+      </View>
     </>
   );
 }

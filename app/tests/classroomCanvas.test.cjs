@@ -141,7 +141,8 @@ test('route, robot and detection markers all use geographic bounds, without SLAM
     ],
     detections: [{ id: 'd', position: { latitude: 1, longitude: 1 } }],
   });
-  assert.ok(html.includes('Live robot'));
+  assert.ok(!html.includes('Live robot'));
+  assert.ok(html.includes('id="robot-position-7"'));
   assert.ok(html.includes('Home'));
   assert.ok(html.includes('Point'));
   assert.ok(!html.includes('<polyline'));

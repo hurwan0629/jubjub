@@ -12,6 +12,7 @@ from app.routers import api, auth, health, parks
 from app.routers.robot_protocol import socket_router
 from app.schemas.common import ErrorResponse
 from app.services.agent_scheduler import agent_loop
+from app.services.live_path_stream import LivePathStream
 from app.services.notification_worker import push_loop
 from app.services.robot_connections import RobotConnections
 from app.services.robot_scheduler import scheduler_loop
@@ -55,6 +56,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.state.robot_connections = RobotConnections()
+    app.state.live_path_stream = LivePathStream()
 
     app.add_middleware(
         CORSMiddleware,

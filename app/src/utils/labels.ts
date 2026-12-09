@@ -1,6 +1,18 @@
 // 서버 값(영문 코드) → 화면에 보여 줄 한국어 이름
 import type { RobotErrorCode } from '@/api/robotProtocol';
-import type { NotificationType, Slot } from '@/api/types';
+import type { DecisionStatus, DecisionType, NotificationType, Slot } from '@/api/types';
+
+export const DECISION_TYPE_LABEL: Record<DecisionType, string> = {
+  report: '일일 보고',
+  reorder: '순찰 순서',
+  proposal: '운영 개선 제안',
+};
+
+export const DECISION_STATUS_LABEL: Record<DecisionStatus, string> = {
+  running: '진행 중',
+  done: '완료',
+  failed: '실패',
+};
 
 /** 로봇 오류 코드 (robot_errors.code) */
 export const ROBOT_ERROR_LABEL: Record<RobotErrorCode, string> = {
