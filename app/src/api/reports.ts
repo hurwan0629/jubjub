@@ -196,3 +196,73 @@ export async function getPeriodReport(from: Date, to: Date): Promise<PeriodRepor
   const previous = summarize(prevFrom, from.getTime(), detections, [], [], points);
   return { ...current, previousPickups: previous.pickups };
 }
+
+/** A-10 처리 못 한 일 → 로봇 오류 목록 한 줄 */
+export type ReportRobotError = {
+  id: string;
+  robotName: string;
+  code: RobotErrorCode;
+  action: string; // 'returning' 분리수거장으로 돌아감 · 'stopped' 그 자리에 멈춤
+  detail: string | null; // 로봇이 보낸 자세한 이유
+  occurredAt: string;
+};
+
+/** 목업: 기간 시작부터 몇 시간 뒤에 난 오류 예시 */
+function mockRobotErrors(from: Date): ReportRobotError[] {
+  const at = (hours: number) => new Date(from.getTime() + hours * 3600000).toISOString();
+  return [
+    {
+      id: 'e3',
+      robotName: 'Jubi',
+      code: 'low_battery',
+      action: 'returning',
+      detail: '배터리 18%',
+      occurredAt: at(15.2),
+    },
+    {
+      id: 'e2',
+      robotName: 'Jubi',
+      code: 'pick_failed_repeatedly',
+      action: 'stopped',
+      detail: '유리병 3번 집기 실패',
+      occurredAt: at(11.5),
+    },
+    {
+      id: 'e1',
+      robotName: 'Jubi',
+      code: 'path_blocked',
+      action: 'stopped',
+      detail: '나뭇가지가 길을 막음',
+      occurredAt: at(10.67),
+    },
+  ];
+}
+
+/**
+ * 기간 안에 난 로봇 오류 전부 (최신순). from: 시작일 0시, to: 마지막 날 다음 0시 (미포함)
+ * 로봇마다 GET /robots/{id}/errors를 불러 모아요. 일일 보고 응답에는 첫 오류만 있어서 따로 불러요.
+ */
+export async function getRobotErrorList(from: Date, to: Date): Promise<ReportRobotError[]> {
+  if (mockFor('route')) return mockResponse(mockRobotErrors(from));
+  const robots = await getPatrolRobots();
+  const all = await Promise.all(
+    robots.map(async (r) => {
+      const errors = await pages(
+        (o) => getRobotErrors(r.id, PAGE, o),
+        (e) => e.occurredAt,
+        from.getTime(),
+      );
+      return errors
+        .filter((e) => within(e.occurredAt, from.getTime(), to.getTime()))
+        .map((e) => ({
+          id: e.id,
+          robotName: r.name,
+          code: e.code,
+          action: e.action,
+          detail: e.detail,
+          occurredAt: e.occurredAt,
+        }));
+    }),
+  );
+  return all.flat().sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
+}
