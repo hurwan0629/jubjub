@@ -8,20 +8,13 @@ import { icons } from '@/icons';
 import { colors, radius, space } from '@/theme';
 import { ROBOT_ERROR_LABEL } from '@/utils/labels';
 
+import { reportWhen } from './reportTime';
+
 /** 오류 뒤에 로봇이 한 일 (robot_errors.action) */
 const ACTION_TEXT: Record<string, string> = {
   returning: '분리수거장으로 돌아갔어요',
   stopped: '그 자리에 멈췄어요',
 };
-
-const DAYS = ['일', '월', '화', '수', '목', '금', '토'];
-
-/** '11.30 (일) 10:40' */
-function when(iso: string) {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${p(d.getMonth() + 1)}.${p(d.getDate())} (${DAYS[d.getDay()]}) ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
 
 function Row({ e }: { e: ReportRobotError }) {
   return (
@@ -33,7 +26,7 @@ function Row({ e }: { e: ReportRobotError }) {
             {ROBOT_ERROR_LABEL[e.code] ?? e.code}
           </Text>
           <Text variant="11-regular" color="textSub">
-            {when(e.occurredAt)}
+            {reportWhen(e.occurredAt)}
           </Text>
         </View>
         <Text variant="12-regular" color="textSub" lineHeight="loose">

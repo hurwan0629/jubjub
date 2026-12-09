@@ -57,6 +57,18 @@ export type RobotErrorRecord = {
 };
 export const getRobotErrors = (id: string, limit = 20, offset = 0) =>
   live<RobotErrorRecord[]>(`${robotPath(id)}/errors?limit=${limit}&offset=${offset}`);
+/** 순찰 한 번에서 지점마다 도착 · 건너뜀 기록 (GET /robots/{id}/tasks/{taskId}/points) */
+export type RobotTaskPoint = {
+  id: string;
+  taskId: string;
+  pointId: string;
+  seq: number; // 순찰 안에서 몇 번째 지점인지 (0부터)
+  result: 'arrived' | 'skipped';
+  reason: string | null; // 건너뛴 이유 (skipped일 때만)
+  occurredAt: string;
+};
+export const getTaskPoints = (id: string, taskId: string) =>
+  live<RobotTaskPoint[]>(`${robotPath(id)}/tasks/${encodeURIComponent(taskId)}/points`);
 export const startPatrol = (id: string) => live<RobotTask>(`${robotPath(id)}/patrol/start`, 'POST');
 export const stopPatrol = (id: string) =>
   live<{ taskId: string; accepted: boolean; reason?: string | null }>(`${robotPath(id)}/patrol/stop`, 'POST');
