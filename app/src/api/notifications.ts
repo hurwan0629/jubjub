@@ -30,6 +30,7 @@ const SERVER_TYPE: Record<string, NotificationType> = {
   patrol_completed: 'patrol',
   patrol_stopped: 'patrol',
   patrol_aborted: 'patrol',
+  point_skipped: 'missedPoint',
   robot_offline: 'robotError',
   robotAssignmentApproved: 'robotAssignment',
   robotAssignmentRejected: 'robotAssignment',

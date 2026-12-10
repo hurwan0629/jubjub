@@ -213,7 +213,7 @@ server/app/agent/
 | 제안 (`agent_proposals`) | 근거(evidence), 바꿀 내용(change), 상태(대기·적용·무시·만료) |
 
 - 앱 A-08 판단 로그 목록은 실행·단계의 한 줄 제목을, A-09 상세는 이유·근거·도구 결과를 보여줘요.
-- 제안 상태는 다음 실행에서 `get_past_proposals`로 참고해요. 무시당한 제안을 반복하지 않으려는 거예요.
+- 제안 상태는 다음 실행의 기본 자료 `past_proposals`(최근 30일)로 참고해요. 무시당한 제안을 반복하지 않으려는 거예요.
 
 ---
 
@@ -255,7 +255,7 @@ server/app/agent/
 | 검증 | `check_schedule_conflicts` | 1차 | run_at, repeat | 기존 시간표와 겹치는지 (예상 순찰 시간 기준) |
 | 검증 | `check_reachable` | 3차 | 좌표 목록 | 각 좌표에 갈 수 있는지 (SLAM 지도 기준) |
 | 계획 | `plan_sweep` | 3차 | gap_id 또는 구역, max_minutes | 지그재그 지점, 예상 시간, 커버리지 증가율 |
-| 기억 | `get_past_proposals` | 1차 | days | 지난 제안과 결과 |
+| 기억 | (기본 자료 `past_proposals`) | 1차 | - | 최근 30일 제안과 결과. 실험에서 실행마다 꼭 불러서 도구 대신 기본 자료에 넣었어요 |
 | 쓰기 | `create_proposal` | 1차 | kind, title, summary, reason, evidence[], change{} | 대기 상태로 저장 (서버 검사 후) |
 | 쓰기 | `finish_run` | 1차 | summary | 실행 마무리 |
 
@@ -437,7 +437,8 @@ CAMERA_VIEW_RADIUS_M=2.0            # 커버리지 (원)
 | 순찰 시작이 늦어짐 | 순서 재조정 LLM 3초 제한, 실패 시 기존 순서 |
 | 숫자를 지어냄 | 숫자는 코드 집계, 응답 숫자 검사 |
 | 끝없이 도구 호출 | 호출 12회·제안 3개 한도 |
-| 같은 제안 반복 | 지난 제안 조회, 같은 대상 대기 중 제안 중복 금지 |
+| 같은 제안 반복 | 지난 제안을 기본 자료로 봄, 같은 대상 대기 중 제안 중복 금지 |
+| 이득 없는 순서 바꾸기 (거리 같은 반대로 돌기 등) | 탐지 수로 가중한 평균 방문 순서가 앞당겨지는 순서만 서버가 받음 |
 
 ---
 
@@ -457,6 +458,8 @@ CAMERA_VIEW_RADIUS_M=2.0            # 커버리지 (원)
 비교 방식: ① 코드가 다 모아 한 번에 보내기 ② 섞어 쓰기(이 설계) ③ 에이전트가 처음부터 직접 조회.
 측정: 기대 제안을 찾았는지, 불가능한 제안을 냈는지, 걸린 시간, 토큰 비용.
 
+**결과 (2026-12-09)**: ② 섞어 쓰기로 확정했어요. 작은 공원(지점 2~3개)·큰 공원(12개)에서 ①·②는 정확도가 같았고(모두 기대 제안), ①은 공원이 커질수록 처음 자료가 빨리 커져요(12개에서 이미 ②보다 입력 토큰이 많아요). ③은 같은 결과에 토큰 약 2배라 뺐어요. 자세한 표: `agent-experiment/summary.md`, 다시 돌리기: `server/scripts/agent_experiment.py`.
+
 ---
 
 ## 15. 구현 단계
@@ -469,7 +472,7 @@ CAMERA_VIEW_RADIUS_M=2.0            # 커버리지 (원)
 |---|---|
 | 파일 | `stats.py`, `llm.py`, `logbook.py`, `daily_report.py`, `advisor.py` |
 | 기능 | 일일 보고 (템플릿 → LLM 요약), 정규 순찰 제안 (`check_point`·`reorder_points`·`add_schedule`), 판단 로그 |
-| 도구 | `get_point_detail`, `get_detection_stats`, `estimate_patrol`(간단), `check_schedule_conflicts`, `get_past_proposals`, `create_proposal`, `finish_run` |
+| 도구 | `get_point_detail`, `get_detection_stats`, `estimate_patrol`(간단), `check_schedule_conflicts`, `create_proposal`, `finish_run` (지난 제안은 기본 자료) |
 | DB | `daily_reports`, `agent_runs`, `agent_steps`, `agent_proposals` |
 | API | `/reports/{date}`, `/admin/parks/{id}/reports`, `/logs`, `/logs/{id}`, 제안 목록·생성·적용·무시, 일일 보고 수동 실행 |
 | 앱·웹 | 앱 보고(A-10)·판단 로그(A-08·A-09) 서버 연결, `DecisionType` 정리, 제안 카드(적용·무시), 웹 공원별 보고(W-03) 서버 연결 |

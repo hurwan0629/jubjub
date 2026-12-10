@@ -261,6 +261,7 @@ export type NotificationType =
   | 'unpickable'
   | 'lowBattery'
   | 'patrol' // 순찰을 시작하지 못함 (서버 patrol_missed)
+  | 'missedPoint' // 순찰 지점을 건너뜀 (서버 point_skipped)
   | 'robotAssignment' // 로봇 배정 요청 승인 · 반려
   | 'dailyReport'
   | 'other'; // 앱이 아직 모르는 서버 알림 종류

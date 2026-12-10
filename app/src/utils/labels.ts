@@ -41,6 +41,7 @@ export const NOTIFICATION_TYPE_LABEL: Record<NotificationType, string> = {
   unpickable: '집기 불가',
   lowBattery: '배터리 부족',
   patrol: '순찰',
+  missedPoint: '지점 건너뜀',
   robotAssignment: '로봇 배정',
   dailyReport: '보고',
   other: '기타',

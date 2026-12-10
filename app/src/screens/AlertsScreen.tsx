@@ -33,6 +33,7 @@ const TYPE_ICON: Record<NotificationType, { icon: ImageSource; tone: Tone }> = {
   unpickable: { icon: icons.hand, tone: 'error' },
   lowBattery: { icon: icons.alertTriangleRed, tone: 'error' },
   patrol: { icon: icons.route, tone: 'warn' },
+  missedPoint: { icon: icons.mapPin, tone: 'warn' },
   robotAssignment: { icon: icons.bot, tone: 'brand' },
   dailyReport: { icon: icons.chartBrand, tone: 'brand' },
   other: { icon: icons.bot, tone: 'neutral' },
