@@ -144,9 +144,7 @@ class RobotInputs(Node):
 
     def show_route(self, points):   # 갈 경로 표시 + 지나온 길·실시간 경로 초기화
         self._pub_path(self.route_pub, points)
-        self.trail.clear()
-        self.plan.clear()
-        self.plan_dirty, self.plan_at = False, 0.0
+        self.trail, self.plan, self.plan_dirty, self.plan_at = [], [], False, 0.0
         self._pub_path(self.trail_pub, self.trail)
 
     def take_plan(self):   # 바뀐 실시간 경로(/plan)가 있고 1초 쿨다운이 지났으면 꺼내고, 아니면 None

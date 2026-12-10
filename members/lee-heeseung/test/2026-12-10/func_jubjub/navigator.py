@@ -1,5 +1,5 @@
 # [이동 · Nav2] Nav2 실행·속도·종료, 복도 찾기, 회전·직선 주행
-# 이동 방식: 서버 점 사이를 ①복도 코너 계산 → ②120도 초과 시 제자리 회전 + 코너 묶어 연속 주행(1.5m) → ③Nav2+금지구역으로 장애물 회피
+# 이동 방식: 서버 점 사이를 ①복도 코너 계산 → ②60도 초과 시 제자리 회전 + 1.5m 직선 → ③Nav2+금지구역으로 장애물 회피
 
 import asyncio
 import math
@@ -26,10 +26,10 @@ SPEED = 0.2         # 최대 직진 속도 (m/s)
 TURN_SPEED = 1.0    # 최대 회전 속도 (rad/s)
 GOAL_XY = 0.15      # 도착 인정 거리 (m, 기본 0.08 → 넓혀서 미세 조정 줄임)
 GOAL_YAW = 3.15     # 도착 인정 각도 (rad, 3.15 = 방향 안 따짐 / 기본 0.15)
-TURN_ANGLE = 1.5    # 주행 중 제자리 회전 시작 각도 (rad, 약 86도 / 기본 0.8)
+TURN_ANGLE = 1.2    # 주행 중 제자리 회전 시작 각도 (rad, 약 69도 / 기본 0.8)
 LOOKAHEAD = 0.5     # 주행 중 회전 판단 시 앞을 보는 거리 (m / 기본 0.3)
 STEP = 1.5          # 직선 위 중간 점 간격 (m, 3m 미만 직선은 끝점만 보냄)
-TURN_FIRST = 120    # 120도 넘게 뒤돌아야 할 때만 출발 전 제자리 회전 (기본 60)
+TURN_FIRST = 60     # 60도 넘게 틀어져 있으면 제자리 회전 먼저
 WALL = 0.5          # 복도 찾기: 벽에서 안쪽으로 뺄 여유 (m)
 NOISE = 1           # 복도 찾기: 한 줄에 검은 점 1개 이하면 빈 줄 취급
 MIN_GAP = 0.25      # 복도 찾기: 최소 복도 폭 (m)
@@ -126,22 +126,15 @@ def find_corridor(msg, sx, sy):   # 지도에서 가운데 통로와 양쪽 책�
         # np.array(...).reshape(세로, 가로): 1줄짜리 지도 데이터를 2차원 격자 표로 변환
         occ = np.array(msg.data).reshape(msg.info.height, msg.info.width) > 50
 
-        wall = occ.copy()
-        for _ in range(THICK):
-            wall[1:] |= wall[:-1].copy(); wall[:-1] |= wall[1:].copy()
-            wall[:, 1:] |= wall[:, :-1].copy(); wall[:, :-1] |= wall[:, 1:].copy()
-        free = ~wall   # ~: True/False 뒤집기 (벽이 아닌 빈 칸)
-
-        room = np.zeros_like(free)   # np.zeros_like: free와 같은 크기의 빈(False) 표 생성
-        room[int((sy - oy) / res), int((sx - ox) / res)] = True
-        while True:
-            grow = room.copy()
-            grow[1:] |= room[:-1]; grow[:-1] |= room[1:]
-            grow[:, 1:] |= room[:, :-1]; grow[:, :-1] |= room[:, 1:]
-            grow &= free
-            if (grow == room).all():   # .all(): 모든 칸이 같아지면(더 안 번지면) 종료
-                break
-            room = grow
+        # cv2.dilate: 벽(1)을 3x3 칸씩 THICK번 두껍게 칠해 작은 틈새 차단
+        wall = cv2.dilate(occ.astype(np.uint8), np.ones((3, 3), np.uint8), iterations=THICK) > 0
+        # cv2.connectedComponents: 벽이 아닌 빈 칸(~wall)을 이어진 방 덩어리별 번호로 묶기
+        _, labels = cv2.connectedComponents((~wall).astype(np.uint8), connectivity=4)
+        r, c = int((sy - oy) / res), int((sx - ox) / res)
+        lbl = int(labels[r, c]) or int(labels[max(0, r - 1):r + 2, max(0, c - 1):c + 2].max())
+        if not lbl:
+            return None
+        room = labels == lbl
 
         rs, cs = room.sum(axis=1), room.sum(axis=0)   # .sum(axis=1/0): 가로줄/세로줄마다 빈 칸 개수 합산
         rows, cols = np.where(rs > rs.max() / 2)[0], np.where(cs > cs.max() / 2)[0]
@@ -226,15 +219,17 @@ class Navigator:
             out += corridor_route(self.found, out[-1], b)
         return out
 
-    async def go_to(self, x, y):   # 복도 경유지를 한 번에 묶어 (x, y)까지 연속 이동. 도착하면 True
+    async def go_to(self, x, y):   # 복도 경유지를 따라 (x, y)까지 이동. 도착하면 True
         p = self.node.pose()
         if not self.idle.is_set() or not self.ready() or p is None or self.node.broken():
             return False
         self.idle.clear()
         self.cancel_requested = self.cancel_sent = False
         try:
-            route = corridor_route(self.found, (p['x'], p['y']), (x, y))
-            return await self.drive(p, route)
+            for wx, wy in corridor_route(self.found, (p['x'], p['y']), (x, y)):
+                if not await self.line(wx, wy):
+                    return False
+            return True
         except BaseException:
             self.faulted = True
             print('Nav2 목표가 어떻게 됐는지 모름. 로봇이 섰는지 직접 확인!')
@@ -243,27 +238,23 @@ class Navigator:
             self.goal = None
             self.idle.set()
 
-    async def drive(self, p, route):   # 출발 방향이 크게 틀어졌을 때만 먼저 회전 후, 코너 전체를 한 번에 주행
-        x0, y0 = p['x'], p['y']
-        if math.dist((x0, y0), route[0]) > GOAL_XY and self.spin_client.server_is_ready():
-            yaw0 = math.atan2(route[0][1] - y0, route[0][0] - x0)   # math.atan2: 첫 목적지 방향 각도(라디안) 계산
-            turn = (yaw0 - p['yaw'] + math.pi) % (2 * math.pi) - math.pi
-            # math.degrees: 라디안 각도를 도(°) 단위로 변환
-            if abs(math.degrees(turn)) > TURN_FIRST:
-                spin = Spin.Goal(target_yaw=float(turn))
-                spin.time_allowance.sec = 10
-                await self.send(self.spin_client, spin)
+    async def line(self, x, y):   # 60도 넘게 틀어져 있으면 제자리 회전 후 직진
         p = self.node.pose()
         if p is None or self.cancel_requested:
             return False
-        poses, prev = [], (p['x'], p['y'])
-        for bx, by in route:
-            dist = math.dist(prev, (bx, by))
-            yaw = math.atan2(by - prev[1], bx - prev[0]) if dist > 1e-6 else p['yaw']
-            n = max(1, int(dist / STEP))
-            poses += [self.node.to_pose(prev[0] + (bx - prev[0]) * k / n,
-                                        prev[1] + (by - prev[1]) * k / n, yaw) for k in range(1, n + 1)]
-            prev = (bx, by)
+        x0, y0 = p['x'], p['y']
+        dist = math.dist((x0, y0), (x, y))
+        yaw = math.atan2(y - y0, x - x0) if dist > 1e-6 else p['yaw']   # math.atan2: 목적지 방향 각도(라디안)
+        turn = (yaw - p['yaw'] + math.pi) % (2 * math.pi) - math.pi
+        # math.degrees: 라디안 각도를 도(°) 단위로 변환
+        if dist > GOAL_XY and abs(math.degrees(turn)) > TURN_FIRST and self.spin_client.server_is_ready():
+            spin = Spin.Goal(target_yaw=float(turn))
+            spin.time_allowance.sec = 10
+            await self.send(self.spin_client, spin)
+        if self.cancel_requested:
+            return False
+        n = max(1, int(dist / STEP))
+        poses = [self.node.to_pose(x0 + (x - x0) * k / n, y0 + (y - y0) * k / n, yaw) for k in range(1, n + 1)]
         return await self.send(self.line_client, NavigateThroughPoses.Goal(poses=poses))
 
     async def send(self, client, goal):   # Nav2에 목표 1개 전송 후 결과 대기

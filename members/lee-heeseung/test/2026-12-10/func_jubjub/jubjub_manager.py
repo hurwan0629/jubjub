@@ -31,10 +31,8 @@ class JubjubManager:
 
     def __init__(self, server, navigator, inputs):
         self.server, self.navigator, self.inputs = server, navigator, inputs
-        self.state = 'idle'   # idle(대기) / working(순찰중) / returning(귀가중) / error(에러정지)
-        self.patrol_id = self.home = self.patrol_task = None
-        self.points = []
-        self.stop = self.shutting_down = False
+        self.patrol_task, self.shutting_down = None, False
+        self.reset('idle')   # idle(대기) / working(순찰중) / returning(귀가중) / error(에러정지)
 
     # ===== 1. 서버 명령 받기 · 상태 보고 =====
     def status(self):   # 서버에 2초마다 보낼 현재 상태(위치·배터리) 만들기
@@ -106,10 +104,8 @@ class JubjubManager:
                         return await self.go_home('stopped' if result == 'stop' else 'aborted')
                     print(f'점 {seq} 도착' if result == 'arrived' else f'점 {seq} ({x:.2f}, {y:.2f}) 못 감')
                     if lap == 0:   # 지점 도착/실패 보고는 첫 바퀴만 전송
-                        data = {'patrol_id': self.patrol_id, 'seq': seq, 'result': 'arrived'}
-                        if result == 'failed':
-                            data.update(result='skipped', reason='navigation_failed')
-                        self.server.event('point_arrived', data)
+                        res = {'result': 'arrived'} if result == 'arrived' else {'result': 'skipped', 'reason': 'navigation_failed'}
+                        self.server.event('point_arrived', {'patrol_id': self.patrol_id, 'seq': seq, **res})
                 print(f'{lap + 1}바퀴 끝')
             await self.go_home('completed')
         except Exception:
@@ -156,13 +152,9 @@ class JubjubManager:
 
     # ===== 3. 한 점 이동 · 센서 대기 · 이상 체크 =====
     def problem(self, home=False, battery=True):   # 멈춰야 할 이유 반환 (정상이면 None)
-        if self.inputs.broken():
-            return 'sensor'
-        if not home and self.stop:
-            return 'stop'
-        if not home and battery and self.inputs.battery_low():
-            return 'battery'
-        return None
+        return ('sensor' if self.inputs.broken() else
+                'stop' if not home and self.stop else
+                'battery' if not home and battery and self.inputs.battery_low() else None)
 
     async def wait_sensor(self):   # 센서 끊김 시 최대 15초 대기. 돌아오면 True
         print('센서 끊김, 기다리는 중:', ', '.join(self.inputs.broken()))

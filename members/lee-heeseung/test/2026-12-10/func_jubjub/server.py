@@ -56,8 +56,7 @@ class Server:
             time.sleep(3)
 
     def hello(self, ws):   # 연결 직후 상태 전송 → 서버 확인(ACK) 대기
-        data = self.status()
-        if data is None:
+        if (data := self.status()) is None:
             raise RuntimeError('내 위치를 몰라서 hello를 못 보냄')
         msg = message('hello', {**data, 'pending_count': len(self.pending)})
         ws.send(json.dumps(msg))   # json.dumps: 파이썬 딕셔너리를 전송용 JSON 문자열로 변환
@@ -133,8 +132,7 @@ class Server:
 
     def event(self, kind, data):   # 도착·종료·에러 보고 (서버 확인 올 때까지 재전송)
         msg = message(kind, data)
-        text = json.dumps(msg)
-        self.pending[msg['message_id']] = text
+        self.pending[msg['message_id']] = text = json.dumps(msg)
         self.send(text)
 
     def path(self, kind, patrol_id, points):   # 갈 경로·지나온 경로를 대기함에 맡기기
