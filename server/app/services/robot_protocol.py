@@ -9,12 +9,14 @@ from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agent.daily_report import ERROR_LABELS, MATERIAL_LABELS, detail_label, reason_label
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models import (
     Detection,
     Notification,
     Park,
+    PatrolPoint,
     Robot,
     RobotError,
     RobotMessageReceipt,
@@ -91,6 +93,22 @@ def ack(message):
     }
 
 
+def _recent(db, robot_id, kind, now, minutes=30):
+    """같은 로봇에 같은 알림을 최근에 보냈는지 봐요. 전압이 기준 근처에서 오르내릴 때 알림이 쏟아지지 않게 해요."""
+    return (
+        db.scalar(
+            select(Notification.id)
+            .where(
+                Notification.robot_id == robot_id,
+                Notification.notification_type == kind,
+                Notification.occurred_at > now - timedelta(minutes=minutes),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
 def _coordinates(db, robot, position):
     park = db.get(Park, robot.park_id) if robot.park_id else None
     return to_geo(park.anchor_points if park else [], position.x, position.y)
@@ -129,6 +147,8 @@ def _status(db, robot, message, payload, received):
         )
     robot.slam_x, robot.slam_y = payload.position.x, payload.position.y
     robot.state.slam_yaw = payload.position.yaw
+    low = get_settings().robot_low_battery_voltage
+    was_low = robot.battery_voltage is not None and robot.battery_voltage < low
     robot.battery_voltage = payload.battery_voltage
     robot.last_seen_at, robot.state.updated_at = received, received
     try:
@@ -137,6 +157,23 @@ def _status(db, robot, message, payload, received):
         if exc.code != "robot_anchors_required":
             raise
         robot.lat = robot.lng = None
+    if (
+        payload.battery_voltage < low
+        and not was_low
+        and robot.park_id
+        and not _recent(db, robot.id, "low_battery", received)
+    ):
+        notify(
+            db,
+            robot.park_id,
+            robot.id,
+            "low_battery",
+            "로봇 배터리가 부족해요",
+            f"배터리 {payload.battery_voltage:.1f}V · 충전해 주세요",
+            received,
+            robot.lat,
+            robot.lng,
+        )
     if payload.patrol_id is not None and payload.state in ("working", "returning"):
         patrol_path.add_point(payload.patrol_id, received, robot.slam_x, robot.slam_y, robot.lat, robot.lng)
 
@@ -168,6 +205,19 @@ def _event(db, robot, message, payload, received):
                     occurred_at=message.occurred_at,
                 )
             )
+            if payload.result == "skipped":
+                point = db.get(PatrolPoint, point_id)
+                notify(
+                    db,
+                    task.park_id,
+                    robot.id,
+                    "point_skipped",
+                    "순찰 지점을 건너뛰었어요",
+                    f"{point.name} · {reason_label(payload.reason)}",
+                    message.occurred_at,
+                    point.lat,
+                    point.lng,
+                )
     elif message.type == "patrol_end":
         if task.result is not None and task.result != payload.result:
             raise AppError(409, "이미 다른 종료 결과가 저장됐어요", code="robot_task_conflict")
@@ -236,7 +286,21 @@ def _event(db, robot, message, payload, received):
             item.pickup_result != payload.result or item.pickup_fail_reason != payload.reason
         ):
             raise AppError(409, "이미 다른 수거 결과가 저장됐어요", code="robot_pickup_conflict")
+        first = item.pickup_result is None
         item.pickup_result, item.pickup_fail_reason = payload.result, payload.reason
+        if first and payload.result == "failed":
+            material = MATERIAL_LABELS.get(item.material, item.material)
+            notify(
+                db,
+                task.park_id,
+                robot.id,
+                "unpickable",
+                "쓰레기를 줍지 못했어요",
+                f"{material} · {reason_label(payload.reason)}",
+                message.occurred_at,
+                item.lat,
+                item.lng,
+            )
     elif message.type == "error":
         lat, lng = _coordinates(db, robot, payload.position)
         park_id = task.park_id if task else robot.park_id
@@ -262,9 +326,9 @@ def _event(db, robot, message, payload, received):
         if task and task.ended_at is None and payload.action == "stopped":
             task.result, task.ended_at = "aborted", max(message.occurred_at, utc(task.started_at))
             patrol_path.flush(db, task)
-        notify(
-            db, park_id, robot.id, "robot_error", "로봇 오류가 발생했어요", payload.code, message.occurred_at, lat, lng
-        )
+        detail = detail_label(payload.detail)
+        body = ERROR_LABELS.get(payload.code, payload.code) + (f" · {detail}" if detail else "")
+        notify(db, park_id, robot.id, "robot_error", "로봇 오류가 발생했어요", body, message.occurred_at, lat, lng)
     robot.last_seen_at = received
 
 

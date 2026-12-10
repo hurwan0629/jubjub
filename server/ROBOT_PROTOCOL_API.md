@@ -62,6 +62,10 @@ Authorization: Bearer <발급받은 로봇 토큰>
 - `patrol_route`(지나갈 경로, 순찰 시작 때 1번)와 `patrol_trail`(지나간 경로, 0.2 m마다 전부)은 `{patrol_id, points:[{x,y}]}`예요. DB에 저장하지 않고 로봇마다 진행 중인 순찰의 최신 것 하나만 메모리에 둬요. ack를 보내지 않고, 끝난 순찰이나 다른 로봇의 순찰 번호로 온 경로는 조용히 버려요. 형식 오류·점 개수 초과(`ROBOT_LIVE_PATH_MAX_POINTS`)에는 항상 `robot_message_invalid`로 답해요. 서버를 재시작하면 지나갈 경로는 다음 순찰까지 비어 있어요.
 - 결과 기록과 message_id 수신 기록은 같이 커밋해 재전송을 중복 저장하지 않아요. hello는 재접속 시 같은 UUID로 재전송돼도 최신 상태를 다시 반영해요.
 - 과거 오류를 재전송하면 기록과 알림은 남기되 더 최신인 상태를 덮어쓰지 않아요.
+- `pick_result`가 처음 `failed`로 저장되면 `unpickable` 알림(제목 "쓰레기를 줍지 못했어요", 본문 "재질 · 사유", 탐지 위치)을 남겨요. 같은 결과를 다시 보내도 알림은 한 번만 만들어요.
+- `status`·`hello`의 `battery_voltage`가 `ROBOT_LOW_BATTERY_VOLTAGE`(기본 10.0V, 로봇 코드 MIN_VOLT와 같음) 아래로 처음 내려가면 `low_battery` 알림(제목 "로봇 배터리가 부족해요", 본문 "배터리 9.8V · 충전해 주세요", 로봇 위치)을 남겨요. 같은 로봇에 30분 안에는 다시 보내지 않아요.
+- `point_arrived`가 처음 `skipped`로 저장되면 `point_skipped` 알림(제목 "순찰 지점을 건너뛰었어요", 본문 "지점 이름 · 사유", 지점 위치)을 남겨요.
+- 오류·줍기 실패·지점 건너뜀 알림 본문은 한글로 바꿔요 (`device_failure` → 장치 고장, `grasp_failed` → 집지 못함 등). 모르는 영어 사유는 "사유 미상", 모르는 영어 설명은 빼요.
 - 로봇이 보낸 순찰 ID와 지점 순서를 실제 소유 로봇·경로에 대조해요. 클라이언트가 임의의 robot_id를 메시지에 넣으면 검증 오류예요.
 - JPEG를 검증한 뒤 `detections/{client_detection_id}.jpg`로 R2에 올려요. 저장에 실패하면 성공 ack를 보내지 않아요.
 - 유효한 메시지가 10초간 없으면 연결을 닫고 offline으로 저장해요. 잘못된 메시지만 보내서 연결을 유지할 수는 없어요.
@@ -81,7 +85,7 @@ ROBOT_LIVE_PATH_MAX_POINTS=20000
 
 연결은 프로세스 메모리에 있어 **Uvicorn worker 한 개**로 실행해야 해요. 여러 worker나 여러 서버 인스턴스에서 운영하려면 외부 연결 라우팅과 분산 실행 조정이 먼저 필요해요. 프록시에도 WebSocket upgrade 전달이 필요해요.
 
-오류·순찰 누락의 알림과 푸시 대기열은 생성하지만, 실제 푸시 전송은 기존 Expo 설정과 `python -m app.scripts.send_notification_pushes --watch` 워커를 사용해요.
+오류·순찰 누락·줍기 실패·배터리 부족·지점 건너뜀의 알림과 푸시 대기열은 생성하지만, 실제 푸시 전송은 기존 Expo 설정과 `python -m app.scripts.send_notification_pushes --watch` 워커를 사용해요.
 
 ## 검증 범위
 

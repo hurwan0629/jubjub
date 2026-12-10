@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     use_simulator: bool = True
     robot_command_timeout_seconds: float = Field(default=5, gt=0, le=60)
     robot_heartbeat_timeout_seconds: float = Field(default=10, ge=5, le=120)
+    # 이 전압(V)보다 낮아지면 배터리 부족 알림 (로봇 코드 MIN_VOLT와 같은 기준)
+    robot_low_battery_voltage: float = Field(default=10.0, gt=0, le=100, allow_inf_nan=False)
     robot_schedule_enabled: bool = False
     patrol_path_min_step_m: float = Field(default=0.5, gt=0, allow_inf_nan=False)
     patrol_path_max_points: int = Field(default=5000, ge=1, le=100000)
