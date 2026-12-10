@@ -61,6 +61,17 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
         await asyncio.sleep(2.0)
 
 
+async def recovery_heartbeat_loop(adapter: ServerAdapter, manager: JubjubManager) -> None:
+    while True:
+        if (adapter.ready and manager.pause_event.is_set()
+            and (time.monotonic() < manager.pause_deadline or manager.state == RobotState.ERROR)):
+            try:
+                await adapter.send_recovery_heartbeat()
+            except Exception:
+                logger.exception("Recovery heartbeat send failed")
+        await asyncio.sleep(2.0)
+
+
 async def motion_safety_loop(manager: JubjubManager, navigator, inputs: RobotInputs) -> None:
     while True:
         if navigator.moving or manager.patrol_id is not None:
@@ -186,6 +197,9 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
         )
         tasks.append(asyncio.create_task(
             motion_safety_loop(manager, navigator, inputs), name="motion_safety"
+        ))
+        tasks.append(asyncio.create_task(
+            recovery_heartbeat_loop(adapter, manager), name="recovery_heartbeat"
         ))
 
         if debug:

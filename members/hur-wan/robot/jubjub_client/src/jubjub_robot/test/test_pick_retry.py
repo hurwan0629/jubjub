@@ -2,10 +2,11 @@ import asyncio
 import math
 import time
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 from jubjub_robot.jubjub_manager import JubjubManager
 from jubjub_robot.robot_types import NavigationResult
+from jubjub_robot.server_adapter import ServerRejected
 
 
 def track(track_id=1, stamp=1):
@@ -37,6 +38,49 @@ class Inputs:
 
 
 class PickRetryTest(unittest.IsolatedAsyncioTestCase):
+    async def test_detection_ack_gates_result_after_pick_and_deposit(self):
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+                ack = asyncio.Event()
+                deposited = asyncio.Event()
+
+                async def report(kind, _data):
+                    if kind == "detection":
+                        await ack.wait()
+                        if not accepted:
+                            raise ServerRejected("detection rejected")
+
+                async def deposit(_material):
+                    deposited.set()
+                    return True, None
+
+                adapter = Mock(send_event=AsyncMock(side_effect=report))
+                picker = Mock(pick=AsyncMock(return_value=(True, None)),
+                              deposit=AsyncMock(side_effect=deposit))
+                manager = JubjubManager(adapter, pick_executor=picker, inputs=Inputs())
+                manager.latest_tracks = [track()]
+                manager._pick_visual_status = AsyncMock(return_value="absent")
+                task = asyncio.create_task(manager.handle_detection(track()))
+                try:
+                    await asyncio.wait_for(deposited.wait(), 1)
+                    picker.pick.assert_awaited_once()
+                    self.assertEqual([c.args[0] for c in adapter.send_event.await_args_list],
+                                     ["detection"])
+                    ack.set()
+                    if accepted:
+                        await asyncio.wait_for(task, 1)
+                        detection, result = adapter.send_event.await_args_list
+                        self.assertEqual(result.args[0], "pick_result")
+                        self.assertEqual(result.args[1]["result"], "collected")
+                        self.assertEqual(result.args[1]["detection_id"], detection.args[1]["detection_id"])
+                    else:
+                        with self.assertRaises(ServerRejected):
+                            await asyncio.wait_for(task, 1)
+                        adapter.send_event.assert_awaited_once()
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
     async def test_patrol85_skips_clipped_views_and_can_select_a_fourth_candidate(self):
         inputs = Inputs()
         inputs.jpeg_received_at = inputs.tracks_received_at = time.monotonic()

@@ -55,6 +55,8 @@ class RobotInputs(Node):
         # Latest observations
         self.position: Pose | None = None
         self.map_grid: OccupancyGrid | None = None
+        self.keepout_mask: OccupancyGrid | None = None
+        self.global_costmap: OccupancyGrid | None = None
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
         self.latest_plan: tuple[int, list[tuple[float, float]]] | None = None
@@ -91,6 +93,9 @@ class RobotInputs(Node):
         self.create_subscription(OccupancyGrid, "/map", self.on_map,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(Path, "/plan", self.on_plan, 1)
+        self.create_subscription(OccupancyGrid, "/keepout_filter_mask", self.on_keepout,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_global_costmap, 1)
         self.create_subscription(CameraInfo, "/depth_cam/rgb/camera_info", self.on_camera_info, qos_profile_sensor_data)
 
         self.create_subscription(
@@ -142,6 +147,12 @@ class RobotInputs(Node):
 
     def on_map(self, grid: OccupancyGrid) -> None:
         self.map_grid = grid
+
+    def on_keepout(self, grid: OccupancyGrid) -> None:
+        self.keepout_mask = grid
+
+    def on_global_costmap(self, grid: OccupancyGrid) -> None:
+        self.global_costmap = grid
 
     def on_plan(self, message: Path) -> None:
         patrol_id = self.manager.patrol_id

@@ -48,7 +48,7 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((controller[checker]["xy_goal_tolerance"], controller[checker]["yaw_goal_tolerance"]),
                              (xy, yaw))
         follow = controller["FollowPath"]
-        self.assertEqual(follow["min_obstacle_dist"], .10)
+        self.assertEqual(follow["min_obstacle_dist"], .26)
         self.assertEqual(follow["max_vel_y"], nav["velocity_smoother"]["ros__parameters"]["max_velocity"][1])
         for name, layer in [("global_costmap", "obstacle_layer"), ("local_costmap", "voxel_layer")]:
             params = nav[name][name]["ros__parameters"]

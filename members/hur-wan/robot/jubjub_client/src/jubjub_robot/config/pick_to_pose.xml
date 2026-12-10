@@ -17,7 +17,7 @@
         <GoalUpdated/>
         <RoundRobin>
           <Wait wait_duration="2"/>
-          <BackUp backup_dist="0.10" backup_speed="0.05"/>
+          <BackUp backup_dist="0.10" backup_speed="0.10"/>
         </RoundRobin>
       </ReactiveFallback>
     </RecoveryNode>

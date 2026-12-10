@@ -224,7 +224,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, (False, "servo_feedback_unavailable"))
         self.assertIsNone(node.ik_client.request)
 
-    async def test_deposit_uses_rear_third_on_selected_side(self):
+    async def test_deposit_uses_front_third_on_selected_side(self):
         self.assertEqual(await PickExecutor(FakeNode(FakeClient())).deposit("metal"),
                          (False, "unknown_material"))
         for material, expected_y in (("plastic", .1121295), ("can", .1121295),
@@ -278,7 +278,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 with patch("jubjub_robot.pick_executor.asyncio.sleep", new=sleep):
                     self.assertEqual(await executor.deposit(material), (True, None))
                 self.assertEqual(len(requests), 2)
-                self.assertAlmostEqual(requests[1].position[0], -.0325043333)
+                self.assertAlmostEqual(requests[1].position[0], .0325043333)
                 self.assertAlmostEqual(requests[1].position[1], expected_y)
                 self.assertAlmostEqual(requests[1].position[2], .265)
                 self.assertEqual(pub.publish.call_count, 4)

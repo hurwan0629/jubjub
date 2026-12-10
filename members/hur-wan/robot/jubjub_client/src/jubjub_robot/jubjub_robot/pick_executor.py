@@ -359,7 +359,7 @@ class PickExecutor:
             side_y = side * 0.1121295
             beside = (max(start[0], 0.10), side_y, start[2])
             front_wheel_x, rear_wheel_x = 0.097513, -0.097513
-            drop_x = rear_wheel_x + (front_wheel_x - rear_wheel_x) / 3
+            drop_x = front_wheel_x + (rear_wheel_x - front_wheel_x) / 3
             drop = (drop_x, side_y, start[2])
             plan = []
             for xyz in (beside, drop):

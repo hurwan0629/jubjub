@@ -17,6 +17,10 @@ from .patrol_policy import PatrolPolicy
 
 logger = logging.getLogger(__name__)
 
+DETOUR_TIE_M = 0.01
+# One local correction must exceed the largest pickup goal tolerance in use.
+MIN_APPROACH_CORRECTION_M = 0.08
+
 
 class RobotState(str, Enum):
     """Local states; two active phases map to the server's working state."""
@@ -106,7 +110,8 @@ class JubjubManager:
             self.last_motion_pose = pose
         if driving and (reason in PAUSABLE_MOTION_FAULTS or reason == "low_battery"):
             self.request_pause(reason)
-        if (self.home is None or self.stop_requested or self.state not in (RobotState.PATROLLING, RobotState.PICKING)
+        if (self.home is None or self.stop_requested
+                or self.state not in (RobotState.PATROLLING, RobotState.PICKING, RobotState.RETURNING)
                 or reason == "pose_or_battery_unavailable"):
             return
         voltage = getattr(self.inputs, "battery_voltage", None)
@@ -399,18 +404,26 @@ class JubjubManager:
         logger.info("return_started patrol_id=%s result=%s", self.patrol_id, end_result)
         if self.home is None or self.navigator is None:
             raise RuntimeError("No home point")
-        for _ in range(2):
+        home: Waypoint = {"seq": -1, "x": self.home["x"], "y": self.home["y"]}
+        failures = 0
+        while failures < 2 and not self.shutdown_requested:
+            result, target = await self._move_until_target(
+                home, allow_collection=end_result == "completed" and not self.stop_requested, returning=True)
             if self.shutdown_requested:
                 return
-            result, _ = await self._move_until_target(
-                {"seq": -1, "x": self.home["x"], "y": self.home["y"]},
-                allow_collection=False, returning=True)
-            if self.shutdown_requested:
-                return
+            if target is not None:
+                if not self.stop_requested:
+                    await self._approach_and_pick(target, home)
+                    if "stamp" not in target:
+                        self.handled_tracks.add(target["track_id"])
+                    logger.info("return_resumed patrol_id=%s", self.patrol_id)
+                continue
             if result == NavigationResult.CANCELED:
                 await self._finish_stopped("return_failed", "Home navigation canceled")
                 return
             if result == NavigationResult.SUCCEEDED:
+                if self.stop_requested:
+                    end_result = "aborted" if self.stop_reason == "low_battery" else "stopped"
                 if self.event_tail is not None:
                     await self.event_tail
                 await self.adapter.send_event(
@@ -420,6 +433,7 @@ class JubjubManager:
                 self._clear_patrol(RobotState.IDLE)
                 logger.info("Patrol ended: %s", end_result)
                 return
+            failures += 1
         await self._finish_stopped("return_failed", "Navigation to home failed twice")
 
     async def _finish_stopped(self, code: str, detail: str) -> None:
@@ -555,7 +569,7 @@ class JubjubManager:
                     if target is None:
                         continue
                     result = await self._cancel_move(move_task, "collection")
-                    if result == NavigationResult.CANCELED and not self.stop_requested:
+                    if result == NavigationResult.CANCELED and (returning or not self.stop_requested):
                         return result, target
                     return result, None
                 finally:
@@ -612,7 +626,11 @@ class JubjubManager:
                 candidates.append((cost, distance, track))
         if not candidates:
             return None
-        cost, distance, track = min(candidates, key=lambda item: (item[0], item[1], item[2]["track_id"]))
+        best_cost = min(cost for cost, _, _ in candidates)
+        ready_to_pick = [item for item in candidates
+                         if item[1] <= self.pick_distance_m and item[0] <= best_cost + DETOUR_TIE_M]
+        cost, distance, track = min(ready_to_pick or candidates,
+                                    key=lambda item: (item[0], item[1], item[2]["track_id"]))
         logger.info("target_selected patrol_id=%s seq=%s track_id=%s distance=%.3f detour=%.3f",
                     self.patrol_id, point["seq"], track["track_id"], distance, cost)
         return track
@@ -669,7 +687,7 @@ class JubjubManager:
     @staticmethod
     def _approach_point(seq: int, pose: Pose, target: MapTrack) -> Waypoint:
         dx, dy = target["x"] - pose["x"], target["y"] - pose["y"]
-        scale = 1 - .20 / math.hypot(dx, dy)
+        scale = 1 - .25 / math.hypot(dx, dy)
         return {"seq": seq, "x": pose["x"] + dx * scale, "y": pose["y"] + dy * scale}
 
     async def _reobserve_approach(self, target: MapTrack) -> MapTrack | None:
@@ -755,9 +773,12 @@ class JubjubManager:
                 confirmed = current if observed is not None else None
             else:
                 observed = None
-                confirmed = await self._confirm_track(current)
-                if confirmed is None:
-                    confirmed = await self._confirm_nearby_track(current)
+                if distance > self.pick_distance_m:
+                    confirmed = await self._confirm_after_approach(current, point["seq"])
+                else:
+                    confirmed = await self._confirm_track(current)
+                    if confirmed is None:
+                        confirmed = await self._confirm_nearby_track(current)
             if confirmed is None or self.stop_requested:
                 logger.info("target_confirmation_failed track_id=%s", track_id)
                 return
@@ -808,14 +829,52 @@ class JubjubManager:
                 self.active_track_id = None
             break
 
-    async def _confirm_track(self, initial: MapTrack) -> MapTrack | None:
+    async def _confirm_after_approach(self, initial: MapTrack, seq: int) -> MapTrack | None:
+        observed = await self._confirm_track(initial, after_approach=True)
+        if observed is None:
+            return await self._confirm_nearby_track(initial) if not self.stop_requested else None
+        pose = self.inputs.position
+        if pose is None or self.stop_requested:
+            return None
+        distance = math.hypot(observed["x"] - pose["x"], observed["y"] - pose["y"])
+        if distance <= self.pick_distance_m:
+            return observed
+        goal = self._approach_point(seq, pose, observed)
+        travel = math.hypot(goal["x"] - pose["x"], goal["y"] - pose["y"])
+        if (not self.inputs.motion_ready() or distance > self.max_target_distance_m
+                or travel <= MIN_APPROACH_CORRECTION_M + 1e-6
+                or self.detour_used_m + travel > self.max_detour_m):
+            logger.info("approach_correction_skipped track_id=%s distance=%.3f travel=%.3f",
+                        observed["track_id"], distance, travel)
+            return None
+        self.detour_used_m += travel
+        logger.info("approach_correction_started track_id=%s distance=%.3f travel=%.3f",
+                    observed["track_id"], distance, travel)
+        result, _ = await self._move_until_target(goal, allow_collection=False, tracked=observed)
+        if result != NavigationResult.SUCCEEDED or self.stop_requested:
+            logger.info("approach_correction_ended track_id=%s result=%s", observed["track_id"], result.value)
+            return None
+        final = await self._confirm_track(observed, after_approach=True)
+        pose = self.inputs.position
+        if final is None or pose is None or self.stop_requested:
+            return None
+        remaining = math.hypot(final["x"] - pose["x"], final["y"] - pose["y"])
+        logger.info("approach_correction_checked track_id=%s before=%.3f after=%.3f",
+                    final["track_id"], distance, remaining)
+        return final if remaining <= self.pick_distance_m else None
+
+    async def _confirm_track(self, initial: MapTrack, *, after_approach: bool = False) -> MapTrack | None:
         """Require two newer observations of the same target while stopped.
 
         This is only a perception gate, not proof that physical grasping is safe.
         """
         if self.inputs is None:
             return None
-        seen = (initial["last_seen"]["sec"], initial["last_seen"]["nanosec"])
+        seen = self._stamp_ns(initial["last_seen"])
+        if after_approach:
+            seen = max([seen] + [self._stamp_ns(t["last_seen"]) for t in self.latest_tracks
+                                 if t["track_id"] == initial["track_id"]])
+        previous_far = None
         count = 0
         deadline = time.monotonic() + 6.0
         while time.monotonic() < deadline and not self.stop_requested:
@@ -830,14 +889,27 @@ class JubjubManager:
                         continue
                     if not all(math.isfinite(track[k]) for k in ("x", "y", "z")):
                         continue
-                    if math.dist((track["x"], track["y"]), (pose["x"], pose["y"])) > self.pick_distance_m:
+                    stamp = self._stamp_ns(track["last_seen"])
+                    if stamp <= seen:
                         continue
-                    stamp = (track["last_seen"]["sec"], track["last_seen"]["nanosec"])
-                    if stamp > seen:
-                        seen = stamp
-                        count += 1
-                        if count >= 2:
-                            return track
+                    seen = stamp
+                    xy = (track["x"], track["y"])
+                    if math.dist(xy, (pose["x"], pose["y"])) > self.pick_distance_m:
+                        if after_approach:
+                            count = 0
+                            if (0 <= track["z"] <= .09
+                                    and math.dist(xy, (initial["x"], initial["y"])) <= .12):
+                                if (previous_far is not None and stamp - previous_far[0] <= 2_000_000_000
+                                        and math.dist(xy, previous_far[1]) <= .03):
+                                    return track
+                                previous_far = (stamp, xy)
+                            else:
+                                previous_far = None
+                        continue
+                    previous_far = None
+                    count += 1
+                    if count >= 2:
+                        return track
             await asyncio.sleep(0.05)
         logger.info("target_confirmation_timeout track_id=%s observations=%s latest=%s",
                     initial["track_id"], count,
@@ -969,26 +1041,27 @@ class JubjubManager:
 
     async def handle_detection(self, detection: MapTrack,
                                image_candidate: ImageCandidate | None = None) -> None:
-        """Store a detection before asking the pick action to collect it."""
+        """Report the detection while picking, then send its result after the storage ACK."""
         if self.inputs is None or self.pick_executor is None or self.inputs.jpeg is None:
             return
         detection_id = str(uuid4())
         logger.info("detection_started patrol_id=%s track_id=%s detection_id=%s", self.patrol_id, detection["track_id"], detection_id)
-        await self.adapter.send_event(
-            "detection",
-            {
-                "detection_id": detection_id,
-                "patrol_id": self.patrol_id,
-                "material": detection["material"],
-                "confidence": detection["confidence"],
-                "position": {"x": detection["x"], "y": detection["y"]},
-                "image": base64.b64encode(self.inputs.jpeg).decode("ascii"),
-            },
+        detection_event = {
+            "detection_id": detection_id,
+            "patrol_id": self.patrol_id,
+            "material": detection["material"],
+            "confidence": detection["confidence"],
+            "position": {"x": detection["x"], "y": detection["y"]},
+            "image": base64.b64encode(self.inputs.jpeg).decode("ascii"),
+        }
+        detection_saved = asyncio.create_task(
+            self.adapter.send_event("detection", detection_event), name=f"detection:{detection_id}"
         )
-        self.state = RobotState.PICKING
+        previous_state = self.state
+        if previous_state != RobotState.RETURNING:
+            self.state = RobotState.PICKING
         logger.info("pick_started patrol_id=%s track_id=%s detection_id=%s", self.patrol_id, detection["track_id"], detection_id)
         try:
-            # Re-check after the network ACK, which may have taken seconds.
             if image_candidate is not None:
                 after = (image_candidate["stamp"]["sec"], image_candidate["stamp"]["nanosec"])
                 fresh = await self._wait_image_candidate(image_candidate["class_id"], after, image_candidate["bbox"])
@@ -1055,10 +1128,16 @@ class JubjubManager:
             }
             if not success:
                 result["reason"] = (reason or "pick_failed")[:1000]
+            logger.info("pick_result_ready detection_id=%s result=%s reason=%s", detection_id, result["result"], reason)
+            await detection_saved
             await self.adapter.send_event("pick_result", result)
             logger.info("pick_finished patrol_id=%s track_id=%s detection_id=%s success=%s reason=%s", self.patrol_id, detection["track_id"], detection_id, success, reason)
+        except asyncio.CancelledError:
+            detection_saved.cancel()
+            raise
         finally:
-            self.state = RobotState.PATROLLING
+            self.state = previous_state
+            await asyncio.gather(detection_saved, return_exceptions=True)
 
     async def _report_error(
         self, code: str, detail: str, action: str = "returning"
