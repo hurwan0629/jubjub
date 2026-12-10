@@ -127,7 +127,7 @@ def test_advisor_run_is_one_trace_with_tokens_and_tools(setup_client, monkeypatc
     setup_park(client, db)
     fake_openai(
         monkeypatch,
-        openai_response(function_call("c1", "get_past_proposals", why="지난 제안을 보려고요"), 120, 30),
+        openai_response(function_call("c1", "get_detection_stats", why="탐지를 보려고요", group_by="point"), 120, 30),
         openai_response(function_call("c2", "finish", why="마무리해요", summary="제안할 게 없어요"), 200, 15),
     )
 
@@ -143,7 +143,7 @@ def test_advisor_run_is_one_trace_with_tokens_and_tools(setup_client, monkeypatc
     assert [(u["input_tokens"], u["output_tokens"]) for u in usages] == [(120, 30), (200, 15)]
 
     tools = [s.name for s in spans if observation_type(s) == "tool"]
-    assert tools == ["get_past_proposals", "finish"]
+    assert tools == ["get_detection_stats", "finish"]
 
     [agent] = [s for s in spans if observation_type(s) == "agent"]
     assert agent.name == "advisor"

@@ -277,6 +277,9 @@ REORDER_LINES = (
     "  탐지가 많은 지점에 더 일찍 가는 순서를 estimate_patrol로 여러 개 비교해요.\n"
     "  지금 경로를 반대 방향으로 도는 순서도 꼭 비교해요 (거리가 같을 때가 많아요).\n"
     "  그중 extra_percent가 10 이하인 순서가 있으면 가장 짧은 것을 제안해요. 모두 10을 넘으면 제안하지 않아요.\n"
+    "  바꾼 순서에서 탐지가 많은 지점들에 지금보다 일찍 가야 해요 (탐지 수로 가중한 평균 방문 순서가 앞당겨져야 해요).\n"
+    "  모든 지점을 탐지 순으로 줄 세울 필요는 없어요. 반대로 돌기도 탐지 많은 지점이 앞당겨지면 돼요.\n"
+    "  거리가 같아도 탐지 많은 지점이 늦어지면 바꿀 이유가 없어요. 아니면 create_proposal이 error를 돌려줘요.\n"
     "  지금 순서의 거리·시간은 결과의 current에 늘 있으니 지금 순서는 따로 확인하지 않아요.\n"
 )
 SCHEDULE_LINE = "  먼저 check_schedule_conflicts로 겹치지 않는지 확인해요.\n"
@@ -289,14 +292,14 @@ def _all_at_once_instructions() -> str:
         ERRORS_LINE,
         ERRORS_LINE + "- point_details: 경로 지점마다 날짜별 도착·건너뜀(사유)·탐지 수\n"
         "- detection_stats: 탐지를 지점(point)·2시간대(hour)·요일(weekday)·재질(material)로 묶은 탐지·주움·실패 수\n"
-        "- past_proposals: 지난 30일 제안과 관리자의 결정 (pending 대기, applied 적용, dismissed 무시와 사유)\n"
         "- reverse_estimate: 지금 경로를 반대로 돌 때의 거리·시간. current는 지금 순서예요\n",
     )
     text = _replace(
         text,
         REORDER_LINES,
         "  reverse_estimate에 지금 경로를 반대로 도는 순서의 extra_percent가 있어요.\n"
-        "  extra_percent가 10을 넘는 순서는 제안하지 않아요.\n",
+        "  extra_percent가 10을 넘는 순서는 제안하지 않아요.\n"
+        "  바꾼 순서에서 탐지가 많은 지점들에 지금보다 일찍 가야 해요 (탐지 수로 가중한 평균 방문 순서가 앞당겨져야 해요).\n",
     )
     text = _replace(text, SCHEDULE_LINE, "  schedules를 보고 기존 순찰과 겹치지 않는 시각을 골라요.\n")
     start, end = text.index("일하는 순서:\n"), text.index("규칙:\n")
@@ -322,7 +325,6 @@ def use_all_at_once(monkeypatch) -> None:
         basics["detection_stats"] = {
             group: advisor.get_detection_stats(db, robot, days, group, today=today) for group in advisor.GROUP_BY
         }
-        basics["past_proposals"] = advisor.get_past_proposals(db, robot, 30, today=today)
         basics["reverse_estimate"] = advisor.estimate_patrol(db, robot, list(reversed(ids))) if ids else None
         return basics
 
@@ -331,7 +333,7 @@ def use_all_at_once(monkeypatch) -> None:
     monkeypatch.setattr(advisor, "TOOLS", [t for t in advisor.TOOLS if t["name"] in ("create_proposal", "finish")])
 
 
-BASIC_PARTS = ("route", "schedules", "point_stats", "hourly", "patrol_results", "errors")
+BASIC_PARTS = ("route", "schedules", "point_stats", "hourly", "patrol_results", "errors", "past_proposals")
 TOOLS_ONLY_EXTRA_CALLS = len(BASIC_PARTS)  # get_basics를 다 불러도 다른 도구 한도(12회)는 그대로 남게 해요
 
 
@@ -378,7 +380,7 @@ def use_tools_only(monkeypatch) -> None:
     basics_tool = advisor._tool(
         "get_basics",
         "이 로봇의 최근 7일 기본 자료 중 한 부분을 봐요. route 경로, schedules 시간표, "
-        "point_stats 지점별 탐지·도착·건너뜀, hourly 2시간대별 탐지, patrol_results 순찰 결과, errors 오류.",
+        "point_stats 지점별 탐지·도착·건너뜀, hourly 2시간대별 탐지, patrol_results 순찰 결과, errors 오류, past_proposals 지난 제안.",
         {"part": {"type": "string", "enum": list(BASIC_PARTS)}},
         ["part"],
     )
