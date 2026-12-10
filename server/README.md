@@ -147,6 +147,7 @@ VS Code에 Ruff 확장을 설치하면 저장할 때 자동으로 포맷돼요.
 | `USE_SIMULATOR` | `true`면 실제 로봇 없이 시뮬레이터 사용 |
 | `PHOTO_DIR` | 사진 저장 폴더 (git에 안 올라가요) |
 | `LLM_API_KEY`, `LLM_MODEL` | 운영 에이전트 LLM |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | Langfuse 추적 (토큰·비용·걸린 시간). 비워 두면 추적 안 함 |
 
 새 설정이 필요하면 `config.py`의 `Settings`와 `.env.example`에 같이 추가해요.
 

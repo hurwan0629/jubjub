@@ -5,6 +5,7 @@
 /** 로봇 상태 (화면설계서 A-01 로봇 상태 카드 + 연결 끊김 예외) */
 export type RobotState =
   | 'returning'
+  | 'paused' // 순찰 중지로 그 자리에 멈춤 (재개 · 복귀 · 위치 초기화 대기)
   | 'patrolling' // 순찰 중
   | 'picking' // 줍는 중
   | 'toStation' // 분리수거장 이동 중
@@ -154,7 +155,7 @@ export type AssignedRobot = {
   name: string;
   serialNo: string;
   parkId: string | null;
-  status: 'idle' | 'working' | 'returning' | 'emptying' | 'offline' | 'error';
+  status: 'idle' | 'working' | 'returning' | 'paused' | 'emptying' | 'offline' | 'error';
   slamX: number | null;
   slamY: number | null;
   lat: number | null;
@@ -413,4 +414,69 @@ export type PatrolPath = {
     time: string;
   })[];
   errors: (PatrolPathPosition & { code: string; action: string; time: string })[];
+};
+
+/** 운영 개선 제안 종류: 지점 확인 · 순찰 순서 바꾸기 · 시간표 추가 */
+export type ProposalKind = 'check_point' | 'reorder_points' | 'add_schedule';
+
+/** 제안 상태: 대기 · 적용 · 무시 · 만료(경로·시간표가 바뀌어 쓸 수 없게 됨) */
+export type ProposalStatus = 'pending' | 'applied' | 'dismissed' | 'expired';
+
+/** 순찰 지점 ID. 서버는 숫자, 목업은 'p1' 같은 글자예요. 경로의 PatrolPoint.id와 String()으로 비교해요. */
+export type ProposalPointId = number | string;
+
+/**
+ * 제안 근거 한 개. 에이전트가 적은 그대로라 키가 정해져 있지 않아요 (안쪽 키는 snake_case).
+ * tool: 어느 도구 결과인지. 기본 자료면 "basics"이고 key에 어느 자료인지 적혀요.
+ * 예) { tool: 'get_point_detail', point_id: 15, skipped: 3, reason: '길이 막혀요' }
+ */
+export type ProposalEvidence = { tool: string; key?: string } & Record<string, unknown>;
+
+type ProposalBase = {
+  id: string;
+  robotId: string;
+  runId: string; // 제안을 만든 에이전트 실행 (GET /logs/{runId})
+  title: string;
+  summary: string;
+  reason: string;
+  evidence: ProposalEvidence[]; // 1~5개
+  status: ProposalStatus;
+  dismissReason: string | null;
+  createdAt: string; // ISO
+  decidedAt: string | null; // 적용 · 무시 · 만료된 시각
+};
+
+/** GET /robots/{robotId}/proposals (API 명세서 9-4). kind마다 change 모양이 달라요. */
+export type Proposal = ProposalBase &
+  (
+    | { kind: 'check_point'; change: { point_id: ProposalPointId } } // 적용해도 경로는 그대로, 확인 기록만 남아요
+    | { kind: 'reorder_points'; change: { order: ProposalPointId[] } } // 경로를 이 순서로 다시 저장해요
+    | { kind: 'add_schedule'; change: { run_at: string; repeat: ScheduleRepeat } } // 시간표에 한 줄 더해요
+  );
+
+/** POST /robots/{robotId}/proposals/generate 응답 (202) */
+export type ProposalGenerateStarted = { runId: string; status: 'running' };
+
+/** 에이전트 실행의 단계 하나 (GET /logs/{runId} steps) */
+export type AgentRunStep = {
+  seq: number;
+  stepType: 'collect' | 'query' | 'validate' | 'decide' | 'propose' | 'report';
+  title: string;
+  reason: string | null;
+  tool: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  createdAt: string;
+};
+
+/** 운영 개선 제안 실행 (GET /logs?type=proposal, GET /logs/{runId}) */
+export type ProposalRun = {
+  id: string;
+  type: 'proposal';
+  time: string; // 시작 시각 'HH:mm' (한국 시간)
+  startedAt: string;
+  status: 'running' | 'done' | 'failed';
+  title: string; // 끝나면 실행 요약 (예: 제안 2개를 만들었어요)
+  details: string[];
+  steps?: AgentRunStep[]; // GET /logs/{runId}에만 있어요
 };

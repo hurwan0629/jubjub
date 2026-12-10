@@ -1,10 +1,10 @@
 # 로봇 통신·제어 API
 
-DB `20261123_0015`와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.atlassian.net/wiki/x/AYC9)를 기준으로 구현했어요. 이번 변경에 추가 DB 마이그레이션은 없어요.
+DB `20261123_0015`(상태 `paused`는 `20261209_0020`)와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.atlassian.net/wiki/x/AYC9)를 기준으로 구현했어요. 상태 `paused`를 쓰려면 DB에 `alembic upgrade head`(`20261209_0020`)가 필요해요.
 
 ## 기존 API 변경
 
-- 로봇 상태는 `idle`, `working`, `returning`, `emptying`, `offline`, `error`를 응답해요.
+- 로봇 상태는 `idle`, `working`, `returning`, `paused`, `emptying`, `offline`, `error`를 응답해요. `paused`는 순찰 중지로 그 자리에 멈춘 상태예요 (DB `20261209_0020`).
 - 기존 로봇 조회에 `slamYaw`, `updatedAt`, `tokenIssuedAt`을 추가했어요. 배터리는 `batteryVoltage`만 제공하며 비율을 임의로 만들지 않아요.
 - `POST /admin/robots`는 기존 로봇 응답에 `authToken`을 추가해요. 이 등록 응답에서만 원문을 볼 수 있어요.
 - `POST /admin/robots/{robot_id}/token`은 `{robotId, authToken, tokenIssuedAt}`을 반환해요. 총관리자만 호출할 수 있고 기존 토큰과 연결은 만료돼요.
@@ -23,7 +23,10 @@ DB `20261123_0015`와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.
 | GET | `/robots/{robot_id}/tasks/{task_id}/points` | 순찰 지점별 도착·건너뜀 기록 |
 | GET | `/robots/{robot_id}/live-path` | 진행 중인 순찰의 지나갈 경로(route)·지나간 경로(trail) |
 | POST | `/robots/{robot_id}/patrol/start` | 활성 경로로 순찰 시작 요청 |
-| POST | `/robots/{robot_id}/patrol/stop` | 진행 중 순찰 중지 후 복귀 요청 |
+| POST | `/robots/{robot_id}/patrol/stop` | 진행 중 순찰 중지 (그 자리에 멈춤, paused) |
+| POST | `/robots/{robot_id}/patrol/resume` | 멈춘 순찰 재개 |
+| POST | `/robots/{robot_id}/patrol/return` | 멈춘 순찰을 끝내고 분리수거장 복귀 |
+| POST | `/robots/{robot_id}/pose/reset` | 분리수거장으로 옮긴 로봇의 위치 초기화 |
 | PUT | `/park/anchors` | 내 공원의 좌표 기준점 설정 |
 | PUT | `/admin/parks/{park_id}/anchors` | 총관리자의 좌표 기준점 설정 |
 
@@ -31,7 +34,12 @@ DB `20261123_0015`와 [로봇-서버 통신 문서](https://kdt-3team-finalterm.
 
 기준점 요청은 `{ "anchorPoints": [{"name":"기준점", "lat":37.5, "lng":127.0, "slam_x":0.0, "slam_y":0.0}, ...] }`예요. 서로 다른 두 위치가 필요하고 최대 20개까지 저장해요. 현재 변환은 앞의 두 점을 사용하며, 순찰 중에는 변경할 수 없어요.
 
-시작 응답은 작업 기록과 로봇 응답의 `accepted`, `reason`을 포함해요. 연결이 없거나 대기 상태가 아니면 `result: missed`인 작업과 관리자 알림을 남겨요. 중지는 `accepted: true`일 때 상태만 `returning`으로 바꾸며 실제 종료는 로봇의 `patrol_end`를 기다려요.
+시작 응답은 작업 기록과 로봇 응답의 `accepted`, `reason`을 포함해요. 연결이 없거나 대기 상태가 아니면 `result: missed`인 작업과 관리자 알림을 남겨요. 중지·재개·복귀·위치 초기화 응답은 `{taskId, accepted, reason}`이에요.
+
+- 중지는 working·returning일 때만 보내요 (아니면 409 `robot_not_working`). `accepted: true`면 상태를 `paused`로 바꾸고 순찰 기록은 진행 중으로 둬요.
+- 재개·복귀는 paused일 때만 보내요 (아니면 409 `robot_not_paused`). 수락하면 재개는 `working`, 복귀는 `returning`이 되고, 복귀의 실제 종료는 로봇의 `patrol_end`(stopped)를 기다려요.
+- 위치 초기화는 working·returning이면 409 `robot_moving`이에요. 활성 경로의 분리수거장 좌표를 `pose_reset {position:{x,y,yaw:0}}`으로 보내요. 경로·분리수거장이 없으면 순찰 시작과 같은 `robot_route_required`·`robot_station_invalid`예요. 수락하면 진행 중인 순찰을 닫고(paused였으면 stopped, 그 외 aborted) 지나간 경로를 저장한 뒤 `idle`로 바꿔요. `taskId`는 닫은 순찰이에요 (없으면 null).
+- 로봇이 거절하면 `accepted: false`와 로봇의 `reason`을 그대로 돌려주고 아무것도 바꾸지 않아요.
 
 `live-path` 응답은 `{taskId, route, trail}`이에요. 점은 지난 순찰 경로와 같은 `{x, y, latitude, longitude}`이고, 좌표 기준점이 없으면 위경도는 null이에요. 진행 중인 순찰이 없거나 아직 받은 경로가 없으면 빈 목록이에요. 순찰 중에만 몇 초마다 불러 쓰도록 `state`와 분리했어요 (지나간 경로는 점이 수천 개일 수 있어요).
 
@@ -49,7 +57,7 @@ Authorization: Bearer <발급받은 로봇 토큰>
 사용자 로그인 JWT가 아닌 로봇 토큰이에요. 인증 실패는 종료 코드 4401, 기존 연결 교체는 4001, 토큰 재발급은 4003이에요. 교체된 연결은 재접속하지 않아야 해요.
 
 - 첫 메시지는 `hello`예요. message_id와 request_id는 UUID, occurred_at은 시간대가 있는 ISO 8601이에요.
-- `hello`, `status`로 상태·SLAM 좌표·방향·전압을 갱신해요. offline은 로봇이 보낼 수 없어요.
+- `hello`, `status`로 상태·SLAM 좌표·방향·전압을 갱신해요. offline은 로봇이 보낼 수 없어요. working·returning·paused는 patrol_id가 꼭 있어야 해요.
 - `point_arrived`, `patrol_end`, `detection`, `pick_result`, `error`를 저장하고 ack(ok)를 보내요. status에는 ack를 보내지 않아요.
 - `patrol_route`(지나갈 경로, 순찰 시작 때 1번)와 `patrol_trail`(지나간 경로, 0.2 m마다 전부)은 `{patrol_id, points:[{x,y}]}`예요. DB에 저장하지 않고 로봇마다 진행 중인 순찰의 최신 것 하나만 메모리에 둬요. ack를 보내지 않고, 끝난 순찰이나 다른 로봇의 순찰 번호로 온 경로는 조용히 버려요. 형식 오류·점 개수 초과(`ROBOT_LIVE_PATH_MAX_POINTS`)에는 항상 `robot_message_invalid`로 답해요. 서버를 재시작하면 지나갈 경로는 다음 순찰까지 비어 있어요.
 - 결과 기록과 message_id 수신 기록은 같이 커밋해 재전송을 중복 저장하지 않아요. hello는 재접속 시 같은 UUID로 재전송돼도 최신 상태를 다시 반영해요.

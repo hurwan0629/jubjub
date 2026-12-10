@@ -6,7 +6,7 @@ import type { AssignedRobot, LatLng } from '@/api/types';
 import { connectLivePath } from '@/utils/livePathStream';
 
 export const isPatrolling = (status: AssignedRobot['status'] | undefined) =>
-  status === 'working' || status === 'returning';
+  status === 'working' || status === 'returning' || status === 'paused';
 
 export function useLivePaths(robotIds: string[]): Record<string, LivePath> {
   const key = robotIds.join(',');

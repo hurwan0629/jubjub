@@ -19,8 +19,8 @@ type Props = {
 
 /**
  * 순찰 멈추기 확인 시트.
- * 지금 서버(POST /robots/{id}/patrol/stop)는 "그 자리에서 멈추기"만 받아서,
- * "이번 순찰 끝내고 돌아가기"는 서버가 준비될 때까지 고를 수 없게 보여 줘요.
+ * 그 자리에서 멈추기: POST /robots/{id}/patrol/stop → 멈춤(paused). 홈 카드에서 다시 시작 · 돌아가기 · 위치 초기화를 골라요.
+ * 이번 순찰 끝내고 돌아가기: 멈춘 뒤 이어서 POST /robots/{id}/patrol/return.
  */
 export function StopPatrolSheet({ visible, robotName, activity, sending, onClose, onStop }: Props) {
   const [mode, setMode] = useState<Mode>('here');
@@ -34,14 +34,13 @@ export function StopPatrolSheet({ visible, robotName, activity, sending, onClose
       <Option
         selected={mode === 'here'}
         title="그 자리에서 멈추기"
-        body="다시 시작하면 남은 순찰 지점부터 이어서 돌아요"
+        body="멈춘 뒤 다시 시작 · 분리수거장으로 돌아가기 · 위치 초기화 중에서 고를 수 있어요"
         onPress={() => setMode('here')}
       />
       <Option
         selected={mode === 'return'}
-        disabled
         title="이번 순찰 끝내고 돌아가기"
-        body="분리수거장으로 돌아가 쓰레기를 비우고 다음 순찰을 기다려요 · 로봇 서버 준비 중이라 아직 고를 수 없어요"
+        body="분리수거장으로 돌아가 다음 순찰을 기다려요"
         onPress={() => setMode('return')}
       />
       <View style={s.note}>

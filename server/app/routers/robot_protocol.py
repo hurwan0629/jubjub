@@ -84,9 +84,24 @@ async def start(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.start(db, user, robot_id, request.app.state.robot_connections)
 
 
-@router.post("/robots/{robot_id}/patrol/stop")
+@router.post("/robots/{robot_id}/patrol/stop", summary="순찰 중지 (그 자리에 멈춤)")
 async def stop(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.stop(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/resume", summary="멈춘 순찰 재개")
+async def resume(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.resume(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/return", summary="멈춘 순찰을 끝내고 분리수거장 복귀")
+async def return_home(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.return_home(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/pose/reset", summary="분리수거장으로 옮긴 로봇의 위치 초기화")
+async def reset_pose(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.reset_pose(db, user, robot_id, request.app.state.robot_connections)
 
 
 @router.put("/park/anchors")

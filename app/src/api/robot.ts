@@ -20,6 +20,7 @@ import type {
 const HOME_STATE: Record<AssignedRobot['status'], RobotState> = {
   working: 'patrolling',
   returning: 'returning',
+  paused: 'paused',
   emptying: 'emptying',
   idle: 'idle',
   offline: 'disconnected',
@@ -55,6 +56,7 @@ async function liveRobotStatus(robot: AssignedRobot): Promise<HomeRobotStatus> {
   const activity: Record<AssignedRobot['status'], string> = {
     working: onPatrol ? `순찰 지점 ${points.length}곳 중 ${done}곳을 돌았어요` : '순찰하고 있어요',
     returning: '분리수거장으로 돌아가고 있어요',
+    paused: onPatrol ? `순찰 지점 ${points.length}곳 중 ${done}곳에서 멈췄어요` : '멈춰서 기다리고 있어요',
     emptying: '분리수거장에서 칸을 비우고 있어요',
     idle: '다음 순찰을 기다리고 있어요',
     offline: state.lastSeenAt ? `마지막 연결 ${hhmm(state.lastSeenAt)}` : '아직 연결된 적이 없어요',

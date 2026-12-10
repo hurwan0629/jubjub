@@ -14,6 +14,8 @@ import { DecisionDetailScreen } from '@/screens/logs/DecisionDetailScreen';
 import { DecisionLogScreen } from '@/screens/logs/DecisionLogScreen';
 import { MapScreen } from '@/screens/MapScreen';
 import { ParkChangeScreen } from '@/screens/ParkChangeScreen';
+import { PastProposalsScreen } from '@/screens/proposals/PastProposalsScreen';
+import { ProposalEvidenceScreen } from '@/screens/proposals/ProposalEvidenceScreen';
 import { ReportScreen } from '@/screens/ReportScreen';
 import { RobotEditScreen } from '@/screens/robots/RobotEditScreen';
 import { RobotListScreen } from '@/screens/robots/RobotListScreen';
@@ -49,6 +51,8 @@ export type RootParams = {
   RobotEdit: { robotId: string };
   Stations: undefined; // C-02 분리수거장 관리
   AlertDetail: { id: string }; // A-06 알림 상세
+  ProposalEvidence: { robotId: string; proposalId: string }; // A-01 홈 - 제안 근거
+  PastProposals: { robotId: string }; // A-01 홈 - 지난 제안
   Main: NavigatorScreenParams<TabParams> | undefined; // 하단 탭 (screen으로 탭을 골라 열 수 있어요)
 };
 
@@ -95,6 +99,8 @@ export function RootNavigator() {
       <Stack.Screen name="AlertDetail" component={AlertDetailScreen} />
       <Stack.Screen name="DecisionLog" component={DecisionLogScreen} />
       <Stack.Screen name="DecisionDetail" component={DecisionDetailScreen} />
+      <Stack.Screen name="ProposalEvidence" component={ProposalEvidenceScreen} />
+      <Stack.Screen name="PastProposals" component={PastProposalsScreen} />
       <Stack.Screen name="Main" component={MainTabs} />
     </Stack.Navigator>
   );

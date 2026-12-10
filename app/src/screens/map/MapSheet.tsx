@@ -28,6 +28,7 @@ export type MapSelection =
 const ROBOT_STATUS_STATE = {
   working: 'patrolling',
   returning: 'returning',
+  paused: 'paused',
   emptying: 'emptying',
   idle: 'idle',
   offline: 'disconnected',
