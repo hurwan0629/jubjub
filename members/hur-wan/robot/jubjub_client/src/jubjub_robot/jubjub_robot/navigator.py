@@ -52,6 +52,7 @@ async def await_ros_future(ros_future: RosFuture) -> Any:
 
 class Navigator:
     """Own at most one Nav2 goal, including the acceptance interval."""
+    CANCEL_ACK_SECONDS = 5.0
 
     def __init__(self, node: RobotInputs) -> None:
         self.node = node
@@ -246,11 +247,17 @@ class Navigator:
             handle = self.goal_handle
             if handle is not None and not self._cancel_sent:
                 logger.info("navigation_cancel_requested")
-                response = await asyncio.wait_for(
-                    await_ros_future(handle.cancel_goal_async()), timeout=5.0
-                )
-                if self.goal_handle is handle:
-                    self._cancel_sent = True
+                request = handle.cancel_goal_async()
+                self._cancel_sent = True
+                try:
+                    response = await asyncio.wait_for(
+                        await_ros_future(request), timeout=self.CANCEL_ACK_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    # The request may already be executing. Its terminal result is
+                    # owned by _send; the manager still requires that result and a stop.
+                    logger.warning("navigation_cancel_ack_timeout; waiting for terminal result")
+                    return
                 if not response.goals_canceling:
                     logger.warning("navigation_cancel_not_accepted; waiting for final result")
 

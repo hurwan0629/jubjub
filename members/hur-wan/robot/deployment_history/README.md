@@ -5,8 +5,9 @@
 | 단계 | 기록 폴더 | 의미 | Git 태그 |
 |---|---|---|---|
 | 1 | `01-before` | 오늘 첫 수정 전 로봇 기준본 | `robot/20261210-01-before` |
+| 2 | `02-improvements` | 카메라·접근·확인·수납 개선 및 이동 정지 확인 | `robot/20261210-02-improvements` |
 
-현재 기록 단계: **1 / 4**. 기록 폴더는 `2026-12-10/` 아래에 있어요.
+현재 기록 단계: **2 / 4**. 기록 폴더는 `2026-12-10/` 아래에 있어요.
 
 원래 로봇 작업 코드: `members/hur-wan/robot/jubjub_client/src/jubjub_robot/`. 서버·앱 중지/재개 작업은 별도 복제본 parkkeeper-jupjup-team-test의 local/pause-resume-20261210 브랜치이며 이 4단계에 포함하지 않았어요.
 
