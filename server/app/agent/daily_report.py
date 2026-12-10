@@ -16,6 +16,23 @@ ERROR_LABELS = {
     "device_failure": "장치 고장",
 }
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
+HANGUL = re.compile(r"[가-힣]")
+# 로봇이 보내는 건너뛴 지점·줍기 실패 사유 코드 (로봇-서버 문서 4-2·4-4, 로봇 코드)
+REASON_LABELS = {
+    "navigation_failed": "길을 찾지 못함",
+    "blocked": "길이 막힘",
+    "path_blocked": "길이 막힘",
+    "grasp_failed": "집지 못함",
+    "unreachable": "닿지 않는 곳",
+}
+# 로봇 오류 설명(detail)에 자주 오는 영어 문장
+DETAIL_LABELS = {
+    "navigation to home failed twice": "분리수거장 복귀 2번 실패",
+    "patrol failed": "순찰 중 문제 발생",
+}
+SENSOR_LABELS = {"pose": "위치", "lidar": "라이다", "camera": "카메라", "battery": "배터리"}
+NO_DATA = re.compile(r"no data:\s*(.*)", re.IGNORECASE)
+BATTERY = re.compile(r"battery_voltage\s*=\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 REPORT_INSTRUCTIONS = """\
 당신은 공원 쓰레기 수거 로봇의 하루 운영 기록을 공원 관리자에게 알려 주는 보고 담당이에요.
 관리자는 휴대폰 앱에서 이 보고를 보고, 오늘 어땠는지 파악하고 현장에서 확인할 일을 찾아요.
@@ -149,6 +166,34 @@ def _more(items: list, unit: str) -> str:
     return f" 외 {len(items) - 1}{unit}" if len(items) > 1 else ""
 
 
+def reason_label(value: str | None) -> str:
+    """로봇이 보낸 사유를 화면 문구로 바꿔요. 한글은 그대로 두고, 모르는 영어 코드는 내보내지 않아요."""
+    text = (value or "").strip()
+    if not text:
+        return "사유 없음"
+    if text in REASON_LABELS:
+        return REASON_LABELS[text]
+    return text if HANGUL.search(text) else "사유 미상"
+
+
+def detail_label(value: str | None) -> str | None:
+    """로봇 오류 설명을 화면 문구로 바꿔요. 아는 모양만 한글로 바꾸고, 모르는 영어 문장은 빼요(None)."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if HANGUL.search(text):
+        return text
+    if text.lower() in DETAIL_LABELS:
+        return DETAIL_LABELS[text.lower()]
+    if match := NO_DATA.fullmatch(text):
+        names = [SENSOR_LABELS.get(name.strip().lower()) for name in match.group(1).split(",")]
+        known = [name for name in names if name]
+        return "신호 없음: " + "·".join(known) if known else "센서 신호 없음"
+    if match := BATTERY.fullmatch(text):
+        return f"배터리 {match.group(1)}V"
+    return None
+
+
 def build_unresolved(stats: dict) -> list[dict]:
     """관리자가 확인해야 할 것(못 주운 쓰레기·로봇 오류·건너뛴 지점)을 앱 카드 모양으로 만들어요.
 
@@ -164,7 +209,7 @@ def build_unresolved(stats: dict) -> list[dict]:
             {
                 "kind": "unpickable",
                 "title": f"줍지 못한 쓰레기 {len(failed)}개",
-                "body": f"{first['time']} {material} · {first['reason']}{_more(failed, '개')}",
+                "body": f"{first['time']} {material} · {reason_label(first['reason'])}{_more(failed, '개')}",
             }
         )
 
@@ -172,7 +217,8 @@ def build_unresolved(stats: dict) -> list[dict]:
     if errors:
         first = errors[0]
         label = ERROR_LABELS.get(first["code"], first["code"])
-        detail = f" · {first['detail']}" if first["detail"] else ""
+        detail = detail_label(first["detail"])
+        detail = f" · {detail}" if detail else ""
         cards.append(
             {
                 "kind": "robotError",
@@ -188,7 +234,7 @@ def build_unresolved(stats: dict) -> list[dict]:
             {
                 "kind": "missedPoint",
                 "title": f"돌지 못한 순찰 지점 {len(skipped)}곳",
-                "body": f"{first['time']} {first['name']} · {first['reason']}{_more(skipped, '곳')}",
+                "body": f"{first['time']} {first['name']} · {reason_label(first['reason'])}{_more(skipped, '곳')}",
             }
         )
 

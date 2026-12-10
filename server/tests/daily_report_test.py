@@ -646,3 +646,27 @@ def test_report_db_error_returns_503_and_marks_run_failed(setup_client, monkeypa
     assert run.status == "failed"
     assert run.ended_at is not None
     assert saved_reports(db) == []
+
+
+def test_unresolved_translates_robot_codes():
+    """로봇이 보낸 영어 사유·오류 설명은 한글로 바꾸고, 모르는 영어는 화면에 그대로 내보내지 않아요."""
+    from app.agent.daily_report import build_unresolved, detail_label, reason_label
+
+    stats = {
+        "failed_pickups": [{"time": "11:30:00", "material": "can", "reason": "grasp_failed"}],
+        "errors": [{"time": "10:40:00", "code": "device_failure", "detail": "No data: lidar, camera"}],
+        "skipped_points": [{"time": "10:20:00", "name": "벤치", "reason": "navigation_failed"}],
+    }
+    assert build_unresolved(stats) == [
+        {"kind": "unpickable", "title": "줍지 못한 쓰레기 1개", "body": "11:30:00 캔 · 집지 못함"},
+        {"kind": "robotError", "title": "로봇 오류 1번", "body": "10:40:00 장치 고장 · 신호 없음: 라이다·카메라"},
+        {"kind": "missedPoint", "title": "돌지 못한 순찰 지점 1곳", "body": "10:20:00 벤치 · 길을 찾지 못함"},
+    ]
+    assert reason_label(None) == "사유 없음"
+    assert reason_label("사람이 많아요") == "사람이 많아요"
+    assert reason_label("something_new") == "사유 미상"
+    assert detail_label("Navigation to home failed twice") == "분리수거장 복귀 2번 실패"
+    assert detail_label("battery_voltage=10.6") == "배터리 10.6V"
+    assert detail_label("No data: ") == "센서 신호 없음"
+    assert detail_label("Unexpected stack trace") is None
+    assert detail_label("나뭇가지") == "나뭇가지"
