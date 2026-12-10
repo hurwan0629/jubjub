@@ -16,6 +16,7 @@ import { colors, radius, space } from '@/theme';
 
 import { RobotErrorSheet } from './report/RobotErrorSheet';
 import { SkippedPointSheet } from './report/SkippedPointSheet';
+import { UnpickableSheet } from './report/UnpickableSheet';
 
 type Period = 'day' | 'week' | 'month' | 'custom';
 const PERIODS: { key: Period; label: string }[] = [
@@ -51,7 +52,10 @@ const DAILY_MATERIAL: Record<ReportMaterial, MaterialKey> = {
 };
 
 /** 처리 못 한 일 카드 → 눌러서 여는 목록 */
-const DETAIL_OF: Partial<Record<UnresolvedKind, { sheet: 'errors' | 'points'; label: string }>> = {
+type DetailSheet = 'errors' | 'points' | 'unpickable';
+
+const DETAIL_OF: Partial<Record<UnresolvedKind, { sheet: DetailSheet; label: string }>> = {
+  unpickable: { sheet: 'unpickable', label: '줍지 못한 쓰레기 전체 보기' },
   robotError: { sheet: 'errors', label: '오류 목록 전체 보기' },
   missedPoint: { sheet: 'points', label: '건너뛴 지점 전체 보기' },
 };
@@ -185,7 +189,7 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const [custom, setCustom] = useState<[Date, Date]>([addDays(today, -6), today]);
   const [picking, setPicking] = useState(false);
   // 처리 못 한 일에서 눌러서 여는 목록
-  const [detail, setDetail] = useState<'errors' | 'points' | null>(null);
+  const [detail, setDetail] = useState<DetailSheet | null>(null);
   const range = rangeOf(period, anchor, custom);
   const { data, error, loading, reload, refresh } = useReport(range[0], range[1], period === 'day');
   // 하루는 서버 일일 보고, 여러 날은 앱에서 계산한 기간 보고
@@ -417,15 +421,21 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                 );
               })}
               {periodReport && periodReport.unpickable > 0 ? (
-                <View style={s.todo}>
+                <Pressable
+                  style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
+                  onPress={() => setDetail('unpickable')}
+                  accessibilityRole="button"
+                  accessibilityHint="줍지 못한 쓰레기 목록을 열어요"
+                >
                   <Icon source={icons.reportHand} size={22} />
                   <View style={s.flexGap6}>
                     <Text variant="14-bold">자동 수거 제외 쓰레기 {periodReport.unpickable}개</Text>
                     <Text variant="12-regular" color="textSub" lineHeight="loose">
                       집기 불가 대상은 관리자님의 현장 확인과 직접 처리가 필요해요.
                     </Text>
+                    <SeeAll label={DETAIL_OF.unpickable!.label} />
                   </View>
-                </View>
+                </Pressable>
               ) : null}
               {periodReport && periodReport.errors.length > 0 ? (
                 <Pressable
@@ -480,6 +490,15 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
 
       {detail === 'errors' ? (
         <RobotErrorSheet
+          from={range[0]}
+          to={range[1]}
+          rangeLabel={rangeTitle(period, range, today)}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+
+      {detail === 'unpickable' ? (
+        <UnpickableSheet
           from={range[0]}
           to={range[1]}
           rangeLabel={rangeTitle(period, range, today)}

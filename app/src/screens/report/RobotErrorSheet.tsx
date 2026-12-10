@@ -7,6 +7,7 @@ import { useRobotErrorList } from '@/hooks/useRobotErrorList';
 import { icons } from '@/icons';
 import { colors, radius, space } from '@/theme';
 import { ROBOT_ERROR_LABEL } from '@/utils/labels';
+import { detailText } from '@/utils/robotText';
 
 import { reportWhen } from './reportTime';
 
@@ -17,6 +18,7 @@ const ACTION_TEXT: Record<string, string> = {
 };
 
 function Row({ e }: { e: ReportRobotError }) {
+  const detail = detailText(e.detail);
   return (
     <View style={s.row}>
       <Icon source={icons.reportAlert} size={20} />
@@ -33,9 +35,9 @@ function Row({ e }: { e: ReportRobotError }) {
           {e.robotName}
           {ACTION_TEXT[e.action] ? ` · ${ACTION_TEXT[e.action]}` : ''}
         </Text>
-        {e.detail ? (
+        {detail ? (
           <Text variant="12-regular" lineHeight="loose">
-            이유: {e.detail}
+            이유: {detail}
           </Text>
         ) : null}
       </View>

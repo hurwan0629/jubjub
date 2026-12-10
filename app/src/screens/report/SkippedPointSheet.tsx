@@ -6,6 +6,7 @@ import { BottomSheet, Button, Icon, Text } from '@/components';
 import { useSkippedPointList } from '@/hooks/useSkippedPointList';
 import { icons } from '@/icons';
 import { colors, radius, space } from '@/theme';
+import { reasonText } from '@/utils/robotText';
 
 import { reportHhmm, reportWhen } from './reportTime';
 
@@ -25,11 +26,9 @@ function Row({ p }: { p: ReportSkippedPoint }) {
         <Text variant="12-regular" color="textSub" lineHeight="loose">
           {p.robotName} · {reportHhmm(p.patrolStartedAt)} 순찰의 {p.order}번째 지점
         </Text>
-        {p.reason ? (
-          <Text variant="12-regular" lineHeight="loose">
-            이유: {p.reason}
-          </Text>
-        ) : null}
+        <Text variant="12-regular" lineHeight="loose">
+          이유: {reasonText(p.reason)}
+        </Text>
       </View>
     </View>
   );

@@ -10,6 +10,7 @@ import { icons } from '@/icons';
 import { colors, radius, softShadow, space } from '@/theme';
 import { batteryPercent } from '@/utils/battery';
 import { formatTime } from '@/utils/date';
+import { reasonText } from '@/utils/robotText';
 
 /** 로봇 판단 재질 이름 */
 export const MATERIAL_LABEL: Record<MapDetection['material'], string> = {
@@ -150,7 +151,7 @@ function DetectionBody({
           </Text>
           <Text variant="14-bold">줍지 못한 쓰레기가 있어요</Text>
           <Text variant="12-regular" color="textSub">
-            {d.failReason ?? '처리하지 못해 관리자님께 알렸어요'}
+            {d.failReason ? `${reasonText(d.failReason)} · 관리자님께 알렸어요` : '처리하지 못해 관리자님께 알렸어요'}
           </Text>
         </View>
       ) : null}

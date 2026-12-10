@@ -344,3 +344,49 @@ export async function getSkippedPointList(from: Date, to: Date): Promise<ReportS
   );
   return all.flat().sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
 }
+
+/** A-10 처리 못 한 일 → 줍지 못한 쓰레기 한 줄 */
+export type ReportUnpickable = {
+  id: string; // 탐지 id (사진: GET /detections/{id}/photo)
+  robotName: string;
+  material: Detection['material'];
+  reason: string | null; // 로봇이 보낸 줍기 실패 사유
+  detectedAt: string;
+};
+
+/** 목업: 기간 시작부터 몇 시간 뒤에 못 주운 쓰레기 예시 */
+function mockUnpickables(from: Date): ReportUnpickable[] {
+  const at = (hours: number) => new Date(from.getTime() + hours * 3600000).toISOString();
+  return [
+    { id: 'd2', robotName: 'Jubi', material: 'glass', reason: 'grasp_failed', detectedAt: at(11.5) },
+    { id: 'd1', robotName: 'Jubi', material: 'general', reason: '너무 무거움', detectedAt: at(9.2) },
+  ];
+}
+
+/**
+ * 기간 안에 발견했지만 줍지 못한 쓰레기 전부 (최신순). from: 시작일 0시, to: 마지막 날 다음 0시 (미포함)
+ * 로봇마다 GET /robots/{id}/detections를 불러 pickupResult가 failed인 것만 모아요.
+ */
+export async function getUnpickableList(from: Date, to: Date): Promise<ReportUnpickable[]> {
+  if (mockFor('route')) return mockResponse(mockUnpickables(from));
+  const robots = await getPatrolRobots();
+  const all = await Promise.all(
+    robots.map(async (r) => {
+      const detections = await pages(
+        (o) => getDetections(r.id, PAGE, o),
+        (d) => d.detectedAt,
+        from.getTime(),
+      );
+      return detections
+        .filter((d) => d.pickupResult === 'failed' && within(d.detectedAt, from.getTime(), to.getTime()))
+        .map((d) => ({
+          id: d.id,
+          robotName: r.name,
+          material: d.material,
+          reason: d.pickupFailReason,
+          detectedAt: d.detectedAt,
+        }));
+    }),
+  );
+  return all.flat().sort((a, b) => new Date(b.detectedAt).getTime() - new Date(a.detectedAt).getTime());
+}
