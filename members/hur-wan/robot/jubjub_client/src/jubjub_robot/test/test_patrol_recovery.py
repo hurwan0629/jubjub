@@ -60,7 +60,7 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
         for file, goal, xy, yaw, tolerance in [
             (defaults["default_nav_through_poses_bt_xml"], "ComputePathThroughPoses", .15, 3.15, .5),
             (defaults["default_nav_to_pose_bt_xml"], "ComputePathToPose", .15, 3.15, .5),
-            ("pick_to_pose.xml", "ComputePathToPose", .03, .15, .05),
+            ("pick_to_pose.xml", "ComputePathToPose", .08, .15, .05),
         ]:
             tree = ElementTree.parse(config / file)
             planner = tree.find(".//" + goal).get("planner_id")

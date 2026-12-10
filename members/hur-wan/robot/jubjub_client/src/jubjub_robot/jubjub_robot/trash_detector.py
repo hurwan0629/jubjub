@@ -7,7 +7,7 @@ import cv2
 import numpy as np
 from numpy.typing import NDArray
 from typing import Any
-from std_msgs.msg import Header, Bool
+from std_msgs.msg import Header
 import rclpy
 
 from cv_bridge import CvBridge
@@ -42,9 +42,6 @@ class TrashDetector(Node):
         self.declare_parameter("model_path", "")
         self.declare_parameter("confidence", 0.4)
         self.declare_parameter("max_hz", 2.0)
-        self.declare_parameter("observe_hz", 4.0)
-        self.observing_until = 0.0
-        self.create_subscription(Bool, '/jubjub/observing', self.on_observing, 10)
         self.declare_parameter("depth_unit_m", 0.001)
         self.declare_parameter("min_depth_ratio", 0.3)
         self.declare_parameter("debug", False)
@@ -129,16 +126,11 @@ class TrashDetector(Node):
     # Main callback
     # ----------------------------------------
 
-    def on_observing(self, message: Bool) -> None:
-        self.observing_until = time.monotonic() + 2.0 if message.data else 0.0
-
     def on_frame(self, rgb_msg: Image, depth_msg: Image, info_msg: CameraInfo) -> None:
 
         # 1. Inference rate limit
         now = time.monotonic()
         max_hz = self.get_parameter("max_hz").value
-        if now < self.observing_until:
-            max_hz = self.get_parameter('observe_hz').value
 
         if not math.isfinite(max_hz) or max_hz <= 0:
             return

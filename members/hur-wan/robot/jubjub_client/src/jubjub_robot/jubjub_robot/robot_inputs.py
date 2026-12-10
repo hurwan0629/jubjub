@@ -2,16 +2,14 @@ import asyncio
 import math
 import re
 import time
-import numpy as np
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from builtin_interfaces.msg import Time as TimeMsg
 from .patrol_policy import MIN_DRIVE_VOLTAGE
-from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, TrackMetadata
-from .collection_geometry import bottom_extent
 from .motion_stop import StopMonitor
+from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, TrackMetadata
 
 if TYPE_CHECKING:
     from .robot_ports import TrackReceiver
@@ -55,8 +53,6 @@ class RobotInputs(Node):
 
         self.manager = manager
         self.observation_after_ns = 0
-        self.camera_intrinsic = None
-        self.grasp_extent_m = None
         self.stop_monitor = StopMonitor()
 
         # Latest observations
@@ -153,26 +149,6 @@ class RobotInputs(Node):
         self.lidar_healthy = message.data
         self.lidar_received_at = time.monotonic()
 
-    def on_odom(self, message: Odometry) -> None:
-        stamp = message.header.stamp.sec*10**9 + message.header.stamp.nanosec
-        age = (self.get_clock().now().nanoseconds-stamp)/1e9
-        if not -.1 <= age <= .3:
-            return
-        p, q, v = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist
-        yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
-        self.stop_monitor.update(stamp, time.monotonic(), p.x, p.y, yaw,
-                                 v.linear.x, v.linear.y, v.angular.z)
-
-    async def wait_stopped(self, timeout: float = 3.0) -> bool:
-        started = time.monotonic()
-        while time.monotonic()-started < timeout:
-            if self.stop_monitor.stopped(started, time.monotonic()):
-                self.get_logger().info('base_stop_confirmed stationary_window_s=0.5')
-                return True
-            await asyncio.sleep(.05)
-        self.get_logger().warning('base_stop_unconfirmed: odometry stale or base still moving')
-        return False
-
     def on_map(self, grid: OccupancyGrid) -> None:
         self.map_grid = grid
 
@@ -191,7 +167,6 @@ class RobotInputs(Node):
             self.latest_plan = (patrol_id, points)
 
     def on_camera_info(self, message: CameraInfo) -> None:
-        self.camera_intrinsic = list(message.k)
         if message.width > 0 and message.height > 0:
             self.manager.image_size = (message.width, message.height)
 
@@ -256,7 +231,6 @@ class RobotInputs(Node):
 
     async def grasp_point(self, track: MapTrack) -> tuple[dict[str, float], float, float] | None:
         """Request one cached depth frame and return a measured grasp point and axis angle."""
-        self.grasp_extent_m = None
         candidate = self.candidate_for_track(track)
         if candidate is None:
             self.get_logger().info(f"Grasp surface unavailable: grasp_frame_missing track={track.get('track_id')}")
@@ -270,7 +244,6 @@ class RobotInputs(Node):
         request.image_header.stamp = TimeMsg(**candidate["stamp"])
         request.bbox = candidate["bbox"]
         request.plan_grasp = True
-        request.include_map = True
         try:
             response = await asyncio.wait_for(await_ros_future(self.refine_client.call_async(request)), 5.0)
             if response is None or not response.success or not response.grasp_valid:
@@ -301,17 +274,6 @@ class RobotInputs(Node):
             if not 0 <= position.z <= .09:
                 self.get_logger().info(f"Grasp surface unavailable: grasp_height_m={position.z:.3f} limit=0-0.090")
                 return None
-            image = response.aligned_depth
-            if (self.camera_intrinsic is not None and image.encoding == '32FC1'
-                    and image.header.stamp == request.image_header.stamp
-                    and image.header.frame_id == request.image_header.frame_id
-                    and response.sensor_ratio >= .65 and response.fit_error_m <= .03
-                    and image.step >= image.width*4 and len(image.data) >= image.step*image.height):
-                depth = np.ndarray((image.height,image.width), dtype='>f4' if image.is_bigendian else '<f4',
-                                   buffer=bytes(image.data), strides=(image.step,4))
-                grip = response.grasp_point_camera
-                self.grasp_extent_m = bottom_extent(depth,candidate['bbox'],self.camera_intrinsic,(grip.x,grip.y,grip.z))
-                self.get_logger().info(f'object_bottom_extent_m={self.grasp_extent_m} track={track["track_id"]}')
             return {"x": position.x, "y": position.y, "z": position.z}, angle, response.grasp_width_m
         except Exception as error:
             self.get_logger().warning(f"Grasp point unavailable: {tf_error_kst(error)}")
@@ -572,3 +534,25 @@ class RobotInputs(Node):
             "observed": track.observed,
             "last_seen": self.stamp_data(track.last_seen),
         }
+
+    def on_odom(self, message: Odometry) -> None:
+        stamp = message.header.stamp.sec*10**9 + message.header.stamp.nanosec
+        age = (self.get_clock().now().nanoseconds-stamp)/1e9
+        if not -.1 <= age <= .3:
+            return
+        p, q, v = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist
+        yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+        self.stop_monitor.update(stamp, time.monotonic(), p.x, p.y, yaw,
+                                 v.linear.x, v.linear.y, v.angular.z)
+
+
+    async def wait_stopped(self, timeout: float = 3.0) -> bool:
+        started = time.monotonic()
+        while time.monotonic()-started < timeout:
+            if self.stop_monitor.stopped(started, time.monotonic()):
+                self.get_logger().info('base_stop_confirmed stationary_window_s=0.5')
+                return True
+            await asyncio.sleep(.05)
+        self.get_logger().warning('base_stop_unconfirmed: odometry stale or base still moving')
+        return False
+

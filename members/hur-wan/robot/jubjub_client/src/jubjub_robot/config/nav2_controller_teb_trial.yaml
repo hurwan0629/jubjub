@@ -21,7 +21,7 @@ controller_server:
     pick_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.03
+      xy_goal_tolerance: 0.08
       yaw_goal_tolerance: 0.15
 
     # 把下面两行改成 “FollowPath”，BT 里就能找到
@@ -65,7 +65,7 @@ controller_server:
       #wheelbase: 0.213
       footprint_model: # types: "point", "circular", "two_circles", "line", "polygon"
         type: "circular"
-        radius: 0.16 # for type "circular"; match global/local costmaps
+        radius: 0.15 # for type "circular"
 
       # GoalTolerance
       free_goal_vel: False

@@ -1,0 +1,19 @@
+{
+  "jubjub_client/src/jubjub_robot/config/nav2_controller_teb_trial.yaml": "fb3a7d8d6157bfd7b685021de13c91368508a00d6aea961825b52c651077c9df",
+  "jubjub_client/install/jubjub_robot/share/jubjub_robot/config/nav2_controller_teb_trial.yaml": "fb3a7d8d6157bfd7b685021de13c91368508a00d6aea961825b52c651077c9df",
+  "jubjub_client/src/jubjub_robot/config/nav2_params_lidar_only.yaml": "37315c18a8a40684d95e5d9db7323468b2d7757e6d7bec7ba3ad0624f4da482b",
+  "jubjub_client/install/jubjub_robot/share/jubjub_robot/config/nav2_params_lidar_only.yaml": "37315c18a8a40684d95e5d9db7323468b2d7757e6d7bec7ba3ad0624f4da482b",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/collection_geometry.py": "0f04c55b24d373815c47cbddbeb69712c34780fb5d12cd385c4859d79ed4a96c",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/collection_geometry.py": "0f04c55b24d373815c47cbddbeb69712c34780fb5d12cd385c4859d79ed4a96c",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/jubjub_manager.py": "712212270fa78d8f573febe4070e760b728b21aab36a118f2cad229a64dbb7b0",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/jubjub_manager.py": "712212270fa78d8f573febe4070e760b728b21aab36a118f2cad229a64dbb7b0",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/pick_executor.py": "9867524833edd6b53eebee8bb844197ee57b4c840f63ff2724168a9ce479770e",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/pick_executor.py": "9867524833edd6b53eebee8bb844197ee57b4c840f63ff2724168a9ce479770e",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/robot_inputs.py": "31cad278d9fd507d963059342150c03d62e51db54e92e3b3e07c15a283e2a810",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/robot_inputs.py": "31cad278d9fd507d963059342150c03d62e51db54e92e3b3e07c15a283e2a810",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/robot_ports.py": "49a26287251e4fd0165b93838d8df305d40df6fc6adc0a99b81daf880fa8c602",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/robot_ports.py": "49a26287251e4fd0165b93838d8df305d40df6fc6adc0a99b81daf880fa8c602",
+  "jubjub_client/src/jubjub_robot/jubjub_robot/trash_detector.py": "c65de92832df74cfda97f2061aae8abf45e4229deb68733b5b5062771a398767",
+  "jubjub_client/install/jubjub_robot/lib/python3.10/site-packages/jubjub_robot/trash_detector.py": "c65de92832df74cfda97f2061aae8abf45e4229deb68733b5b5062771a398767",
+  "jubjub-maps/room_04/keepout.pgm": "4340f5feb557559a9bbbaf4e7b81a25ede88ab3fbff1a4dac493db1deb977765"
+}

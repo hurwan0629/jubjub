@@ -14,10 +14,10 @@ from .robot_types import PAUSABLE_MOTION_FAULTS, EndResult, ImageCandidate, Json
 from .robot_ports import InputsPort, NavigatorPort, PickPort
 from .server_adapter import ServerAdapter
 from .patrol_policy import PatrolPolicy
-from .collection_geometry import CONFIRM_SECONDS
 
 logger = logging.getLogger(__name__)
 
+DETOUR_TIE_M = 0.01
 # One local correction must exceed the largest pickup goal tolerance in use.
 MIN_APPROACH_CORRECTION_M = 0.08
 
@@ -82,7 +82,7 @@ class JubjubManager:
         self.active_track_id: int | None = None
         self.max_target_distance_m = 1.0
         self.pick_distance_m = 0.30
-        self.max_detour_m = 3.0
+        self.max_detour_m = 2.0
         self.detour_used_m = 0.0
 
     @property
@@ -609,7 +609,7 @@ class JubjubManager:
         return max(0.0, math.dist(here, trash) + math.dist(trash, goal) - math.dist(here, goal))
 
     def _select_target(self, point: Waypoint) -> MapTrack | None:
-        """Prefer the nearest visible candidate inside the remaining detour budget."""
+        """Select a reobserved floor target within the remaining detour distance."""
         inputs = self.inputs
         if (self.stop_requested or self.pick_executor is None
             or not self.pick_executor.ready()
@@ -625,7 +625,7 @@ class JubjubManager:
         for track in self.latest_tracks:
             if (not track["observed"] or not inputs.is_track_fresh(track["last_seen"])
                 or track["track_id"] in self.handled_tracks
-                or not self._box_in_view(track["bbox"])
+                or not self._observed_again(track)
                 or track["material"] not in ("plastic", "can", "glass", "general")
                 or not 0.5 <= track["confidence"] <= 1.0
                 or not all(math.isfinite(track[k]) for k in ("x", "y", "z"))):
@@ -636,10 +636,13 @@ class JubjubManager:
                 candidates.append((cost, distance, track))
         if not candidates:
             return None
-        cost, distance, track = min(candidates,
-                                    key=lambda item: (item[1], item[0], item[2]["track_id"]))
-        logger.info("target_selected patrol_id=%s seq=%s track_id=%s distance=%.3f detour=%.3f reobserved=%s policy=nearest",
-                    self.patrol_id, point["seq"], track["track_id"], distance, cost, self._observed_again(track))
+        best_cost = min(cost for cost, _, _ in candidates)
+        ready_to_pick = [item for item in candidates
+                         if item[1] <= self.pick_distance_m and item[0] <= best_cost + DETOUR_TIE_M]
+        cost, distance, track = min(ready_to_pick or candidates,
+                                    key=lambda item: (item[0], item[1], item[2]["track_id"]))
+        logger.info("target_selected patrol_id=%s seq=%s track_id=%s distance=%.3f detour=%.3f",
+                    self.patrol_id, point["seq"], track["track_id"], distance, cost)
         return track
 
     def _select_image_candidate(self) -> ImageCandidate | None:
@@ -659,10 +662,8 @@ class JubjubManager:
         return candidates[0]
 
     async def _wait_image_candidate(self, class_id: int, after: tuple[int, int],
-                                    previous_box: list[int] | None = None, *,
-                                    deadline: float | None = None) -> ImageCandidate | None:
-        if deadline is None:
-            deadline = time.monotonic() + CONFIRM_SECONDS
+                                    previous_box: list[int] | None = None) -> ImageCandidate | None:
+        deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline and not self.stop_requested:
             inputs = self.inputs
             if inputs is not None and inputs.ready():
@@ -701,11 +702,10 @@ class JubjubManager:
 
     async def _reobserve_approach(self, target: MapTrack) -> MapTrack | None:
         """Wait while stationary for a new observation at the selected location."""
-        deadline = time.monotonic() + CONFIRM_SECONDS
+        deadline = time.monotonic() + 6
         def nearby():
             return [t for t in self.latest_tracks if t["observed"] and t["material"] == target["material"]
-                    and .5 <= t["confidence"] <= 1 and self._box_in_view(t["bbox"])
-                    and self.inputs.is_track_fresh(t["last_seen"])
+                    and t["confidence"] >= .5 and self.inputs.is_track_fresh(t["last_seen"])
                     and math.hypot(t["x"] - target["x"], t["y"] - target["y"]) <= .12]
         stamps = [t["last_seen"] for t in [target, *nearby()]]
         baseline = max((s["sec"], s["nanosec"]) for s in stamps)
@@ -735,8 +735,7 @@ class JubjubManager:
                 return
         else:
             current = next((t for t in self.latest_tracks if t["track_id"] == target["track_id"]), None)
-            if ((current is None or not current["observed"] or not inputs.is_track_fresh(current["last_seen"])
-                    or not self._observed_again(current))
+            if ((current is None or not current["observed"] or not inputs.is_track_fresh(current["last_seen"]))
                     and inputs.motion_ready() and not self.stop_requested):
                 logger.info("target_reobserving_after_cancel track_id=%s", target["track_id"])
                 current = await self._reobserve_approach(target)
@@ -780,18 +779,19 @@ class JubjubManager:
                 return
             await self._prepare_view(True)
             if image_candidate:
-                deadline = time.monotonic() + CONFIRM_SECONDS
                 after = (current["last_seen"]["sec"], current["last_seen"]["nanosec"])
-                first = await self._wait_image_candidate(current["class_id"], after, deadline=deadline)
+                first = await self._wait_image_candidate(current["class_id"], after)
                 after = (first["stamp"]["sec"], first["stamp"]["nanosec"]) if first else after
-                observed = await self._wait_image_candidate(current["class_id"], after, first["bbox"], deadline=deadline) if first else None
+                observed = await self._wait_image_candidate(current["class_id"], after, first["bbox"]) if first else None
                 confirmed = current if observed is not None else None
             else:
                 observed = None
                 if distance > self.pick_distance_m:
                     confirmed = await self._confirm_after_approach(current, point["seq"])
                 else:
-                    confirmed = await self._confirm_collection(current)
+                    confirmed = await self._confirm_track(current)
+                    if confirmed is None:
+                        confirmed = await self._confirm_nearby_track(current)
             if confirmed is None or self.stop_requested:
                 logger.info("target_confirmation_failed track_id=%s", track_id)
                 return
@@ -800,40 +800,6 @@ class JubjubManager:
             self.active_track_id = None
             if not self.stop_requested:
                 await self._prepare_view(False)
-
-    async def _prepare_view(self, observing: bool) -> None:
-        if self.pick_executor is None or not await self.pick_executor.prepare_view(observing):
-            raise RuntimeError("camera_observe_failed" if observing else "camera_travel_failed")
-
-    async def _confirm_collection(self, initial: MapTrack, *, after_approach: bool = False) -> MapTrack | None:
-        """Check original and reassigned IDs within one three-second observation window."""
-        deadline = time.monotonic() + CONFIRM_SECONDS
-        same_track = asyncio.create_task(self._confirm_track(initial, after_approach=after_approach))
-        tasks = {same_track, asyncio.create_task(self._confirm_nearby_track(initial))}
-        pending = tasks.copy()
-        try:
-            while pending and not self.stop_requested:
-                done, pending = await asyncio.wait(pending, timeout=max(0, deadline-time.monotonic()),
-                                                   return_when=asyncio.FIRST_COMPLETED)
-                if not done:
-                    break
-                for task in done:
-                    observed = task.result()
-                    pose = self.inputs.position
-                    if (observed is not None and pose is not None
-                            and ((after_approach and task is same_track) or math.hypot(observed["x"]-pose["x"],
-                                                            observed["y"]-pose["y"]) <= self.pick_distance_m)):
-                        logger.info("target_confirmed track_id=%s source_id=%s budget_s=%.1f",
-                                    observed["track_id"], initial["track_id"], CONFIRM_SECONDS)
-                        return observed
-            logger.info("target_confirmation_window_expired track_id=%s budget_s=%.1f",
-                        initial["track_id"], CONFIRM_SECONDS)
-            return None
-        finally:
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def _pick_nearby(self) -> None:
         """Choose one recent, confident track when physical picking is enabled."""
@@ -879,9 +845,9 @@ class JubjubManager:
             break
 
     async def _confirm_after_approach(self, initial: MapTrack, seq: int) -> MapTrack | None:
-        observed = await self._confirm_collection(initial, after_approach=True)
+        observed = await self._confirm_track(initial, after_approach=True)
         if observed is None:
-            return None
+            return await self._confirm_nearby_track(initial) if not self.stop_requested else None
         pose = self.inputs.position
         if pose is None or self.stop_requested:
             return None
@@ -905,7 +871,7 @@ class JubjubManager:
             logger.info("approach_correction_ended track_id=%s result=%s", observed["track_id"], result.value)
             return None
         await self._prepare_view(True)
-        final = await self._confirm_collection(observed, after_approach=True)
+        final = await self._confirm_track(observed, after_approach=True)
         pose = self.inputs.position
         if final is None or pose is None or self.stop_requested:
             return None
@@ -927,7 +893,7 @@ class JubjubManager:
                                  if t["track_id"] == initial["track_id"]])
         previous_far = None
         count = 0
-        deadline = time.monotonic() + CONFIRM_SECONDS
+        deadline = time.monotonic() + 6.0
         while time.monotonic() < deadline and not self.stop_requested:
             if self.inputs.ready() and self.inputs.position is not None:
                 pose = self.inputs.position
@@ -976,7 +942,7 @@ class JubjubManager:
         seen = (initial["last_seen"]["sec"], initial["last_seen"]["nanosec"])
         candidate_id = None
         count = 0
-        deadline = time.monotonic() + CONFIRM_SECONDS
+        deadline = time.monotonic() + 6.0
         while time.monotonic() < deadline and not self.stop_requested:
             if self.inputs.ready():
                 matches = [track for track in self.latest_tracks
@@ -1061,7 +1027,7 @@ class JubjubManager:
                         target["track_id"], result.value, moved)
             return None
         await self._prepare_view(True)
-        observed = await self._confirm_collection(target)
+        observed = await self._confirm_nearby_track(target)
         refined = await self.refine_target(observed) if observed is not None else None
         if (refined is None or inputs.position is None or not inputs.motion_ready()
             or not .20 <= math.dist((refined["x"], refined["y"]),
@@ -1116,7 +1082,9 @@ class JubjubManager:
         logger.info("pick_started patrol_id=%s track_id=%s detection_id=%s", self.patrol_id, detection["track_id"], detection_id)
         try:
             if image_candidate is not None:
-                current = await self.inputs.refine_candidate(image_candidate)
+                after = (image_candidate["stamp"]["sec"], image_candidate["stamp"]["nanosec"])
+                fresh = await self._wait_image_candidate(image_candidate["class_id"], after, image_candidate["bbox"])
+                current = await self.inputs.refine_candidate(fresh) if fresh is not None else None
                 if (current is not None and math.dist(
                     (current["x"], current["y"]), (detection["x"], detection["y"])) > .15):
                     current = None
@@ -1156,8 +1124,7 @@ class JubjubManager:
                         break
                     visual_status = await self._pick_visual_status(current)
                     if visual_status == "absent":
-                        extent = getattr(self.inputs, "grasp_extent_m", None)
-                        success, reason = await self.pick_executor.deposit(current["material"], object_extent_m=extent)
+                        success, reason = await self.pick_executor.deposit(current["material"])
                         break
                     logger.info("pick_visual_failed track_id=%s status=%s grasp_source=%s",
                                 current["track_id"], visual_status, "surface" if grasp else "track_center")
@@ -1211,3 +1178,8 @@ class JubjubManager:
                 "detail": detail[:2000],
             },
         )
+
+    async def _prepare_view(self, observing: bool) -> None:
+        if self.pick_executor is None or not await self.pick_executor.prepare_view(observing):
+            raise RuntimeError("camera_observe_failed" if observing else "camera_travel_failed")
+

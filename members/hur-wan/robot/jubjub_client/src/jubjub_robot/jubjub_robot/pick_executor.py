@@ -15,7 +15,7 @@ from tf2_ros import TransformException
 
 from .navigator import await_ros_future
 from .robot_types import MapTrack
-from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES, deposit_height
+from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES
 from std_msgs.msg import Bool
 
 
@@ -81,7 +81,7 @@ class PickExecutor:
             self.node.manager.stable_candidates = []
             self.node.latest_candidates = []
             self.node.candidate_frames.clear()
-            # Heartbeats expire at the detector if the client stops during verification.
+            # Publish the observation mode for diagnostic recordings.
             mode.publish(Bool(data=observing))
             if observing:
                 self._observe_pub = mode
@@ -95,6 +95,7 @@ class PickExecutor:
             self.node.destroy_publisher(pub)
             if timer is None:
                 self.node.destroy_publisher(mode)
+
 
     def ready(self) -> bool:
         last = self._last_servo_feedback_at
@@ -367,7 +368,7 @@ class PickExecutor:
             if fk_client is not None:
                 self.node.destroy_client(fk_client)
 
-    async def deposit(self, material: str, object_extent_m: float | None = None) -> tuple[bool, str | None]:
+    async def deposit(self, material: str) -> tuple[bool, str | None]:
         """집은 물체를 재질에 맞는 차체 측면에 놓고 시작 자세로 돌아온다."""
         if material not in ("general", "glass", "can", "plastic"):
             return False, "unknown_material"
@@ -418,15 +419,12 @@ class PickExecutor:
             # Jetrover Mecanum URDF: wheel x=+/-0.097513, y=+/-0.112129 m.
             side = 1 if material in ("can", "plastic") else -1
             side_y = side * 0.1121295
-            height = deposit_height(start[2], object_extent_m)
-            lifted = (start[0], start[1], height)
-            beside = (max(start[0], 0.10), side_y, height)
+            beside = (max(start[0], 0.10), side_y, start[2])
             front_wheel_x, rear_wheel_x = 0.097513, -0.097513
             drop_x = front_wheel_x + (rear_wheel_x - front_wheel_x) / 3
-            drop = (drop_x, side_y, height)
+            drop = (drop_x, side_y, start[2])
             plan = []
-            waypoints = (lifted, beside, drop) if height > start[2]+.001 else (beside, drop)
-            for xyz in waypoints:
+            for xyz in (beside, drop):
                 request = SetRobotPose.Request(
                     position=[v - d for v, d in zip(xyz, offset)],
                     pitch=60.0, pitch_range=[60.0, 60.0], resolution=1.0,
@@ -439,7 +437,6 @@ class PickExecutor:
             logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s pulses=%s",
                         material, "left" if side > 0 else "right", start, beside, drop,
                         [goals for _, goals in plan])
-            logger.info('deposit_clearance extent_m=%s rim_m=0.17 target_height_m=%.3f', object_extent_m, height)
 
             pub = self.node.create_publisher(ServosPosition, "/servo_controller", 10)
 
@@ -482,15 +479,14 @@ class PickExecutor:
                 await move(*step)
             if not 105 <= await self.move_gripper(130) <= 155:
                 return False, "deposit_gripper_not_open"
-            for step in reversed(plan[:-1]):
-                await move(*step, returning=True)
+            await move(*plan[0], returning=True)
             await move(start, start_goals, returning=True)
             return True, None
         except TransformException:
             return False, "arm_transform_unavailable"
         except asyncio.TimeoutError:
             return False, "kinematics_timeout"
-        except (RuntimeError, ValueError) as error:
+        except RuntimeError as error:
             logger.warning("deposit stopped material=%s: %s", material, error)
             return False, str(error)
         finally:
