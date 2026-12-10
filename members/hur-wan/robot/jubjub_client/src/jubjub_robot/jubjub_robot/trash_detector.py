@@ -41,7 +41,7 @@ class TrashDetector(Node):
         # Parameters
         self.declare_parameter("model_path", "")
         self.declare_parameter("confidence", 0.4)
-        self.declare_parameter("max_hz", 2.0)
+        self.declare_parameter("max_hz", 4.0)
         self.declare_parameter("depth_unit_m", 0.001)
         self.declare_parameter("min_depth_ratio", 0.3)
         self.declare_parameter("debug", False)
