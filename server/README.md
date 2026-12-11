@@ -161,3 +161,18 @@ VS Code에 Ruff 확장을 설치하면 저장할 때 자동으로 포맷돼요.
 ## 로봇 통신과 순찰 제어
 
 DB 0015의 상태·기록을 사용하는 API, 로봇 토큰 발급, WebSocket 메시지와 실행 설정은 [ROBOT_PROTOCOL_API.md](ROBOT_PROTOCOL_API.md)를 참고해요. 연결을 메모리에서 관리하므로 서버 worker는 한 개로 실행해요.
+
+## SLAM 지도 금지구역 (keepout)
+
+로봇이 SLAM 지도를 올리면 서버가 책상·의자 다리 점을 묶어 금지구역 후보를 만들어요. 관리자가 적용하면 로봇이 Nav2를 켜기 전에 받아 써요. 계산은 `services/map_keepout.py`(LLM 없음), 설계는 `members/han-hyewon/map-keepout-design.md`예요. DB `20261211_0021`이 필요해요.
+
+| 누가 | 메서드 | 경로 | 내용 |
+|---|---|---|---|
+| 로봇 | PUT | `/robot/slam-map` | `map.yaml` 값 + `map.pgm`(base64) 올리기 → 자동 후보(proposed) |
+| 로봇 | GET | `/robot/keepout` | 적용된 금지구역: `yaml`(keepout.yaml 내용) + `pgm`(keepout.pgm base64) |
+| 관리자 | GET | `/robots/{robot_id}/slam-map` | 최근 지도와 금지구역 목록 |
+| 관리자 | GET | `/robots/{robot_id}/slam-maps/{map_id}/preview.png?keepoutId=` | 지도 위에 금지구역을 겹친 그림 |
+| 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/apply` | 적용 (`{"rects": [...]}`를 주면 고친 사각형으로) |
+| 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/dismiss` | 무시 |
+
+로봇 API는 WebSocket과 같은 `X-Robot-Id` + `Authorization: Bearer <로봇 토큰>`으로 인증해요.

@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.routers import api, auth, health, parks
 from app.routers.robot_protocol import socket_router
+from app.routers.slam_maps import robot_router as slam_map_robot_router
 from app.schemas.common import ErrorResponse
 from app.services.agent_scheduler import agent_loop
 from app.services.notification_worker import push_loop
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(parks.router)
     app.include_router(api.router)
     app.include_router(socket_router)
+    app.include_router(slam_map_robot_router)
 
     return app
 
