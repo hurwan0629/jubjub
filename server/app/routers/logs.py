@@ -18,7 +18,7 @@ Admin = Annotated[User, Depends(get_current_user)]
 def list_logs(
     db: DB,
     user: Admin,
-    type: str | None = Query(None, description="report · reorder · proposal"),
+    type: str | None = Query(None, description="report · reorder · proposal · keepout"),
     limit: int = Query(20, ge=1, le=100),
 ):
     return logs.list_logs(db, user, type, limit)

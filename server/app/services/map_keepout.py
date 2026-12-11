@@ -216,13 +216,17 @@ def _reach_walls(box: list[int], blocked: np.ndarray, max_gap: int) -> list[int]
     return [r0 - grow["top"], r1 + grow["bottom"], c0 - grow["left"], c1 + grow["right"]]
 
 
+def small_dots(grid: Grid) -> np.ndarray:
+    """방 안 바닥 가까이에 있는 작은 장애물 점(책상·의자 다리)이에요."""
+    labels, _ = _label(grid.occupied)
+    sizes = np.bincount(labels.ravel())
+    return grid.occupied & (sizes[labels] <= MAX_DOT_CELLS) & _grow(room_floor(grid), ROOM_MARGIN_CELLS)
+
+
 def find_zones(grid: Grid) -> list[dict]:
     """금지구역 사각형 목록 (SLAM 좌표 m, {x0, x1, y0, y1})을 돌려줘요."""
     info, (height, width) = grid.info, grid.shape
-    labels, _ = _label(grid.occupied)
-    sizes = np.bincount(labels.ravel())
-    floor = room_floor(grid)
-    dots = grid.occupied & (sizes[labels] <= MAX_DOT_CELLS) & _grow(floor, ROOM_MARGIN_CELLS)
+    dots = small_dots(grid)
     blocked = (grid.occupied & ~dots) | (~grid.occupied & ~grid.free)  # 벽과 모르는 칸
     min_width = max(1, math.ceil(ROBOT_DIAMETER / info.resolution))
     reach = max(1, round(CLUSTER_DISTANCE / info.resolution / 2))

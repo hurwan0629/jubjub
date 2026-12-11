@@ -6,7 +6,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Body, Depends, Header, Path, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Body, Depends, Header, Path, Query, Response
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -40,8 +40,13 @@ CurrentRobot = Annotated[Robot, Depends(current_robot)]
 
 
 @robot_router.put("/robot/slam-map", status_code=201, summary="로봇이 SLAM 지도를 올리면 금지구역 후보를 만들어요")
-def upload(body: SlamMapUpload, db: DB, robot: CurrentRobot):
-    return slam_maps.upload(db, robot, body)
+def upload(body: SlamMapUpload, db: DB, robot: CurrentRobot, background_tasks: BackgroundTasks):
+    result = slam_maps.upload(db, robot, body)
+    if result["reviewRunId"] is not None:  # LLM이 있으면 검토 에이전트가 뒤에서 후보를 검토해요
+        background_tasks.add_task(
+            slam_maps.review_in_background, int(result["reviewRunId"]), int(result["keepout"]["id"])
+        )
+    return result
 
 
 @robot_router.get("/robot/keepout", summary="로봇에 적용된 금지구역 (keepout.yaml 내용 + keepout.pgm base64)")
@@ -73,6 +78,15 @@ def preview(
 def apply(robot_id: ID, keepout_id: ID, db: DB, user: Admin, body: Annotated[KeepoutApply | None, Body()] = None):
     rects = [r.model_dump() for r in body.rects] if body and body.rects is not None else None
     return slam_maps.apply(db, user, robot_id, keepout_id, rects)
+
+
+@router.post(
+    "/robots/{robot_id}/keepouts/{keepout_id}/review", status_code=202, summary="금지구역 후보를 에이전트가 다시 검토"
+)
+def review(robot_id: ID, keepout_id: ID, db: DB, user: Admin, background_tasks: BackgroundTasks):
+    run = slam_maps.start_review(db, user, robot_id, keepout_id)
+    background_tasks.add_task(slam_maps.review_in_background, run.id, keepout_id)
+    return {"runId": str(run.id)}
 
 
 @router.post("/robots/{robot_id}/keepouts/{keepout_id}/dismiss", summary="금지구역 후보 무시")

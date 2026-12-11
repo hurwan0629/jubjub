@@ -47,13 +47,13 @@ class SlamMap(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-# 지도 한 장에서 만든 금지구역 한 벌 (자동 후보 또는 관리자가 고친 것)
+# 지도 한 장에서 만든 금지구역 한 벌 (자동 후보 auto, 에이전트 검토 agent, 관리자가 고친 manual)
 class KeepoutZone(Base):
     __tablename__ = "keepout_zones"
     __table_args__ = (
         # 로봇별로 적용 중인 금지구역을 찾는 조회용이에요.
         Index("ix_keepout_zones_robot_status", "robot_id", "status"),
-        CheckConstraint("source IN ('auto', 'manual')", name="keepout_zone_source"),
+        CheckConstraint("source IN ('auto', 'agent', 'manual')", name="keepout_zone_source"),
         CheckConstraint("status IN ('proposed', 'applied', 'dismissed', 'replaced')", name="keepout_zone_status"),
     )
 
@@ -65,6 +65,9 @@ class KeepoutZone(Base):
     # 금지 사각형 목록 (SLAM 좌표 m): [{"x0", "x1", "y0", "y1"}, ...]
     rects: Mapped[list] = mapped_column(DOCUMENT, default=list, server_default=text("'[]'"))
     blocked_cells: Mapped[int] = mapped_column(Integer, default=0, server_default="0")  # 막히는 빈 바닥 칸 수
+    # 에이전트가 검토해서 만든 금지구역이면 그 실행과 관리자에게 보여 줄 설명이에요 (source=agent)
+    agent_run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id"))
+    summary: Mapped[str | None] = mapped_column(Text)
     decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

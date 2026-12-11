@@ -3,12 +3,16 @@
 흐름: 로봇이 지도를 올리면 서버가 금지구역 후보(proposed)를 만들어요 → 관리자가 지도에 겹쳐 보고
 적용(applied)하거나 무시(dismissed)해요 → 로봇은 Nav2를 켜기 전에 적용된 금지구역을 받아 써요.
 계산은 map_keepout이 하고, 여기서는 저장·권한·상태만 다뤄요.
+
+LLM이 설정돼 있으면 지도를 올린 뒤 금지구역 검토 에이전트(agent/keepout_reviewer)가 뒤에서 후보를 검토해
+고친 제안(source=agent)을 새로 만들어요. 관리자는 검토 다시 하기도 부를 수 있어요.
 """
 
 import base64
 import binascii
 import io
-from datetime import UTC, datetime
+import logging
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 from PIL import Image
@@ -16,15 +20,22 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from app.agent import keepout_reviewer, llm, logbook
+from app.agent.stats import utc
+from app.core.db import SessionLocal
 from app.core.errors import AppError
-from app.models import KeepoutZone, Robot, SlamMap, User
+from app.models import AgentRun, KeepoutZone, Robot, SlamMap, User
 from app.services import map_keepout
 from app.services.map_keepout import MapError, MapInfo
 from app.services.patrol import transaction
 from app.services.robot_api import owned_robot
 
+logger = logging.getLogger(__name__)
+
 # base64로 받은 지도 그림의 최대 크기예요 (1000×1000칸 PGM이 약 1MB).
 MAX_IMAGE_BYTES = 1_100_000
+# 이보다 오래 running인 검토는 서버가 멈춰 남은 것으로 보고 새 검토를 막지 않아요
+STALE_REVIEW = timedelta(minutes=30)
 
 
 # ---------- 로봇 ----------
@@ -85,7 +96,14 @@ def upload(db: Session, robot: Robot, body) -> dict:
     except SQLAlchemyError as exc:
         db.rollback()
         raise AppError(503, "지도를 저장하지 못했어요. 잠시 뒤 다시 올려 주세요", code="slam_map_save_failed") from exc
-    return {"mapId": str(slam_map.id), "keepout": _zone_response(zone)}
+    run = None
+    if llm.available():
+        run = logbook.start_run(db, kind="keepout", trigger="map_upload", park_id=robot.park_id, robot_id=robot.id)
+    return {
+        "mapId": str(slam_map.id),
+        "keepout": _zone_response(zone),
+        "reviewRunId": str(run.id) if run is not None else None,
+    }
 
 
 def robot_keepout(db: Session, robot: Robot) -> dict:
@@ -186,6 +204,48 @@ def apply(db: Session, user: User, robot_id: int, keepout_id: int, rects: list[d
     return _zone_response(zone)
 
 
+def start_review(db: Session, user: User, robot_id: int, keepout_id: int) -> AgentRun:
+    """관리자가 검토 다시 하기를 눌렀어요. 실행만 시작해 두고 에이전트는 review_in_background가 돌려요."""
+    robot = owned_robot(db, user, robot_id, lock=True)
+    zone = _zone(db, robot, keepout_id)
+    if zone.status != "proposed":
+        db.rollback()
+        raise AppError(409, "대기 중인 금지구역 후보만 검토할 수 있어요", code="keepout_already_decided")
+    if not llm.available():
+        db.rollback()
+        raise AppError(503, "LLM이 설정되지 않아 검토할 수 없어요", code="llm_unavailable")
+    last = db.scalar(
+        select(AgentRun)
+        .where(AgentRun.kind == "keepout", AgentRun.robot_id == robot.id)
+        .order_by(AgentRun.started_at.desc(), AgentRun.id.desc())
+        .limit(1)
+    )
+    if last is not None and last.status == "running" and datetime.now(UTC) - utc(last.started_at) < STALE_REVIEW:
+        db.rollback()
+        raise AppError(
+            409, "이 로봇의 금지구역을 검토하고 있어요. 끝난 뒤 다시 눌러 주세요", code="keepout_review_running"
+        )
+    return logbook.start_run(db, kind="keepout", trigger="manual", park_id=robot.park_id, robot_id=robot.id)
+
+
+def review_in_background(run_id: int, keepout_id: int) -> None:
+    """응답을 보낸 뒤 새 DB 세션으로 검토 에이전트를 돌려요. 실패는 실행(failed)과 서버 로그에 남아요."""
+    with SessionLocal() as db:
+        run = db.get(AgentRun, run_id)
+        zone = db.get(KeepoutZone, keepout_id)
+        robot = db.get(Robot, run.robot_id) if run else None
+        if run is None or zone is None or robot is None:
+            logger.warning("금지구역 검토 실행을 찾지 못했어요 (run %s)", run_id)
+            return
+        if zone.status != "proposed":
+            logbook.fail_run(db, run, "검토 전에 금지구역 후보가 처리돼서 검토하지 않았어요")
+            return
+        try:
+            keepout_reviewer.run_review(db, robot, zone, run=run)
+        except Exception:
+            logger.exception("금지구역 검토 실패 (run %s)", run_id)
+
+
 @transaction(write=True)
 def dismiss(db: Session, user: User, robot_id: int, keepout_id: int) -> dict:
     robot = owned_robot(db, user, robot_id, lock=True)
@@ -254,6 +314,8 @@ def _zone_response(zone: KeepoutZone) -> dict:
         "status": zone.status,
         "rects": zone.rects,
         "blockedCells": zone.blocked_cells,
+        "summary": zone.summary,
+        "runId": str(zone.agent_run_id) if zone.agent_run_id else None,
         "decidedAt": zone.decided_at,
         "createdAt": zone.created_at,
     }

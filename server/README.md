@@ -174,5 +174,8 @@ DB 0015의 상태·기록을 사용하는 API, 로봇 토큰 발급, WebSocket �
 | 관리자 | GET | `/robots/{robot_id}/slam-maps/{map_id}/preview.png?keepoutId=` | 지도 위에 금지구역을 겹친 그림 |
 | 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/apply` | 적용 (`{"rects": [...]}`를 주면 고친 사각형으로) |
 | 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/dismiss` | 무시 |
+| 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/review` | 에이전트 다시 검토 (202, `runId`) |
 
 로봇 API는 WebSocket과 같은 `X-Robot-Id` + `Authorization: Bearer <로봇 토큰>`으로 인증해요.
+
+LLM이 설정돼 있으면 지도를 올린 뒤 금지구역 검토 에이전트(`agent/keepout_reviewer.py`)가 뒤에서 후보를 검토해요. 로봇보다 좁은 틈을 열거나 잡음 후보를 뺀 제안(source `agent`)과 설명(`summary`)을 새로 만들고, 실행은 판단 로그(kind `keepout`)에 남아요. 실험은 `python -m pytest scripts/keepout_experiment.py -p no:cacheprovider -q -s` (메모리 DB, 실제 LLM)예요.

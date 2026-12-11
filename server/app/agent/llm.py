@@ -22,6 +22,12 @@ def _client() -> tuple[OpenAI, str] | None:
     return OpenAI(api_key=key, timeout=settings.llm_timeout_seconds, max_retries=1), settings.llm_model
 
 
+def available() -> bool:
+    """LLM 키와 모델이 설정돼 있는지예요. 없으면 에이전트 실행을 시작하지 않아요."""
+    settings = get_settings()
+    return bool(settings.llm_api_key.get_secret_value() and settings.llm_model)
+
+
 def ask_json(instructions: str, data: str, schema: type[T]) -> T | None:
     """한 번 물어서 정해진 모양(schema)으로 답을 받아요. 일일 보고 요약에 써요."""
     ready = _client()
