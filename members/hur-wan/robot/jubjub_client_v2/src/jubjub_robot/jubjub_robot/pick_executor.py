@@ -275,7 +275,7 @@ class PickExecutor:
             start = tip()
             if not all(math.isfinite(v) for v in (*start, p.x, p.y, p.z)):
                 return False, "target_not_ready"
-            if not (p.x > 0 and 0 <= p.z <= 0.09 and start[2] >= 0.10):
+            if not (p.x > 0 and 0 <= p.z <= 0.14 and start[2] >= 0.10):
                 return False, "outside_floor_pick_range"
             if not self.ik_client.service_is_ready():
                 return False, "ik_unavailable"

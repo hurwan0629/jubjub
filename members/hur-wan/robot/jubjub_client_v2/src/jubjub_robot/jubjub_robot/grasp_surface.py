@@ -30,7 +30,7 @@ def _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix):
         design, samples = design[inliers], samples[inliers]
     floor_z = plane[0] * xx + plane[1] * yy + plane[2]
     raised = (inside & valid & ((floor_z - z) > .008)
-              & ((floor_z - z) < .12)).astype(np.uint8)
+              & ((floor_z - z) < .16)).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(raised, connectivity=8)
     ranked = sorted(range(1, count), key=lambda i: stats[i, cv2.CC_STAT_AREA], reverse=True)
     if not ranked or stats[ranked[0], cv2.CC_STAT_AREA] < 20:

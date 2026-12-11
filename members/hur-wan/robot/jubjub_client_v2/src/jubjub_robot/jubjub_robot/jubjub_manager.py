@@ -50,11 +50,14 @@ TRACK_STABLE_TOLERANCE_M = 0.12
 CONFIRM_MATCH_TOLERANCE_M = 0.15
 CONFIRM_TIMEOUT_S = 3.5
 REOBSERVE_CANCEL_TIMEOUT_S = 2.5
-FLOOR_MAX_Z_M = 0.09
+FLOOR_MAX_Z_M = 0.14
 HELD_DISTANCE_M = 0.22
 HELD_AREA_RATIO = 2.0
 GRIPPER_OPEN_PULSE = 130
 FAILED_TRACK_COOLDOWN_S = 15.0
+PENDING_TRACK_TTL_S = 60.0
+PENDING_TRACK_MAX_DISTANCE_M = 1.2
+PENDING_TRACK_MAX_ITEMS = 5
 
 
 class RobotState(str, Enum):
@@ -137,6 +140,7 @@ class JubjubManager:
         # Collection state & tuning
         self.handled_tracks: set[int] = set()
         self.track_cooldowns: dict[int, float] = {}
+        self.pending_tracks: dict[int, tuple[MapTrack, float]] = {}
         self.active_track_id: int | None = None
         self.max_target_distance_m = MAX_TARGET_DISTANCE_M
         self.pick_distance_m = PICK_DISTANCE_M
@@ -475,6 +479,7 @@ class JubjubManager:
         self.pause_reason = None
         self.handled_tracks.clear()
         self.track_cooldowns.clear()
+        self.pending_tracks.clear()
         self.detour_used_m = 0.0
         self.last_image_attempt = None
         self.previous_track_frames.clear()
@@ -580,6 +585,7 @@ class JubjubManager:
             if target is not None:
                 if not self.stop_requested:
                     await self._approach_and_pick(target, home)
+                    await self._collect_pending_targets(home)
                     logger.info("return_resumed patrol_id=%s", self.patrol_id)
                 continue
             if result == NavigationResult.CANCELED:
@@ -620,6 +626,7 @@ class JubjubManager:
             if target is None:
                 return result
             await self._approach_and_pick(target, point)
+            await self._collect_pending_targets(point)
             logger.info("waypoint_resumed patrol_id=%s seq=%s", self.patrol_id, point["seq"])
         return NavigationResult.CANCELED
 
@@ -825,6 +832,10 @@ class JubjubManager:
         if not candidates:
             return None
         distance, cost, track = min(candidates, key=lambda item: (item[0], item[1], item[2]["track_id"]))
+        self.pending_tracks.pop(track["track_id"], None)
+        others = [item[2] for item in candidates if item[2]["track_id"] != track["track_id"]]
+        if others:
+            self._remember_pending_tracks(others)
         logger.info(
             "target_selected stage=1 patrol_id=%s seq=%s track_id=%s material=%s distance=%.3f detour=%.3f",
             self.patrol_id,
@@ -835,6 +846,128 @@ class JubjubManager:
             cost,
         )
         return track
+
+    def _remember_pending_tracks(self, tracks: list[MapTrack]) -> None:
+        """Cache unselected stable tracks seen alongside the active target."""
+        now = time.monotonic()
+        for tid in list(self.pending_tracks):
+            _, saved_at = self.pending_tracks[tid]
+            if tid in self.handled_tracks or now - saved_at > PENDING_TRACK_TTL_S:
+                self.pending_tracks.pop(tid, None)
+        for track in tracks:
+            tid = track["track_id"]
+            if tid not in self.handled_tracks:
+                self.pending_tracks[tid] = (dict(track), now)
+        while len(self.pending_tracks) > PENDING_TRACK_MAX_ITEMS:
+            oldest_tid = min(self.pending_tracks, key=lambda k: self.pending_tracks[k][1])
+            self.pending_tracks.pop(oldest_tid, None)
+
+    def _pop_pending_target(self, point: Waypoint) -> MapTrack | None:
+        """Pop the closest valid remembered track within TTL, distance, and detour budget."""
+        inputs = self.inputs
+        if (
+            self.stop_requested
+            or self.pick_executor is None
+            or not self.pick_executor.ready()
+            or inputs is None
+            or not inputs.ready()
+            or inputs.position is None
+            or not self.pending_tracks
+        ):
+            return None
+        now = time.monotonic()
+        pose = inputs.position
+        valid: list[tuple[float, float, int, MapTrack]] = []
+        for tid, (track, saved_at) in list(self.pending_tracks.items()):
+            if tid in self.handled_tracks or now - saved_at > PENDING_TRACK_TTL_S:
+                self.pending_tracks.pop(tid, None)
+                continue
+            if self._is_in_cooldown(tid):
+                continue
+            dist = self._distance_to(track)
+            if dist is None or dist > PENDING_TRACK_MAX_DISTANCE_M:
+                continue
+            cost = self._collection_cost(track, point, pose)
+            if self.detour_used_m + cost <= self.max_detour_m:
+                valid.append((dist, cost, tid, track))
+        if not valid:
+            return None
+        dist, cost, tid, track = min(valid, key=lambda item: (item[0], item[1], item[2]))
+        self.pending_tracks.pop(tid, None)
+        logger.info(
+            "pending_target_selected patrol_id=%s seq=%s track_id=%s material=%s distance=%.3f detour=%.3f",
+            self.patrol_id,
+            point["seq"],
+            tid,
+            track["material"],
+            dist,
+            cost,
+        )
+        return track
+
+    async def _collect_pending_targets(self, point: Waypoint) -> None:
+        """Revisit recently remembered tracks that fell out of FOV while picking another target."""
+        while not self.stop_requested:
+            # If a live target is already visible now, let the main loop pick it directly.
+            if self._select_target(point) is not None:
+                return
+            cached = self._pop_pending_target(point)
+            if cached is None:
+                return
+            await self._approach_cached_and_pick(cached, point)
+
+    async def _approach_cached_and_pick(self, cached: MapTrack, point: Waypoint) -> None:
+        """Approach a remembered coordinate facing it, visually re-confirm, then pick."""
+        inputs = self.inputs
+        if (
+            self.stop_requested
+            or inputs is None
+            or self.pick_executor is None
+            or not self.pick_executor.ready()
+            or not inputs.ready()
+            or inputs.position is None
+        ):
+            return
+        pose = inputs.position
+        cost = self._collection_cost(cached, point, pose)
+        if self.detour_used_m + cost > self.max_detour_m:
+            return
+        self.detour_used_m += cost
+        self.active_track_id = cached["track_id"]
+        try:
+            goal = self._approach_point(point["seq"], pose, cached)
+            yaw = math.atan2(cached["y"] - goal["y"], cached["x"] - goal["x"])
+            dist = self._distance_to(cached) or 0.0
+            logger.info(
+                "pending_approach_started patrol_id=%s track_id=%s dist=%.3f goal=(%.3f,%.3f) yaw=%.3f",
+                self.patrol_id,
+                cached["track_id"],
+                dist,
+                goal["x"],
+                goal["y"],
+                yaw,
+            )
+            result, _ = await self._move_until_target(
+                goal, allow_collection=False, yaw=yaw, tracked=cached
+            )
+            if result == NavigationResult.CANCELED and not self.stop_requested:
+                raise RuntimeError("Pending approach unexpectedly canceled")
+            if result != NavigationResult.SUCCEEDED or self.stop_requested:
+                logger.warning("pending_approach_ended track_id=%s result=%s", cached["track_id"], result.value)
+                self._mark_cooldown(cached["track_id"])
+                return
+
+            confirmed = await self._confirm_for_pick(cached, point["seq"])
+            if confirmed is None or self.stop_requested:
+                # Target was not physically seen at remembered coordinates -> mark handled, never blind-pick.
+                logger.info("pending_target_absent_on_revisit track_id=%s", cached["track_id"])
+                self.handled_tracks.add(cached["track_id"])
+                return
+            await self.handle_detection(confirmed)
+        finally:
+            self.active_track_id = None
+            if not self.stop_requested:
+                await self._prepare_view(False)
 
     def _select_image_candidate(self) -> ImageCandidate | None:
         inputs = self.inputs

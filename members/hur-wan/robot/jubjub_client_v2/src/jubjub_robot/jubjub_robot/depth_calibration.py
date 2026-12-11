@@ -16,7 +16,7 @@ def calibrate_depth(measured, prediction):
                                   [np.median(y / x), 0.], bounds=([0., -np.inf], np.inf),
                                   loss="huber", f_scale=.01).x
     error = float(np.median(np.abs(scale * x + offset - y)))
-    if not np.isfinite(error) or error > .03 or scale <= 0:
+    if not np.isfinite(error) or error > .05 or scale <= 0:
         raise ValueError("센서와 모델의 깊이 차이가 커서 보정할 수 없습니다.")
     aligned = scale * prediction + offset
     aligned[~np.isfinite(prediction) | (prediction <= 0) | ~np.isfinite(aligned) | (aligned <= 0)] = np.nan

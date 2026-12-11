@@ -559,6 +559,82 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(adapter.events[-1][0], "patrol_end")
                 self.assertEqual(adapter.events[-1][1]["result"], end_result)
 
+    async def test_pending_track_cached_and_collected_after_first_target(self):
+        """When two stable targets are visible, unselected B is cached and collected after A."""
+        inputs = FakeInputs(
+            position={"x": 0.0, "y": 0.0, "yaw": 0.0},
+            odom_position={"x": 0.0, "y": 0.0, "yaw": 0.0},
+        )
+        def move_to(x, y, yaw):
+            inputs.position = {"x": x, "y": y, "yaw": yaw or 0.0}
+            inputs.odom_position = {"x": x, "y": y, "yaw": yaw or 0.0}
+        nav = FakeNavigator(on_go_to=move_to)
+        picker = FakePickExecutor()
+        adapter = FakeAdapter()
+        manager = JubjubManager(adapter, nav, picker, inputs)
+        manager.patrol_id = 159
+        manager.image_size = (640, 360)
+        manager.confirm_timeout_s = 1.0
+        manager._pick_visual_status = AsyncMock(return_value="absent")
+
+        target_a = make_track(10, stamp=1, x=0.40, y=0.0, odom_x=0.40, odom_y=0.0, material="plastic")
+        target_b = make_track(20, stamp=1, x=0.65, y=0.25, odom_x=0.65, odom_y=0.25, material="general")
+        manager.update_tracks([target_a, target_b])
+        manager.update_tracks([
+            {**target_a, "last_seen": {"sec": 2, "nanosec": 0}},
+            {**target_b, "last_seen": {"sec": 2, "nanosec": 0}},
+        ])
+
+        point = {"seq": 0, "x": 2.0, "y": 0.0}
+        selected = manager._select_target(point)
+        self.assertEqual(selected["track_id"], 10)
+        self.assertIn(20, manager.pending_tracks)
+
+        # Simulate B falling out of live view while picking A, then appearing when robot revisits B.
+        manager.update_tracks([])
+
+        async def feed_b_on_revisit():
+            while not picker.views:
+                await asyncio.sleep(0.01)
+            for sec in (5, 6):
+                await asyncio.sleep(0.03)
+                manager.update_tracks([{**target_b, "last_seen": {"sec": sec, "nanosec": 0}}])
+
+        feeder = asyncio.create_task(feed_b_on_revisit())
+        await asyncio.wait_for(manager._collect_pending_targets(point), timeout=3.0)
+        await feeder
+
+        self.assertNotIn(20, manager.pending_tracks)
+        self.assertEqual(len(nav.goals), 1)
+        # Approached B's cached coordinates with a facing yaw!
+        self.assertIsNotNone(nav.goals[0][2])
+        self.assertEqual(picker.deposited, ["general"])
+        self.assertIn(20, manager.handled_tracks)
+
+    async def test_pending_track_missing_on_revisit_marks_handled_without_blind_pick(self):
+        """If remembered target B is gone when revisited, never blind-pick and mark handled."""
+        inputs = FakeInputs(
+            position={"x": 0.0, "y": 0.0, "yaw": 0.0},
+            odom_position={"x": 0.0, "y": 0.0, "yaw": 0.0},
+        )
+        nav = FakeNavigator()
+        picker = FakePickExecutor()
+        manager = JubjubManager(FakeAdapter(), nav, picker, inputs)
+        manager.patrol_id = 160
+        manager.image_size = (640, 360)
+        manager.confirm_timeout_s = 0.2
+
+        target_b = make_track(21, stamp=2, x=0.60, y=0.10, odom_x=0.60, odom_y=0.10, material="general")
+        manager._remember_pending_tracks([target_b])
+        manager.update_tracks([])
+
+        await asyncio.wait_for(manager._collect_pending_targets({"seq": 0, "x": 2.0, "y": 0.0}), timeout=2.0)
+
+        self.assertEqual(len(picker.picked), 0)
+        self.assertEqual(picker.deposited, [])
+        self.assertIn(21, manager.handled_tracks)
+        self.assertNotIn(21, manager.pending_tracks)
+
 
 if __name__ == "__main__":
     unittest.main()

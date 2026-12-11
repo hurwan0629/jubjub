@@ -75,6 +75,24 @@ class GraspSurfaceTest(unittest.TestCase):
         self.assertIsNone(result)
         self.assertIn("grasp_rgb_width_out_of_range", reason)
 
+    def test_depth_calibration_cutoff_is_5cm(self):
+        from jubjub_robot.depth_calibration import calibrate_depth
+
+        rng = np.random.default_rng(7)
+        pred = np.linspace(0.2, 0.8, 360 * 640, dtype=np.float32).reshape(360, 640)
+        # 3.5 cm median error -> MUST PASS under new 5.0 cm cutoff (would have failed at 3.0 cm!)
+        noise_ok = rng.choice([-0.035, 0.035], size=pred.shape).astype(np.float32)
+        measured_ok = (0.5 * pred + 0.15 + noise_ok).astype(np.float32)
+        aligned, stats = calibrate_depth(measured_ok, pred)
+        self.assertTrue(np.isfinite(aligned).all())
+        self.assertLessEqual(stats["median_error"], 0.05)
+
+        # 6.0 cm median error -> MUST STILL REJECT
+        noise_bad = rng.choice([-0.060, 0.060], size=pred.shape).astype(np.float32)
+        measured_bad = (0.5 * pred + 0.15 + noise_bad).astype(np.float32)
+        with self.assertRaises(ValueError):
+            calibrate_depth(measured_bad, pred)
+
 
 if __name__ == "__main__":
     unittest.main()

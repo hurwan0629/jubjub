@@ -273,8 +273,8 @@ class RobotInputs(Node):
             if shift > .06:
                 self.get_logger().info(f"Grasp surface unavailable: grasp_point_shift_m={shift:.3f} limit=0.060")
                 return None
-            if not 0 <= position.z <= .09:
-                self.get_logger().info(f"Grasp surface unavailable: grasp_height_m={position.z:.3f} limit=0-0.090")
+            if not 0 <= position.z <= .14:
+                self.get_logger().info(f"Grasp surface unavailable: grasp_height_m={position.z:.3f} limit=0-0.140")
                 return None
             grasp_data: dict[str, float] = {"x": position.x, "y": position.y, "z": position.z}
             try:
