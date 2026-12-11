@@ -11,6 +11,7 @@ import type { LatLng, MapDetection, PatrolPath, SavedRobotRoute, SavedRouteMap }
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
 import type { ParkMapHandle, ParkMapMarker, ParkMapRoute } from '@/components';
 import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
+import { isPatrolling, livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { useSavedRouteMap } from '@/hooks/useMap';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { selectRobot } from '@/hooks/useSelectedRobot';
@@ -166,14 +167,25 @@ function OutdoorMapScreen({ navigation }: Props) {
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  const routes = useMemo(
+  // 순찰 중인 로봇은 로봇이 계산한 지나갈 경로(점선)와 지나간 경로(실선)를 그려요.
+  const patrollingIds = (data?.routes ?? []).flatMap((route) =>
+    route.robotId && isPatrolling(route.status) ? [route.robotId] : [],
+  );
+  const livePaths = useLivePaths(layer === 'live' ? patrollingIds : []);
+  const routes = useMemo<ParkMapRoute[]>(
     () =>
-      data?.routes.map((route, i) => ({
-        id: route.robotId ?? `route-${i}`,
-        coords: loopOf(route),
-        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
-      })) ?? [],
-    [data],
+      data?.routes.flatMap((route, i) => {
+        const id = route.robotId ?? `route-${i}`;
+        const color = ROUTE_COLORS[i % ROUTE_COLORS.length];
+        const live = route.robotId ? livePaths[route.robotId] : undefined;
+        const ahead = livePathCoords(live?.route);
+        const trail = livePathCoords(live?.trail);
+        return [
+          { id, coords: ahead.length > 1 ? ahead : loopOf(route), color },
+          ...(trail.length > 1 ? [{ id: `${id}-trail`, coords: trail, color, solid: true }] : []),
+        ];
+      }) ?? [],
+    [data, livePaths],
   );
   // 지난 순찰에는 실제로 지나간 길만 그려요. planned는 목업 경로 생성에만 사용해요.
   const pastOn = layer === 'past';

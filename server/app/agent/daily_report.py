@@ -16,6 +16,23 @@ ERROR_LABELS = {
     "device_failure": "장치 고장",
 }
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
+HANGUL = re.compile(r"[가-힣]")
+# 로봇이 보내는 건너뛴 지점·줍기 실패 사유 코드 (로봇-서버 문서 4-2·4-4, 로봇 코드)
+REASON_LABELS = {
+    "navigation_failed": "길을 찾지 못함",
+    "blocked": "길이 막힘",
+    "path_blocked": "길이 막힘",
+    "grasp_failed": "집지 못함",
+    "unreachable": "닿지 않는 곳",
+}
+# 로봇 오류 설명(detail)에 자주 오는 영어 문장
+DETAIL_LABELS = {
+    "navigation to home failed twice": "분리수거장 복귀 2번 실패",
+    "patrol failed": "순찰 중 문제 발생",
+}
+SENSOR_LABELS = {"pose": "위치", "lidar": "라이다", "camera": "카메라", "battery": "배터리"}
+NO_DATA = re.compile(r"no data:\s*(.*)", re.IGNORECASE)
+BATTERY = re.compile(r"battery_voltage\s*=\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 REPORT_INSTRUCTIONS = """\
 당신은 공원 쓰레기 수거 로봇의 하루 운영 기록을 공원 관리자에게 알려 주는 보고 담당이에요.
 관리자는 휴대폰 앱에서 이 보고를 보고, 오늘 어땠는지 파악하고 현장에서 확인할 일을 찾아요.
@@ -34,6 +51,9 @@ REPORT_INSTRUCTIONS = """\
 - errors: 로봇 오류 (path_blocked=길이 막힘, pick_failed_repeatedly=줍기 반복 실패, low_battery=배터리 부족,
   return_failed=복귀 실패, device_failure=장치 고장), 그 뒤 로봇의 행동(returning=복귀, stopped=멈춤), 설명, 시각
 - failed_pickups: 줍지 못한 쓰레기의 종류, 사유, 시각
+- compare: 비교할 날과의 차이. yesterday=전날, last_week=지난주 같은 요일.
+  항목(patrols, pickups, failed, errors, by_material의 종류별)마다 before=비교할 날 값, diff=차이,
+  trend=증가·감소·같음, rate=변화율(%, 비교할 날이 0이면 null)
 
 작성 규칙:
 - 해요체로, 짧고 쉽게 써요. 마크다운, 이모지, 영어 키 이름은 쓰지 않아요.
@@ -48,6 +68,9 @@ REPORT_INSTRUCTIONS = """\
   예: "14시 5분에 정문을 사람이 많아 건너뛰었어요. 그 시간대 정문 주변을 살펴봐 주세요."
 - 기록이 하나도 없는 날은 summary에 기록이 없다고 한 문장만 쓰고 check_points는 비워요.
 - 시각은 '14시 5분'처럼 시와 분만 써요.
+- 비교는 눈에 띄게 달라진 것만 써요. summary 셋째 문장이나 check_points에 넣을 수 있어요.
+  "전날보다 4개 더 주웠어요", "캔이 지난주 같은 요일보다 40% 늘었어요"처럼 diff·rate를 그대로 써요.
+  비교할 날에 순찰 기록이 없으면(patrols의 before가 0) 그 날과는 비교하지 않아요.
 """
 
 logger = logging.getLogger(__name__)
@@ -121,13 +144,54 @@ def template_summary(stats: dict) -> str:
         parts.append(f"{top['name']}에서 쓰레기가 가장 많았어요({top['count']}개).")
     if stats["outside_points"] > 0:
         parts.append(f"순찰 지점에서 먼 곳에서도 {stats['outside_points']}개를 발견했어요.")
+    parts.extend(_compare_sentence(stats))
 
     return " ".join(parts)
+
+
+def _compare_sentence(stats: dict) -> list[str]:
+    """전날도 순찰했으면 주운 수를 전날과 비교하는 문장 하나를 돌려줘요. 비교 자료가 없으면 빈 목록이에요."""
+    yesterday = stats.get("compare", {}).get("yesterday")
+    if not yesterday or yesterday["patrols"]["before"] == 0:
+        return []
+    pickups = yesterday["pickups"]
+    if pickups["trend"] == "같음":
+        return ["주운 수는 전날과 같아요."]
+    more = "더" if pickups["trend"] == "증가" else "덜"
+    return [f"전날보다 {pickups['diff']}개 {more} 주웠어요."]
 
 
 def _more(items: list, unit: str) -> str:
     """두 개 이상이면 ' 외 N개'를 붙여요."""
     return f" 외 {len(items) - 1}{unit}" if len(items) > 1 else ""
+
+
+def reason_label(value: str | None) -> str:
+    """로봇이 보낸 사유를 화면 문구로 바꿔요. 한글은 그대로 두고, 모르는 영어 코드는 내보내지 않아요."""
+    text = (value or "").strip()
+    if not text:
+        return "사유 없음"
+    if text in REASON_LABELS:
+        return REASON_LABELS[text]
+    return text if HANGUL.search(text) else "사유 미상"
+
+
+def detail_label(value: str | None) -> str | None:
+    """로봇 오류 설명을 화면 문구로 바꿔요. 아는 모양만 한글로 바꾸고, 모르는 영어 문장은 빼요(None)."""
+    text = (value or "").strip()
+    if not text:
+        return None
+    if HANGUL.search(text):
+        return text
+    if text.lower() in DETAIL_LABELS:
+        return DETAIL_LABELS[text.lower()]
+    if match := NO_DATA.fullmatch(text):
+        names = [SENSOR_LABELS.get(name.strip().lower()) for name in match.group(1).split(",")]
+        known = [name for name in names if name]
+        return "신호 없음: " + "·".join(known) if known else "센서 신호 없음"
+    if match := BATTERY.fullmatch(text):
+        return f"배터리 {match.group(1)}V"
+    return None
 
 
 def build_unresolved(stats: dict) -> list[dict]:
@@ -145,7 +209,7 @@ def build_unresolved(stats: dict) -> list[dict]:
             {
                 "kind": "unpickable",
                 "title": f"줍지 못한 쓰레기 {len(failed)}개",
-                "body": f"{first['time']} {material} · {first['reason']}{_more(failed, '개')}",
+                "body": f"{first['time']} {material} · {reason_label(first['reason'])}{_more(failed, '개')}",
             }
         )
 
@@ -153,7 +217,8 @@ def build_unresolved(stats: dict) -> list[dict]:
     if errors:
         first = errors[0]
         label = ERROR_LABELS.get(first["code"], first["code"])
-        detail = f" · {first['detail']}" if first["detail"] else ""
+        detail = detail_label(first["detail"])
+        detail = f" · {detail}" if detail else ""
         cards.append(
             {
                 "kind": "robotError",
@@ -169,7 +234,7 @@ def build_unresolved(stats: dict) -> list[dict]:
             {
                 "kind": "missedPoint",
                 "title": f"돌지 못한 순찰 지점 {len(skipped)}곳",
-                "body": f"{first['time']} {first['name']} · {first['reason']}{_more(skipped, '곳')}",
+                "body": f"{first['time']} {first['name']} · {reason_label(first['reason'])}{_more(skipped, '곳')}",
             }
         )
 

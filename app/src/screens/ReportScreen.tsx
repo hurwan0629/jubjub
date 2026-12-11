@@ -14,6 +14,10 @@ import { icons } from '@/icons';
 import type { TabParams } from '@/navigation';
 import { colors, radius, space } from '@/theme';
 
+import { RobotErrorSheet } from './report/RobotErrorSheet';
+import { SkippedPointSheet } from './report/SkippedPointSheet';
+import { UnpickableSheet } from './report/UnpickableSheet';
+
 type Period = 'day' | 'week' | 'month' | 'custom';
 const PERIODS: { key: Period; label: string }[] = [
   { key: 'day', label: '오늘' },
@@ -45,6 +49,15 @@ const DAILY_MATERIAL: Record<ReportMaterial, MaterialKey> = {
   can: 'can',
   glass: 'glass',
   general: 'general',
+};
+
+/** 처리 못 한 일 카드 → 눌러서 여는 목록 */
+type DetailSheet = 'errors' | 'points' | 'unpickable';
+
+const DETAIL_OF: Partial<Record<UnresolvedKind, { sheet: DetailSheet; label: string }>> = {
+  unpickable: { sheet: 'unpickable', label: '줍지 못한 쓰레기 전체 보기' },
+  robotError: { sheet: 'errors', label: '오류 목록 전체 보기' },
+  missedPoint: { sheet: 'points', label: '건너뛴 지점 전체 보기' },
 };
 
 const UNRESOLVED_ICON: Record<UnresolvedKind, keyof typeof icons> = {
@@ -102,6 +115,18 @@ function rangeTitle(period: Period, [from, to]: [Date, Date], today: Date) {
   if (period === 'month')
     return `${from.getFullYear()}년 ${from.getMonth() + 1}월 (${from.getDate()}일 – ${last.getDate()}일)`;
   return `${md(from)} – ${md(last)}`;
+}
+
+/** 눌러서 목록을 여는 카드 아래 안내 */
+function SeeAll({ label }: { label: string }) {
+  return (
+    <View style={s.seeAll}>
+      <Text variant="12-semibold" color="brandText">
+        {label}
+      </Text>
+      <Icon source={icons.chevronRight} size={14} />
+    </View>
+  );
 }
 
 /** 재질별 도넛 그래프 */
@@ -163,6 +188,8 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
   const [anchor, setAnchor] = useState(today);
   const [custom, setCustom] = useState<[Date, Date]>([addDays(today, -6), today]);
   const [picking, setPicking] = useState(false);
+  // 처리 못 한 일에서 눌러서 여는 목록
+  const [detail, setDetail] = useState<DetailSheet | null>(null);
   const range = rangeOf(period, anchor, custom);
   const { data, error, loading, reload, refresh } = useReport(range[0], range[1], period === 'day');
   // 하루는 서버 일일 보고, 여러 날은 앱에서 계산한 기간 보고
@@ -362,30 +389,61 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                   처리 못 한 일이 없어요
                 </Text>
               ) : null}
-              {daily?.unresolved.map((u) => (
-                <View key={u.kind} style={s.todo}>
-                  <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
-                  <View style={s.flexGap6}>
-                    <Text variant="14-bold">{u.title}</Text>
-                    <Text variant="12-regular" color="textSub" lineHeight="loose">
-                      {u.body}
-                    </Text>
+              {daily?.unresolved.map((u) => {
+                // 로봇 오류 · 돌지 못한 순찰 지점은 눌러서 그날 기록을 모두 볼 수 있어요
+                const open = DETAIL_OF[u.kind];
+                const content = (
+                  <>
+                    <Icon source={icons[UNRESOLVED_ICON[u.kind]]} size={22} />
+                    <View style={s.flexGap6}>
+                      <Text variant="14-bold">{u.title}</Text>
+                      <Text variant="12-regular" color="textSub" lineHeight="loose">
+                        {u.body}
+                      </Text>
+                      {open ? <SeeAll label={open.label} /> : null}
+                    </View>
+                  </>
+                );
+                return open ? (
+                  <Pressable
+                    key={u.kind}
+                    style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
+                    onPress={() => setDetail(open.sheet)}
+                    accessibilityRole="button"
+                    accessibilityHint={`${open.label}를 열어요`}
+                  >
+                    {content}
+                  </Pressable>
+                ) : (
+                  <View key={u.kind} style={s.todo}>
+                    {content}
                   </View>
-                </View>
-              ))}
+                );
+              })}
               {periodReport && periodReport.unpickable > 0 ? (
-                <View style={s.todo}>
+                <Pressable
+                  style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
+                  onPress={() => setDetail('unpickable')}
+                  accessibilityRole="button"
+                  accessibilityHint="줍지 못한 쓰레기 목록을 열어요"
+                >
                   <Icon source={icons.reportHand} size={22} />
                   <View style={s.flexGap6}>
                     <Text variant="14-bold">자동 수거 제외 쓰레기 {periodReport.unpickable}개</Text>
                     <Text variant="12-regular" color="textSub" lineHeight="loose">
                       집기 불가 대상은 관리자님의 현장 확인과 직접 처리가 필요해요.
                     </Text>
+                    <SeeAll label={DETAIL_OF.unpickable!.label} />
                   </View>
-                </View>
+                </Pressable>
               ) : null}
               {periodReport && periodReport.errors.length > 0 ? (
-                <View style={s.todo}>
+                <Pressable
+                  style={({ pressed }) => [s.todo, pressed ? s.pressed : null]}
+                  onPress={() => setDetail('errors')}
+                  accessibilityRole="button"
+                  accessibilityHint="오류 목록을 열어요"
+                >
                   <Icon source={icons.reportAlert} size={22} />
                   <View style={s.flexGap6}>
                     <Text variant="14-bold">로봇 오류 {periodReport.errors.length}번</Text>
@@ -395,8 +453,9 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
                         .map((e) => `${e.robotName} · ${ERROR_TEXT[e.code]}`)
                         .join('\n')}
                     </Text>
+                    <SeeAll label={DETAIL_OF.robotError!.label} />
                   </View>
-                </View>
+                </Pressable>
               ) : null}
               {periodReport && periodReport.missedPatrols > 0 ? (
                 <View style={s.todo}>
@@ -428,6 +487,33 @@ export function ReportScreen({ navigation }: BottomTabScreenProps<TabParams, 'Re
           </>
         )}
       </ScrollView>
+
+      {detail === 'errors' ? (
+        <RobotErrorSheet
+          from={range[0]}
+          to={range[1]}
+          rangeLabel={rangeTitle(period, range, today)}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+
+      {detail === 'unpickable' ? (
+        <UnpickableSheet
+          from={range[0]}
+          to={range[1]}
+          rangeLabel={rangeTitle(period, range, today)}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
+
+      {detail === 'points' ? (
+        <SkippedPointSheet
+          from={range[0]}
+          to={range[1]}
+          rangeLabel={rangeTitle(period, range, today)}
+          onClose={() => setDetail(null)}
+        />
+      ) : null}
 
       <RangeSheet
         visible={picking}
@@ -615,6 +701,8 @@ const s = StyleSheet.create({
   },
   checkRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space[8] },
   checkDot: { width: 6, height: 6, borderRadius: 3, marginTop: 8, backgroundColor: colors.brandText },
+  pressed: { opacity: 0.7 },
+  seeAll: { flexDirection: 'row', alignItems: 'center', gap: 2, paddingTop: 2 },
   rangeBox: { backgroundColor: colors.bgBrandSoft, borderRadius: 14, padding: space[16] },
   week: { flexDirection: 'row' },
   calendar: { flexDirection: 'row', flexWrap: 'wrap' },

@@ -16,7 +16,7 @@ from app.core.errors import AppError, error_body
 from app.models import Park
 from app.routers.patrol import DB, Admin
 from app.schemas.robot_protocol import Finite, Input, RobotMessage
-from app.services import robot_api, robot_commands, robot_protocol
+from app.services import robot_api, robot_commands, robot_live_paths, robot_protocol
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["robot-protocol"])
@@ -49,6 +49,11 @@ def state(robot_id: RobotID, db: DB, user: Admin):
     return robot_api.state(db, user, robot_id)
 
 
+@router.get("/robots/{robot_id}/live-path", summary="진행 중인 순찰의 지나갈 경로와 지나간 경로")
+def live_path(robot_id: RobotID, db: DB, user: Admin):
+    return robot_api.live_path(db, user, robot_id)
+
+
 @router.get("/robots/{robot_id}/tasks")
 def tasks(robot_id: RobotID, db: DB, user: Admin, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
     return robot_api.records(db, user, robot_id, "tasks", limit, offset)
@@ -76,9 +81,24 @@ async def start(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.start(db, user, robot_id, request.app.state.robot_connections)
 
 
-@router.post("/robots/{robot_id}/patrol/stop")
+@router.post("/robots/{robot_id}/patrol/stop", summary="순찰 중지 (그 자리에 멈춤)")
 async def stop(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.stop(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/resume", summary="멈춘 순찰 재개")
+async def resume(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.resume(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/return", summary="멈춘 순찰을 끝내고 분리수거장 복귀")
+async def return_home(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.return_home(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/pose/reset", summary="분리수거장으로 옮긴 로봇의 위치 초기화")
+async def reset_pose(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.reset_pose(db, user, robot_id, request.app.state.robot_connections)
 
 
 @router.put("/park/anchors")
@@ -135,6 +155,11 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                 if message.type == "ack":
                     if connections.resolve(connection, message):
                         connection.last_seen = time.monotonic()
+                    continue
+                if message.type in robot_live_paths.KINDS:
+                    # 지나갈 경로·지나간 경로: 메모리에 최신 것만 두고 답(ack)은 보내지 않아요.
+                    robot_live_paths.receive(db, robot_id, message)
+                    connection.last_seen = time.monotonic()
                     continue
                 response = robot_protocol.process_message(db, robot_id, message)
                 connection.last_seen = time.monotonic()

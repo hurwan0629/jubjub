@@ -7,6 +7,7 @@ import type { ManagedPark } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, Text } from '@/components';
 import { classroomDemo } from '@/config/classroomDemo';
 import { useClassroomRobots, useClassroomRoute, useClassroomDetections } from '@/hooks/useClassroomDemo';
+import { isPatrolling, livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { icons } from '@/icons';
 import { colors, layout, radius, softShadow, space } from '@/theme';
@@ -34,6 +35,11 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const pastOn = layer === 'past';
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
+  // 실시간: 순찰 중이면 로봇이 계산한 지나갈 경로(점선)와 지나간 경로(실선)를 그려요.
+  const livePaths = useLivePaths(!pastOn && robot && isPatrolling(robot.status) ? [robot.id] : []);
+  const livePath = robot ? livePaths[robot.id] : undefined;
+  const liveRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);
+  const liveTrail = useMemo(() => livePathCoords(livePath?.trail), [livePath]);
   const { data: pastPath, refresh: refreshPath } = usePatrolPath(
     pastOn && past.selected?.hasPath ? past.selected.id : undefined,
     planned,
@@ -83,8 +89,8 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
               markers={markers}
               detections={pastOn ? [] : detections}
               now={now}
-              planned={!pastOn ? planned : undefined}
-              walked={pastOn ? pathCoords(pastPath) : undefined}
+              planned={pastOn ? undefined : liveRoute.length > 1 ? liveRoute : planned}
+              walked={pastOn ? pathCoords(pastPath) : liveTrail}
               stops={pastOn ? stops : undefined}
             />
           </View>
