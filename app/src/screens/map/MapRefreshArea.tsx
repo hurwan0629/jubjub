@@ -8,7 +8,15 @@ import { colors, softShadow } from '@/theme';
 import { captureMapPull, releasedMapPull, trackMapPull } from './mapRefreshGesture';
 
 /** 지도에서 한 손가락으로 아래로 당길 때만 동작해요. 목록 드래그와 두 손가락 확대는 별도예요. */
-export function MapRefreshArea({ children, onRefresh }: { children: ReactNode; onRefresh: () => Promise<void> }) {
+export function MapRefreshArea({
+  children,
+  onRefresh,
+  enabled = true,
+}: {
+  children: ReactNode;
+  onRefresh: () => Promise<void>;
+  enabled?: boolean;
+}) {
   const [distance, setDistance] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
@@ -75,7 +83,7 @@ export function MapRefreshArea({ children, onRefresh }: { children: ReactNode; o
   return (
     <View
       style={s.root}
-      {...responder.panHandlers}
+      {...(enabled ? responder.panHandlers : {})}
       onTouchEnd={(event) => trackMapPull(sequence.current, event.nativeEvent.touches.length)}
       onTouchCancel={() => {
         trackMapPull(sequence.current, 0);

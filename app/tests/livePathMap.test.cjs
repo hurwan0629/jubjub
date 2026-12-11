@@ -8,6 +8,13 @@ const point = (latitude, longitude) => ({ latitude, longitude });
 const ahead = [point(1, 2), point(3, 4)];
 const full = [point(98, 98), point(99, 99)];
 const trail = [point(0, 0), point(0.2, 0.1)];
+const failedDetection = {
+  id: 'missed',
+  pickupResult: 'failed',
+  material: 'plastic',
+  position: point(1, 1),
+  detectedAt: '2026-12-08T00:00:00Z',
+};
 const saved = {
   points: [{ id: '1', name: 'A', position: point(99, 99) }],
   station: point(98, 98),
@@ -41,7 +48,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
       useClassroomDemoPark: () => null,
       useClassroomRobots: () => ({ robots: [{ id: '7', status: 'working' }] }),
       useClassroomRoute: () => ({ route: saved }),
-      useClassroomDetections: () => ({ detections: [] }),
+      useClassroomDetections: () => ({ detections: [failedDetection] }),
     },
     '@/hooks/useLivePaths': {
       useLivePaths: () => ({ 7: { route: fullRoute, plan: route, trail } }),
@@ -49,7 +56,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
     },
     '@/hooks/useMap': {
       useSavedRouteMap: () => ({
-        data: { routes: [saved], stations: [], detections: [], updatedAt: '2026-12-08T00:00:00Z' },
+        data: { routes: [saved], stations: [], detections: [failedDetection], updatedAt: '2026-12-08T00:00:00Z' },
       }),
     },
     '@/hooks/usePatrols': { usePatrolPath: () => ({ data: { points: trail, errors: [], detections: [] } }) },
@@ -79,6 +86,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
           return { usePastPatrol: () => ({ patrols: [], selected: { id: '42', hasPath: true } }) };
         if (name.endsWith('/pastPatrol')) return { pathCoords: () => trail, patrolHeadline: () => '' };
         if (name === './Classroom3dCanvas') return { Classroom3dCanvas: 'Classroom3dCanvas' };
+        if (name === './PastMapViewport') return { PastMapViewport: 'PastMapViewport' };
         if (name === './ClassroomCanvas') return { ClassroomCanvas: 'ClassroomCanvas' };
         return { MapRefreshArea: 'MapRefreshArea' };
       },
@@ -157,3 +165,16 @@ for (const indoor of [true, false])
     if (indoor) assert.equal(map.patrolRoute.length, 0);
     else assert.equal(map.routes.length, 0);
   });
+
+for (const indoor of [true, false]) {
+  test((indoor ? 'indoor' : 'outdoor') + ' live map hides failed pickup markers while keeping the robot', () => {
+    const map = renderMap(indoor, ahead);
+    if (indoor) {
+      assert.equal(map.detections.length, 0);
+      assert.equal(map.robots.length, 1);
+    } else {
+      assert.ok(map.markers.every((marker) => marker.kind !== 'unpickable'));
+      assert.ok(map.markers.some((marker) => marker.kind === 'robot'));
+    }
+  });
+}
