@@ -147,7 +147,8 @@ test('route, robot and detection markers all use geographic bounds, without SLAM
     ],
     detections: [{ id: 'd', position: { latitude: 1, longitude: 1 } }],
   });
-  assert.ok(html.includes('Live robot'));
+  assert.ok(!html.includes('Live robot'));
+  assert.ok(html.includes('id="robot-position-7"'));
   assert.ok(html.includes('Home'));
   assert.ok(html.includes('Point'));
   assert.ok(!html.includes('<polyline'));
@@ -229,7 +230,7 @@ test('indoor map handles taps, rejects wall exterior and leaves ordinary parks u
   park = null;
   assert.ok(render().includes('outdoor-map'));
 });
-test('past patrol draws the planned route dashed, the walked path solid and a labeled stop', () => {
+test('canvas draws current plan and recorded trail as solid lines with a labeled stop', () => {
   const html = scene({
     planned: [
       { latitude: 0, longitude: 0 },
@@ -244,7 +245,7 @@ test('past patrol draws the planned route dashed, the walked path solid and a la
   });
   const lines = html.match(/<polyline [^>]*>/g) ?? [];
   assert.equal(lines.length, 2);
-  assert.ok(lines[0].includes('stroke-dasharray'));
+  assert.ok(!lines[0].includes('stroke-dasharray'));
   assert.ok(!lines[1].includes('stroke-dasharray'));
   assert.ok(html.includes('14:11 길이 막혀 멈춤'));
 });

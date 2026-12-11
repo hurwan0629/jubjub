@@ -120,3 +120,7 @@ GoogleService-Info.plist
 /.vscode/
 /.pytest_cache/
 /.ruff_cache/
+/app/.expo/
+/app/dist/
+!/app/src/screens/logs/
+!/app/src/screens/logs/**

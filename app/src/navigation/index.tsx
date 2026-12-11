@@ -10,6 +10,8 @@ import { AlertsScreen } from '@/screens/AlertsScreen';
 import { LoginScreen } from '@/screens/auth/LoginScreen';
 import { SignUpEmailScreen } from '@/screens/auth/SignUpEmailScreen';
 import { HomeScreen } from '@/screens/HomeScreen';
+import { DecisionDetailScreen } from '@/screens/logs/DecisionDetailScreen';
+import { DecisionLogScreen } from '@/screens/logs/DecisionLogScreen';
 import { MapScreen } from '@/screens/MapScreen';
 import { ParkChangeScreen } from '@/screens/ParkChangeScreen';
 import { PastProposalsScreen } from '@/screens/proposals/PastProposalsScreen';
@@ -37,6 +39,8 @@ export type TabParams = {
 };
 
 export type RootParams = {
+  DecisionLog: undefined;
+  DecisionDetail: { id: string };
   ParkChange: undefined;
   Splash: undefined; // C-00 시작화면 (3초)
   Login: undefined; // C-01 로그인
@@ -93,6 +97,8 @@ export function RootNavigator() {
       <Stack.Screen name="RobotEdit" component={RobotEditScreen} />
       <Stack.Screen name="Stations" component={StationsScreen} />
       <Stack.Screen name="AlertDetail" component={AlertDetailScreen} />
+      <Stack.Screen name="DecisionLog" component={DecisionLogScreen} />
+      <Stack.Screen name="DecisionDetail" component={DecisionDetailScreen} />
       <Stack.Screen name="ProposalEvidence" component={ProposalEvidenceScreen} />
       <Stack.Screen name="PastProposals" component={PastProposalsScreen} />
       <Stack.Screen name="Main" component={MainTabs} />

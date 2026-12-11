@@ -1,26 +1,24 @@
-// 판단 로그 API (A-08 판단 로그, A-09 상세, 홈 "에이전트가 방금 한 일")
-import { mockResponse, request, mockFor } from './client';
-import { mockDecisions } from './mock/decisions';
-import type { Decision, DecisionType } from './types';
+// API 9-2·9-3: 서버 에이전트의 실제 실행 기록을 조회해요.
+import { API_URL, ApiError, request } from './client';
+import type { Decision, DecisionDetail, DecisionType } from './types';
+
+function live<T>(path: string): Promise<T> {
+  if (!API_URL) {
+    return Promise.reject(new ApiError(503, '서버 연결을 설정한 뒤 판단 기록을 볼 수 있어요', 'live_api_required'));
+  }
+  return request<T>(path);
+}
 
 /** GET /logs?type=&limit= */
 export function getDecisions(options: { type?: DecisionType; limit?: number } = {}): Promise<Decision[]> {
-  const { type, limit } = options;
-  if (mockFor('decisions')) {
-    const list = mockDecisions.filter((d) => !type || d.type === type);
-    return mockResponse(limit ? list.slice(0, limit) : list);
-  }
   const query = new URLSearchParams();
-  if (type) query.set('type', type);
-  if (limit) query.set('limit', String(limit));
-  return request(`/logs?${query.toString()}`);
+  if (options.type) query.set('type', options.type);
+  if (options.limit !== undefined) query.set('limit', String(options.limit));
+  const suffix = query.toString();
+  return live(`/logs${suffix ? `?${suffix}` : ''}`);
 }
 
 /** GET /logs/{id} */
-export function getDecision(id: string): Promise<Decision> {
-  if (mockFor('decisions')) {
-    const found = mockDecisions.find((d) => d.id === id);
-    return found ? mockResponse(found) : Promise.reject(new Error(`판단 로그 ${id} 없음`));
-  }
-  return request(`/logs/${id}`);
+export function getDecision(id: string): Promise<DecisionDetail> {
+  return live(`/logs/${encodeURIComponent(id)}`);
 }

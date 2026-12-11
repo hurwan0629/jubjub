@@ -48,6 +48,8 @@ build/
 devel/
 install/
 logs/
+# 앱의 판단 로그 화면은 실행 로그 폴더가 아니라 소스 코드예요.
+!/app/src/screens/logs/
 *.bag
 .catkin_workspace
 .catkin_tools/

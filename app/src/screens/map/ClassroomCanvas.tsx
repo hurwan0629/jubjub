@@ -28,17 +28,18 @@ type Props = {
   detections?: { id: string; position: LatLng }[];
   now: number;
   /**
-   * 계획 경로(점선)와 로봇이 실제로 지나간 길(실선).
+   * 현재 이동 경로(진한 파란색 실선)와 로봇이 실제로 지나간 길(실선).
    * 실시간에는 순찰 중 로봇이 보낸 지나갈 경로 · 지나간 경로, 지난 순찰에는 저장된 경로예요.
    */
   planned?: LatLng[];
+  /** 로봇이 보낸 전체 경로: 현재 이동 경로 아래 초록색 실선으로 표시해요. */
+  patrolRoute?: LatLng[];
   walked?: LatLng[];
   /** 지난 순찰: 멈춘 곳 · 줍지 못한 쓰레기 표시 */
   stops?: { id: string; position: LatLng; label: string }[];
 };
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 const AnimatedLine = Animated.createAnimatedComponent(Line);
-const AnimatedText = Animated.createAnimatedComponent(SvgText);
 const unit = map.width / 234;
 // 지도는 화면 너비(약 393pt)에 맞춰 늘어나서, 화면 1pt ≈ 234 / 393 unit 이에요.
 const pt = (234 / 393) * unit;
@@ -89,7 +90,7 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
   }, [point.x, point.y, position, fresh, x, y]);
   const color = fresh ? colors.brandText : colors.textDisabled;
   return (
-    <G>
+    <G id={`robot-position-${robot.id}`}>
       <AnimatedCircle cx={x} cy={y} r={ROBOT_R} fill={color} stroke={colors.card} strokeWidth={unit} />
       {robot.slamYaw != null && (
         <AnimatedLine
@@ -101,23 +102,6 @@ function RobotMarker({ robot, bounds, now }: { robot: AssignedRobot; bounds: Par
           strokeWidth={1.5 * unit}
         />
       )}
-      <AnimatedText
-        x={Animated.add(x, 6 * unit)}
-        y={Animated.add(y, -6 * unit)}
-        fontSize={5 * unit + TEXT_GROW}
-        fill={colors.card}
-        {...HALO}
-      >
-        {robot.name}
-      </AnimatedText>
-      <AnimatedText
-        x={Animated.add(x, 6 * unit)}
-        y={Animated.add(y, -6 * unit)}
-        fontSize={5 * unit + TEXT_GROW}
-        fill={color}
-      >
-        {robot.name}
-      </AnimatedText>
     </G>
   );
 }
@@ -129,6 +113,7 @@ export function ClassroomCanvas({
   detections = [],
   now,
   planned = [],
+  patrolRoute = [],
   walked = [],
   stops = [],
 }: Props) {
@@ -169,13 +154,21 @@ export function ClassroomCanvas({
             />
           </G>
         ))}
+        {patrolRoute.length > 1 ? (
+          <Polyline
+            points={line(patrolRoute)}
+            fill="none"
+            stroke={colors.patrolRoute}
+            strokeWidth={unit}
+            strokeLinecap="round"
+          />
+        ) : null}
         {planned.length > 1 ? (
           <Polyline
             points={line(planned)}
             fill="none"
-            stroke={colors.brand}
-            strokeWidth={1.2 * unit}
-            strokeDasharray={`${3 * unit} ${3 * unit}`}
+            stroke={colors.navPlan}
+            strokeWidth={2.8 * unit}
             strokeLinecap="round"
           />
         ) : null}

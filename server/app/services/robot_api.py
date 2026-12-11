@@ -46,13 +46,15 @@ def state(db, user, robot_id):
 
 @transaction()
 def live_path(db, user, robot_id):
-    """진행 중인 순찰의 지나갈 경로(route)와 지나간 경로(trail). 순찰 중이 아니면 둘 다 빈 목록이에요."""
+    """순찰 전체 경로(route), 지나간 경로(trail), Nav2 실시간 경로(plan)를 돌려줘요."""
     robot = owned_robot(db, user, robot_id)
     tasks = active_tasks(db, robot.id)
     task = tasks[0] if tasks else None
     park = db.get(Park, robot.park_id) if robot.park_id else None
-    route, trail = robot_live_paths.current(robot.id, task.id if task else None, park.anchor_points if park else [])
-    return {"taskId": str(task.id) if task else None, "route": route, "trail": trail}
+    route, trail, plan = robot_live_paths.current(
+        robot.id, task.id if task else None, park.anchor_points if park else []
+    )
+    return {"taskId": str(task.id) if task else None, "route": route, "trail": trail, "plan": plan}
 
 
 def task_response(task):

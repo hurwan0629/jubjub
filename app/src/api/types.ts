@@ -305,16 +305,32 @@ export type AppNotification = {
 };
 
 /** 판단 로그 유형 (A-08 필터) */
-export type DecisionType = 'plan' | 'recapture' | 'pick' | 'store' | 'empty' | 'notify' | 'route' | 'teleop' | 'report';
+export type DecisionType = 'report' | 'reorder' | 'proposal';
+export type DecisionStatus = 'running' | 'done' | 'failed';
 
 /** GET /logs */
 export type Decision = {
   id: string;
   type: DecisionType;
   time: string; // 'HH:mm'
+  startedAt: string; // UTC ISO 시각
+  status: DecisionStatus;
   title: string;
   details: string[];
 };
+
+export type DecisionStep = {
+  seq: number;
+  stepType: string;
+  title: string;
+  reason: string | null;
+  tool: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type DecisionDetail = Decision & { steps: DecisionStep[] };
 
 /** 일일 보고 재질 (detections.material과 같은 값) */
 export type ReportMaterial = 'plastic' | 'can' | 'glass' | 'general';

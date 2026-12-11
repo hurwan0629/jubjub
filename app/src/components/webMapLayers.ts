@@ -35,14 +35,17 @@ export function drawParkOverlays(
       .addTo(group);
   }
   // 이 파일은 테스트에서 단독으로 읽혀서 다른 모듈 함수를 import하지 않아요.
-  const lines = [...(route ? [{ coords: route, color: colors.brand, solid: false }] : []), ...(routes ?? [])];
+  const lines = [
+    ...(route ? [{ coords: route, color: colors.brand, solid: false, width: undefined }] : []),
+    ...(routes ?? []),
+  ];
   lines
     .filter((line) => line.coords.length > 1)
     .forEach((line) => {
       lib
         .polyline(line.coords.map(mapCoordinate), {
           color: line.color,
-          weight: line.solid ? 4 : 3,
+          weight: line.width ?? (line.solid ? 4 : 3),
           dashArray: line.solid ? undefined : '5 6',
           interactive: false,
         })

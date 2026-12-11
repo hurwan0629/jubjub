@@ -19,7 +19,7 @@ export type ParkMapMarker = {
 };
 
 /** 지도에 그리는 경로 하나. 기본은 점선(계획한 순찰 경로)이고, solid면 실선(로봇이 실제로 지나간 길)이에요. */
-export type ParkMapRoute = { id: string; coords: LatLng[]; color: string; solid?: boolean };
+export type ParkMapRoute = { id: string; coords: LatLng[]; color: string; width?: number; solid?: boolean };
 
 /** 지도 조작 버튼(공원 가운데로 · 확대 · 축소)이 부르는 동작 */
 export type ParkMapHandle = {
