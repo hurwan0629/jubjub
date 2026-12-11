@@ -55,6 +55,15 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
                     if version != sent_plan:
                         await adapter.send_path("patrol_route", *plan)
                         sent_plan = version
+                if manager.patrol_id is not None and manager.state in (
+                    RobotState.PATROLLING,
+                    RobotState.PICKING,
+                    RobotState.RETURNING,
+                ):
+                    record_trail = getattr(inputs, "record_trail", None)
+                    trail = record_trail(manager.patrol_id) if callable(record_trail) else None
+                    if trail:
+                        await adapter.send_path("patrol_trail", manager.patrol_id, trail)
             except Exception:
                 logger.exception("Status send failed; waiting for reconnect")
 
@@ -198,9 +207,10 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
         tasks.append(asyncio.create_task(
             motion_safety_loop(manager, navigator, inputs), name="motion_safety"
         ))
-        tasks.append(asyncio.create_task(
-            recovery_heartbeat_loop(adapter, manager), name="recovery_heartbeat"
-        ))
+        if os.environ.get("ROBOT_RECOVERY_HEARTBEAT") == "1":
+            tasks.append(asyncio.create_task(
+                recovery_heartbeat_loop(adapter, manager), name="recovery_heartbeat"
+            ))
 
         if debug:
             tasks.append(

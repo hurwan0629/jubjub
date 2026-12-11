@@ -58,6 +58,8 @@ FAILED_TRACK_COOLDOWN_S = 15.0
 PENDING_TRACK_TTL_S = 60.0
 PENDING_TRACK_MAX_DISTANCE_M = 1.2
 PENDING_TRACK_MAX_ITEMS = 5
+POSE_RESET_WAIT_S = 3.0
+POSE_RESET_DIST_M = 0.5
 
 
 class RobotState(str, Enum):
@@ -67,6 +69,7 @@ class RobotState(str, Enum):
     PATROLLING = "patrolling"
     PICKING = "picking"
     RETURNING = "returning"
+    PAUSED = "paused"
     ERROR = "error"
     EMPTYING = "emptying"
 
@@ -119,11 +122,18 @@ class JubjubManager:
         self.stop_reason = "patrol_stop"
         self.pause_reason: str | None = None
         self.pause_deadline = 0.0
+        self.paused_from: RobotState | None = None
+        self.pause_action: str | None = None  # None | "pause" | "return" | "reset"
+        self.pose_reset_wait_s = POSE_RESET_WAIT_S
+        self.pose_reset_dist_m = POSE_RESET_DIST_M
         self.shutdown_requested = False
 
         # Async coordination
         self.stop_event = asyncio.Event()
         self.pause_event = asyncio.Event()
+        self.user_pause_event = asyncio.Event()
+        self.user_resume_event = asyncio.Event()
+        self.user_resume_event.set()
         self.perception_updated = asyncio.Event()
         self.patrol_task: asyncio.Task[None] | None = None
         self.event_tail: asyncio.Task[None] | None = None
@@ -262,8 +272,11 @@ class JubjubManager:
 
     def request_shutdown(self) -> None:
         self.shutdown_requested = True
+        self.pause_action = "reset"
         self.request_stop()
         self.pause_event.set()
+        self.user_pause_event.clear()
+        self.user_resume_event.set()
 
     def update_tracks(self, tracks: list[MapTrack]) -> None:
         self.previous_track_frames.append(self.latest_tracks)
@@ -401,7 +414,16 @@ class JubjubManager:
         self.last_motion_pose = None
         self.active_track_id = None
         self.pause_reason = None
+        self.paused_from = None
+        self.pause_action = None
         self.pause_event.clear()
+        self.user_pause_event.clear()
+        self.user_resume_event.set()
+        if self.inputs is not None:
+            self.inputs.latest_plan = None
+            reset_trail = getattr(self.inputs, "reset_trail", None)
+            if callable(reset_trail):
+                reset_trail(None)
 
     async def command_loop(self) -> None:
         while True:
@@ -412,29 +434,48 @@ class JubjubManager:
                 logger.exception("Command failed; continuing to receive commands")
 
     async def handle_command(self, command: JsonObject) -> None:
-        if command["type"] == "patrol_start":
+        cmd_type = command["type"]
+        prev_state = (self.state, self.paused_from, self.pause_action, self.stop_requested, self.stop_reason)
+        if cmd_type == "pose_reset":
+            await self.handle_pose_reset(command)
+            return
+        if cmd_type == "patrol_start":
             accepted, reason = await self.accept_start(command["data"])
-        elif command["type"] == "patrol_stop":
+        elif cmd_type == "patrol_stop":
             accepted, reason = await self.accept_stop(command["data"])
+        elif cmd_type == "patrol_resume":
+            accepted, reason = await self.accept_resume(command["data"])
+        elif cmd_type == "patrol_return":
+            accepted, reason = await self.accept_return(command["data"])
         else:
             accepted, reason = False, "unsupported_command"
         try:
             await self.adapter.send_command_ack(command["message_id"], accepted, reason)
         except Exception:
-            if accepted and command["type"] == "patrol_start":
-                self.state = RobotState.IDLE
-                self.patrol_id = None
-                self.home = None
-                self.points = []
+            if accepted:
+                if cmd_type == "patrol_start":
+                    self._clear_patrol(RobotState.IDLE)
+                elif cmd_type in ("patrol_stop", "patrol_resume", "patrol_return"):
+                    self.state, self.paused_from, self.pause_action, was_stop, self.stop_reason = prev_state
+                    if was_stop:
+                        self.stop_event.set()
+                    else:
+                        self.stop_event.clear()
+                    if self.pause_action == "pause":
+                        self.user_pause_event.set()
+                        self.user_resume_event.clear()
+                    else:
+                        self.user_pause_event.clear()
+                        self.user_resume_event.set()
             raise
         logger.info(
             "command_processed type=%s message_id=%s accepted=%s reason=%s",
-            command["type"],
+            cmd_type,
             command["message_id"],
             accepted,
             reason,
         )
-        if accepted and command["type"] == "patrol_start":
+        if accepted and cmd_type == "patrol_start":
             self.patrol_task = asyncio.create_task(self.run_patrol(), name=f"patrol:{self.patrol_id}")
             self.patrol_task.add_done_callback(self._patrol_done)
 
@@ -477,21 +518,163 @@ class JubjubManager:
         self.stop_event.clear()
         self.pause_event.clear()
         self.pause_reason = None
+        self.paused_from = None
+        self.pause_action = None
+        self.user_pause_event.clear()
+        self.user_resume_event.set()
         self.handled_tracks.clear()
         self.track_cooldowns.clear()
         self.pending_tracks.clear()
+        self.active_track_id = None
         self.detour_used_m = 0.0
         self.last_image_attempt = None
         self.previous_track_frames.clear()
+        reset_trail = getattr(self.inputs, "reset_trail", None)
+        if callable(reset_trail):
+            reset_trail(patrol_id)
         self.state = RobotState.PATROLLING
         logger.info("Patrol accepted: %s", patrol_id)
         return True, None
 
     async def accept_stop(self, data: JsonObject) -> tuple[bool, str | None]:
+        """Pause the active patrol in place (server transitions working/returning -> paused)."""
+        if self.shutdown_requested:
+            return False, "shutting_down"
+        if self.state not in (RobotState.PATROLLING, RobotState.PICKING, RobotState.RETURNING):
+            return False, "not_working"
         if self.patrol_id is None or data.get("patrol_id") != self.patrol_id:
             return False, "no_active_patrol"
-        self.request_stop()
+        self.paused_from = (
+            RobotState.RETURNING if self.state == RobotState.RETURNING else RobotState.PATROLLING
+        )
+        self.state = RobotState.PAUSED
+        self.pause_action = "pause"
+        self.user_resume_event.clear()
+        self.user_pause_event.set()
+        logger.info("patrol_paused patrol_id=%s from=%s", self.patrol_id, self.paused_from.value)
         return True, None
+
+    async def accept_resume(self, data: JsonObject) -> tuple[bool, str | None]:
+        """Resume a paused patrol back into working or returning."""
+        if self.shutdown_requested:
+            return False, "shutting_down"
+        if self.state != RobotState.PAUSED:
+            return False, "not_paused"
+        if self.patrol_id is None or data.get("patrol_id") != self.patrol_id:
+            return False, "no_active_patrol"
+        if self.navigator is None or not self.navigator.ready():
+            return False, "navigation_not_ready"
+        if self.inputs is None or not self.inputs.ready():
+            return False, "localization_failed"
+        block = self.inputs.motion_block_reason()
+        if block is not None and not (block == "low_battery" and self.paused_from == RobotState.RETURNING):
+            return False, "map_pose_lidar_or_battery_not_ready"
+        self.state = self.paused_from or RobotState.PATROLLING
+        self.paused_from = None
+        self.pause_action = None
+        self.user_pause_event.clear()
+        self.user_resume_event.set()
+        logger.info("patrol_resumed patrol_id=%s state=%s", self.patrol_id, self.state.value)
+        return True, None
+
+    async def accept_return(self, data: JsonObject) -> tuple[bool, str | None]:
+        """Return to home station from a paused patrol (ends with patrol_end result=stopped)."""
+        if self.shutdown_requested:
+            return False, "shutting_down"
+        if self.state != RobotState.PAUSED:
+            return False, "not_paused"
+        if self.patrol_id is None or data.get("patrol_id") != self.patrol_id:
+            return False, "no_active_patrol"
+        if self.navigator is None or not self.navigator.ready():
+            return False, "navigation_not_ready"
+        if self.inputs is None or not self.inputs.ready():
+            return False, "map_pose_lidar_or_battery_not_ready"
+        block = self.inputs.motion_block_reason()
+        if block is not None and block != "low_battery":
+            return False, "map_pose_lidar_or_battery_not_ready"
+        self.state = RobotState.RETURNING
+        self.paused_from = None
+        self.pause_action = "return"
+        self.stop_reason = "patrol_stop"
+        self.stop_event.set()
+        self.user_pause_event.clear()
+        self.user_resume_event.set()
+        logger.info("patrol_return_requested patrol_id=%s", self.patrol_id)
+        return True, None
+
+    async def handle_pose_reset(self, command: JsonObject) -> None:
+        """Publish /initialpose, wait for AMCL convergence, ACK first, then clear to IDLE."""
+        data = command["data"]
+        accepted = False
+        reason: str | None = None
+        if self.shutdown_requested:
+            reason = "shutting_down"
+        elif self.state in (RobotState.PATROLLING, RobotState.PICKING, RobotState.RETURNING):
+            reason = "moving"
+        else:
+            try:
+                pos = data["position"]
+                vals = []
+                for k in ("x", "y", "yaw"):
+                    v = pos[k]
+                    if isinstance(v, bool):
+                        raise ValueError
+                    fv = float(v)
+                    if not math.isfinite(fv):
+                        raise ValueError
+                    vals.append(fv)
+                x, y, yaw = vals
+            except (KeyError, TypeError, ValueError):
+                reason = "invalid_pose"
+            else:
+                if self.navigator is not None and getattr(self.navigator, "moving", False):
+                    await self.navigator.cancel()
+                    wait_end = time.monotonic() + 1.0
+                    while getattr(self.navigator, "moving", False) and time.monotonic() < wait_end:
+                        await asyncio.sleep(0.05)
+                    if getattr(self.navigator, "moving", False):
+                        reason = "moving"
+                set_initial_pose = getattr(self.inputs, "set_initial_pose", None) if self.inputs is not None else None
+                if reason is None and not callable(set_initial_pose):
+                    reason = "pose_reset_unavailable"
+                if reason is None and self.inputs is not None and callable(set_initial_pose):
+                    set_initial_pose(x, y, yaw)
+                    await asyncio.sleep(min(0.2, self.pose_reset_wait_s))
+                    deadline = time.monotonic() + self.pose_reset_wait_s
+                    converged = False
+                    while time.monotonic() < deadline:
+                        if self.shutdown_requested:
+                            reason = "shutting_down"
+                            break
+                        self.inputs.ready()
+                        cur = self.inputs.position
+                        if cur is not None and math.dist((cur["x"], cur["y"]), (x, y)) <= self.pose_reset_dist_m:
+                            converged = True
+                            break
+                        await asyncio.sleep(0.1)
+                    if reason is None:
+                        if not converged:
+                            reason = "localization_failed"
+                        else:
+                            if self.patrol_task is not None and not self.patrol_task.done():
+                                self.pause_action = "reset"
+                                self.user_pause_event.clear()
+                                self.user_resume_event.set()
+                                self.pause_event.set()
+                                try:
+                                    await asyncio.wait_for(asyncio.shield(self.patrol_task), 2.0)
+                                except asyncio.TimeoutError:
+                                    pass
+                            accepted = True
+        await self.adapter.send_command_ack(command["message_id"], accepted, reason)
+        logger.info(
+            "command_processed type=pose_reset message_id=%s accepted=%s reason=%s",
+            command["message_id"],
+            accepted,
+            reason,
+        )
+        if accepted:
+            self._clear_patrol(RobotState.IDLE)
 
     # =========================================================================
     # Patrol loop & Nav2 movement wrappers
@@ -510,6 +693,10 @@ class JubjubManager:
                 self.inputs.latest_plan = (self.patrol_id, route)
 
             for point in self.points:
+                if self.user_pause_event.is_set():
+                    await self.user_resume_event.wait()
+                if self.shutdown_requested or self.pause_action == "reset":
+                    return
                 if self.stop_requested:
                     break
                 logger.info(
@@ -520,9 +707,13 @@ class JubjubManager:
                     point["y"],
                 )
                 result = await self._visit_point(point)
+                if self.shutdown_requested or self.pause_action == "reset":
+                    return
                 if result == NavigationResult.FAILED and not self.stop_requested:
                     logger.warning("waypoint_retry patrol_id=%s seq=%s", self.patrol_id, point["seq"])
                     result = await self._visit_point(point)
+                if self.shutdown_requested or self.pause_action == "reset":
+                    return
                 if self.stop_requested:
                     break
                 if result == NavigationResult.CANCELED:
@@ -544,7 +735,7 @@ class JubjubManager:
                         },
                     )
 
-            if self.shutdown_requested:
+            if self.shutdown_requested or self.pause_action == "reset":
                 return
             if self.stop_requested:
                 await self.return_home("aborted" if self.stop_reason == "low_battery" else "stopped")
@@ -555,14 +746,15 @@ class JubjubManager:
                 await self.return_home("completed")
         except Exception as error:
             logger.exception("Patrol stopped patrol_id=%s", self.patrol_id)
-            if not self.shutdown_requested and self.state != RobotState.ERROR:
+            if not self.shutdown_requested and self.pause_action != "reset" and self.state != RobotState.ERROR:
                 code = "return_failed" if self.state == RobotState.RETURNING else "device_failure"
                 await self._finish_stopped(code, str(error) or type(error).__name__)
 
     async def return_home(self, end_result: EndResult) -> None:
-        if self.shutdown_requested:
+        if self.shutdown_requested or self.pause_action == "reset":
             return
-        self.state = RobotState.RETURNING
+        if self.state != RobotState.PAUSED:
+            self.state = RobotState.RETURNING
         allow_return_collection = end_result == "completed" and not self.stop_requested
         logger.info(
             "return_started patrol_id=%s result=%s collection_allowed=%s",
@@ -574,16 +766,20 @@ class JubjubManager:
             raise RuntimeError("No home point")
         home: Waypoint = {"seq": -1, "x": self.home["x"], "y": self.home["y"]}
         failures = 0
-        while failures < 2 and not self.shutdown_requested:
+        while failures < 2 and not self.shutdown_requested and self.pause_action != "reset":
             result, target = await self._move_until_target(
                 home,
                 allow_collection=end_result == "completed" and not self.stop_requested,
                 returning=True,
             )
-            if self.shutdown_requested:
+            if self.shutdown_requested or self.pause_action == "reset":
                 return
+            if self.pause_action == "return":
+                self.pause_action = None
+                end_result = "stopped"
+                continue
             if target is not None:
-                if not self.stop_requested:
+                if not self.stop_requested and not self.user_pause_event.is_set():
                     await self._approach_and_pick(target, home)
                     await self._collect_pending_targets(home)
                     logger.info("return_resumed patrol_id=%s", self.patrol_id)
@@ -602,6 +798,8 @@ class JubjubManager:
                 logger.info("Patrol ended: %s", end_result)
                 return
             failures += 1
+        if self.shutdown_requested or self.pause_action == "reset":
+            return
         await self._finish_stopped("return_failed", "Navigation to home failed twice")
 
     async def _finish_stopped(self, code: str, detail: str) -> None:
@@ -615,9 +813,9 @@ class JubjubManager:
         self._clear_patrol(RobotState.ERROR)
 
     async def _visit_point(self, point: Waypoint) -> NavigationResult:
-        while not self.stop_requested:
+        while not self.stop_requested and self.pause_action != "reset":
             result, target = await self._move_until_target(point)
-            if self.stop_requested:
+            if self.stop_requested or self.pause_action == "reset":
                 return result
             if target is None and result == NavigationResult.SUCCEEDED:
                 target = self._select_target(point)
@@ -627,6 +825,10 @@ class JubjubManager:
                 return result
             await self._approach_and_pick(target, point)
             await self._collect_pending_targets(point)
+            if self.user_pause_event.is_set():
+                await self.user_resume_event.wait()
+            if self.stop_requested or self.pause_action == "reset":
+                return NavigationResult.CANCELED
             logger.info("waypoint_resumed patrol_id=%s seq=%s", self.patrol_id, point["seq"])
         return NavigationResult.CANCELED
 
@@ -654,7 +856,16 @@ class JubjubManager:
         returning: bool = False,
         tracked: MapTrack | None = None,
     ) -> tuple[NavigationResult, MapTrack | ImageCandidate | None]:
-        while not self.shutdown_requested and (returning or not self.stop_requested):
+        while not self.shutdown_requested and self.pause_action != "reset" and (returning or not self.stop_requested):
+            if self.user_pause_event.is_set():
+                logger.info("patrol_waiting_user_resume patrol_id=%s seq=%s", self.patrol_id, point["seq"])
+                await self.user_resume_event.wait()
+            if self.shutdown_requested or self.pause_action == "reset":
+                return NavigationResult.CANCELED, None
+            if self.pause_action == "return":
+                if returning:
+                    return NavigationResult.PAUSED, None
+                return NavigationResult.CANCELED, None
             inputs = self.inputs
             reason = inputs.motion_block_reason() if inputs is not None and not inputs.motion_ready() else None
             if reason is None and (returning or self.patrol_id is not None):
@@ -713,7 +924,7 @@ class JubjubManager:
     ) -> tuple[NavigationResult, MapTrack | ImageCandidate | None]:
         if self.navigator is None:
             raise RuntimeError("Navigator not configured")
-        if self.shutdown_requested or (self.stop_requested and not returning):
+        if self.shutdown_requested or self.pause_action == "reset" or (self.stop_requested and not returning):
             return NavigationResult.CANCELED, None
         navigation = (
             self.navigator.go_patrol(point["x"], point["y"])
@@ -721,7 +932,10 @@ class JubjubManager:
             else self.navigator.go_to(point["x"], point["y"], yaw)
         )
         move_task = asyncio.create_task(navigation, name=f"move:{self.patrol_id}:{point['seq']}")
-        controls = [asyncio.create_task(self.pause_event.wait(), name="pause_wait")]
+        controls = [
+            asyncio.create_task(self.pause_event.wait(), name="pause_wait"),
+            asyncio.create_task(self.user_pause_event.wait(), name="user_pause_wait"),
+        ]
         if not returning:
             controls.append(asyncio.create_task(self.stop_event.wait(), name="stop_wait"))
         try:
@@ -736,8 +950,13 @@ class JubjubManager:
                     if tracks_task is not None:
                         waiters.add(tracks_task)
                     done, _ = await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)
-                    if self.shutdown_requested or (self.stop_requested and not returning):
+                    if self.shutdown_requested or self.pause_action == "reset" or (self.stop_requested and not returning):
                         return await self._cancel_move(move_task, self.stop_reason), None
+                    if self.user_pause_event.is_set():
+                        final = await self._cancel_move(move_task, "patrol_stop_pause")
+                        if final != NavigationResult.SUCCEEDED:
+                            return NavigationResult.PAUSED, None
+                        return final, None
                     if self.pause_event.is_set():
                         final = await self._cancel_move(move_task, self.pause_reason or "pause")
                         if final != NavigationResult.SUCCEEDED:
@@ -907,7 +1126,7 @@ class JubjubManager:
 
     async def _collect_pending_targets(self, point: Waypoint) -> None:
         """Revisit recently remembered tracks that fell out of FOV while picking another target."""
-        while not self.stop_requested:
+        while not self.stop_requested and not self.user_pause_event.is_set() and self.pause_action != "reset":
             # If a live target is already visible now, let the main loop pick it directly.
             if self._select_target(point) is not None:
                 return
@@ -950,9 +1169,9 @@ class JubjubManager:
             result, _ = await self._move_until_target(
                 goal, allow_collection=False, yaw=yaw, tracked=cached
             )
-            if result == NavigationResult.CANCELED and not self.stop_requested:
+            if result == NavigationResult.CANCELED and not self.stop_requested and self.pause_action != "reset":
                 raise RuntimeError("Pending approach unexpectedly canceled")
-            if result != NavigationResult.SUCCEEDED or self.stop_requested:
+            if result != NavigationResult.SUCCEEDED or self.stop_requested or self.pause_action == "reset":
                 logger.warning("pending_approach_ended track_id=%s result=%s", cached["track_id"], result.value)
                 self._mark_cooldown(cached["track_id"])
                 return

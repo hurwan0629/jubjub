@@ -46,7 +46,9 @@ controller_server:
       max_samples: 500
       global_plan_overwrite_orientation: True
       allow_init_with_backwards_motion: False
-      max_global_plan_lookahead_dist: 3.0
+      # Keep TEB lookahead comfortably inside the 3x3m (1.5m radius) local_costmap
+      # so the final pose + 0.16m footprint never touches the costmap boundary.
+      max_global_plan_lookahead_dist: 1.05
       global_plan_viapoint_sep: 0.3
       global_plan_prune_distance: 1.0
       exact_arc_length: False

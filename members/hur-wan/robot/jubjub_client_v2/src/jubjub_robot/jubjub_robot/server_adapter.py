@@ -16,6 +16,13 @@ from uuid import UUID, uuid4
 
 HELLO_ACK_TIMEOUT_SECONDS = 10
 EVENT_ACK_TIMEOUT_SECONDS = 10
+SERVER_COMMANDS = (
+    "patrol_start",
+    "patrol_stop",
+    "patrol_resume",
+    "patrol_return",
+    "pose_reset",
+)
 logger = logging.getLogger(__name__)
 
 
@@ -109,7 +116,7 @@ class ServerAdapter:
                 for command in early_commands:
                     await self._queue_command(command)
                 return
-            if response.get("type") in ("patrol_start", "patrol_stop"):
+            if response.get("type") in SERVER_COMMANDS:
                 if len(early_commands) >= 100:
                     raise ValueError("Too many commands before hello ACK")
                 early_commands.append(response)
@@ -138,8 +145,8 @@ class ServerAdapter:
             message = json.loads(raw)
             if not isinstance(message, dict):
                 raise TypeError("Server message must be a JSON object")
-            # 서버에서 오는 2가지 요청
-            if message.get("type") in ("patrol_start", "patrol_stop"):
+            # 서버 명령: patrol_start / patrol_stop / patrol_resume / patrol_return / pose_reset
+            if message.get("type") in SERVER_COMMANDS:
                 await self._queue_command(message)
 
             elif message.get("type") == "ack":
@@ -151,6 +158,7 @@ class ServerAdapter:
                 if future is not None and not future.done():
                     future.set_result(data)
             elif "status" in message and "code" in message:
+                logger.warning("Server rejected message code=%s detail=%s", message.get("code"), message.get("message"))
                 error = ServerRejected(f"Server rejected message: {message['code']}")
                 for future in self.pending_events.values():
                     if not future.done():

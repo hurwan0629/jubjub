@@ -14,7 +14,7 @@ from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, Trac
 if TYPE_CHECKING:
     from .robot_ports import TrackReceiver
 
-from geometry_msgs.msg import PointStamped
+from geometry_msgs.msg import PointStamped, PoseWithCovarianceStamped
 from hurwan_robot_interfaces.msg import TrashDetectionArray, TrashTrack, TrashTrackArray
 from hurwan_robot_interfaces.srv import RefineDepth
 from message_filters import Subscriber, TimeSynchronizer
@@ -64,6 +64,8 @@ class RobotInputs(Node):
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
         self.latest_plan: tuple[int, list[tuple[float, float]]] | None = None
+        self.trail_patrol_id: int | None = None
+        self.trail: list[tuple[float, float]] = []
         self.battery_received_at: float = 0.0
         self.lidar_healthy = False
         self.lidar_received_at = 0.0
@@ -73,6 +75,7 @@ class RobotInputs(Node):
         self.latest_candidates: list[ImageCandidate] = []
         self.candidate_frames: deque[list[ImageCandidate]] = deque(maxlen=12)
         self.refine_client = self.create_client(RefineDepth, "/jubjub/refine_depth")
+        self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
 
         # Debug state
         self.debug_frame: tuple[CompressedImage, TrashTrackArray] | None = None
@@ -587,4 +590,35 @@ class RobotInputs(Node):
             await asyncio.sleep(.05)
         self.get_logger().warning('base_stop_unconfirmed: odometry stale or base still moving')
         return False
+
+    def set_initial_pose(self, x: float, y: float, yaw: float = 0.0) -> None:
+        """Publish AMCL initial pose to /initialpose (for server pose_reset command)."""
+        msg = PoseWithCovarianceStamped()
+        msg.header.frame_id = "map"
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.pose.pose.position.x = float(x)
+        msg.pose.pose.position.y = float(y)
+        msg.pose.pose.orientation.z = math.sin(float(yaw) / 2.0)
+        msg.pose.pose.orientation.w = math.cos(float(yaw) / 2.0)
+        msg.pose.covariance[0] = 0.25
+        msg.pose.covariance[7] = 0.25
+        msg.pose.covariance[35] = 0.07
+        self.initial_pose_pub.publish(msg)
+        self.get_logger().info(f"Published /initialpose ({x:.3f}, {y:.3f}, yaw={yaw:.3f})")
+
+    def reset_trail(self, patrol_id: int | None = None) -> None:
+        self.trail_patrol_id = patrol_id
+        self.trail = []
+
+    def record_trail(self, patrol_id: int, step_m: float = 0.2) -> list[tuple[float, float]] | None:
+        if self.position is None:
+            return None
+        if self.trail_patrol_id != patrol_id:
+            self.trail_patrol_id = patrol_id
+            self.trail = []
+        pt = (round(float(self.position["x"]), 3), round(float(self.position["y"]), 3))
+        if not self.trail or math.dist(self.trail[-1], pt) >= step_m:
+            self.trail.append(pt)
+            return list(self.trail)
+        return None
 
