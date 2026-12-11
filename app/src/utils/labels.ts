@@ -1,6 +1,6 @@
 // 서버 값(영문 코드) → 화면에 보여 줄 한국어 이름
 import type { RobotErrorCode } from '@/api/robotProtocol';
-import type { DecisionStatus, DecisionType, ProposalKind, NotificationType, Slot } from '@/api/types';
+import type { DecisionStatus, DecisionType, NotificationType, ProposalKind, Slot } from '@/api/types';
 
 export const DECISION_TYPE_LABEL: Record<DecisionType, string> = {
   report: '일일 보고',

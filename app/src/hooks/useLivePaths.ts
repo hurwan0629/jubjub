@@ -5,6 +5,7 @@ import type { LivePath, LivePathPoint } from '@/api/robotProtocol';
 import type { AssignedRobot, LatLng } from '@/api/types';
 import { connectLivePath } from '@/utils/livePathStream';
 
+/** 순찰 중(working · returning · paused)인 로봇만 경로를 받아요. 멈춘 동안에도 남은 경로를 보여 줘요. */
 export const isPatrolling = (status: AssignedRobot['status'] | undefined) =>
   status === 'working' || status === 'returning' || status === 'paused';
 
