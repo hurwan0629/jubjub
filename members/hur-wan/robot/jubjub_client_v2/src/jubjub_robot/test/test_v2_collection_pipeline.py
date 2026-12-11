@@ -536,24 +536,28 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         # Bin is excluded from both held (outside center band) and present (d < 0.22m), so target is absent.
         self.assertEqual(status, "absent")
 
-    async def test_return_home_always_disables_collection(self):
-        """Return-home never enables collection even when patrol ended 'completed'."""
-        adapter = FakeAdapter()
-        inputs = FakeInputs()
-        manager = JubjubManager(adapter, FakeNavigator(), FakePickExecutor(), inputs)
-        manager.patrol_id = 158
-        manager.home = {"x": 0.0, "y": 0.0}
-        seen_flags = []
+    async def test_return_home_allows_collection_only_on_completed(self):
+        """Normal completed return allows collection; aborted/stopped return disables it."""
+        for end_result, expected_collect in (("completed", True), ("aborted", False), ("stopped", False)):
+            with self.subTest(end_result=end_result):
+                adapter = FakeAdapter()
+                inputs = FakeInputs()
+                manager = JubjubManager(adapter, FakeNavigator(), FakePickExecutor(), inputs)
+                manager.patrol_id = 158
+                manager.home = {"x": 0.0, "y": 0.0}
+                if end_result == "stopped":
+                    manager.request_stop("patrol_stop")
+                seen_flags = []
 
-        async def fake_move(point, *, allow_collection=True, yaw=None, returning=False, tracked=None):
-            seen_flags.append((returning, allow_collection))
-            return NavigationResult.SUCCEEDED, None
+                async def fake_move(point, *, allow_collection=True, yaw=None, returning=False, tracked=None):
+                    seen_flags.append((returning, allow_collection))
+                    return NavigationResult.SUCCEEDED, None
 
-        manager._move_until_target = fake_move
-        await manager.return_home("completed")
-        self.assertEqual(seen_flags, [(True, False)])
-        self.assertEqual(adapter.events[-1][0], "patrol_end")
-        self.assertEqual(adapter.events[-1][1]["result"], "completed")
+                manager._move_until_target = fake_move
+                await manager.return_home(end_result)
+                self.assertEqual(seen_flags, [(True, expected_collect)])
+                self.assertEqual(adapter.events[-1][0], "patrol_end")
+                self.assertEqual(adapter.events[-1][1]["result"], end_result)
 
 
 if __name__ == "__main__":

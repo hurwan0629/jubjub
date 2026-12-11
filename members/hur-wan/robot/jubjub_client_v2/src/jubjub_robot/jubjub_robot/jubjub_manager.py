@@ -558,7 +558,7 @@ class JubjubManager:
         if self.shutdown_requested:
             return
         self.state = RobotState.RETURNING
-        allow_return_collection = False
+        allow_return_collection = end_result == "completed" and not self.stop_requested
         logger.info(
             "return_started patrol_id=%s result=%s collection_allowed=%s",
             self.patrol_id,
@@ -572,7 +572,7 @@ class JubjubManager:
         while failures < 2 and not self.shutdown_requested:
             result, target = await self._move_until_target(
                 home,
-                allow_collection=False,
+                allow_collection=end_result == "completed" and not self.stop_requested,
                 returning=True,
             )
             if self.shutdown_requested:

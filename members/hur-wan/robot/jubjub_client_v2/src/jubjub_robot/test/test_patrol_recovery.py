@@ -150,20 +150,20 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
 
 
 class TestReturnHome(unittest.IsolatedAsyncioTestCase):
-    async def test_normal_return_skips_collection_and_retries_home(self):
+    async def test_normal_return_resumes_home_after_collection(self):
         manager = JubjubManager(Mock(send_event=AsyncMock()), navigator=Mock())
         manager.home = {"x": 1., "y": 2.}
+        target = {"track_id": 38}
         manager._move_until_target = AsyncMock(side_effect=[
-            (NavigationResult.FAILED, None),
+            (NavigationResult.FAILED, None), (NavigationResult.CANCELED, target),
             (NavigationResult.SUCCEEDED, None)])
         manager._approach_and_pick = AsyncMock()
         await manager.return_home("completed")
         home = {"seq": -1, "x": 1., "y": 2.}
-        manager._approach_and_pick.assert_not_awaited()
+        manager._approach_and_pick.assert_awaited_once_with(target, home)
         for call in manager._move_until_target.await_args_list:
             self.assertEqual(call.args, (home,))
-            self.assertTrue(call.kwargs["returning"])
-            self.assertFalse(call.kwargs["allow_collection"])
+            self.assertTrue(call.kwargs["returning"] and call.kwargs["allow_collection"])
         self.assertEqual(manager.state, RobotState.IDLE)
 
     async def test_urgent_returns_skip_collection(self):
