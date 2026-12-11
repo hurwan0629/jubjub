@@ -311,9 +311,9 @@ class PickExecutor:
             if not all(math.isfinite(v) for v in offset):
                 return False, "fk_unavailable"
 
-            # 1 cm는 base_footprint 기준 절대 높이.
+            # 3 cm는 base_footprint 기준 기본 집기 높이 (기존 1 cm에서 컵 벽면을 눌러 튕겨내는 문제 완화).
             hover = (p.x, p.y, 0.085)
-            grasp = (p.x, p.y, 0.01)
+            grasp = (p.x, p.y, 0.03)
             start_goals = tuple(previous)
             plan = []
             logger.info("track=%s pick_plan target_base=%s tip_start=%s fk_offset=%s servo_pulses=%s",
