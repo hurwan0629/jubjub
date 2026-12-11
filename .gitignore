@@ -97,3 +97,7 @@ server/local.db
 # Firebase native build credentials remain local / EAS file variables
 google-services.json
 GoogleService-Info.plist
+
+# Generated repository analysis
+/graphify-out/
+.ruff_cache/

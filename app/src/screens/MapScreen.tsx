@@ -75,15 +75,7 @@ function markersOf(data: SavedRouteMap): ParkMapMarker[] {
       : [],
   );
   // 집기 불가 쓰레기 (최근 7일, 줍지 못한 것)
-  const unpickable: ParkMapMarker[] = data.detections
-    .filter((d) => d.pickupResult === 'failed')
-    .map((d) => ({
-      id: `detection-${d.id}`,
-      kind: 'unpickable' as const,
-      position: d.position,
-      label: `${MATERIAL_SHORT[d.material]} · ${formatTime(new Date(d.detectedAt))}`,
-    }));
-  return [...stations, ...points, ...unpickable, ...robots];
+  return [...stations, ...points, ...robots];
 }
 
 /** 지난 순찰 지도: 분리수거장 · 그 순찰에서 줍지 못한 쓰레기 · 멈춘 곳 */
@@ -248,7 +240,7 @@ function OutdoorMapScreen({ navigation }: Props) {
       </FilterBar>
 
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        <MapRefreshArea onRefresh={refreshMap}>
+        <MapRefreshArea onRefresh={refreshMap} enabled={!pastOn}>
           {data ? (
             <ParkMap
               ref={map}
