@@ -93,6 +93,32 @@ class GraspSurfaceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             calibrate_depth(measured_bad, pred)
 
+    def test_calibrated_model_depth_works_when_ir_sensor_is_sparse(self):
+        # Transparent cup: Orbbec IR measured_valid is 0 on the cup, but calibrated model depth is filled.
+        depth = np.full((360, 640), 0.37, np.float32)
+        depth[110:250, 275:365] = 0.30  # ~7 cm raised cup
+        measured_valid = np.ones_like(depth, dtype=bool)
+        measured_valid[110:250, 275:365] = False  # 0 IR points on transparent cup!
+        result, reason = choose_grasp(
+            depth, measured_valid, [265, 100, 375, 260], [358.5, 0, 320, 0, 358.5, 180, 0, 0, 1]
+        )
+        self.assertIsNotNone(result, reason)
+        self.assertIsNone(reason)
+        point, _, width = result
+        self.assertAlmostEqual(point[2], 0.30, places=3)
+        self.assertTrue(0.04 <= width <= 0.10, f"unexpected width={width}")
+
+    def test_compute_grasp_heights_adapts_to_object_height(self):
+        from jubjub_robot.collection_geometry import compute_grasp_heights
+
+        self.assertEqual(compute_grasp_heights(0.030), (0.085, 0.025))
+        hover_cup, grasp_cup = compute_grasp_heights(0.070)
+        self.assertAlmostEqual(grasp_cup, 0.055, places=4)
+        self.assertAlmostEqual(hover_cup, 0.110, places=4)
+        hover_tall, grasp_tall = compute_grasp_heights(0.110)
+        self.assertAlmostEqual(grasp_tall, 0.065, places=4)
+        self.assertAlmostEqual(hover_tall, 0.120, places=4)
+
 
 if __name__ == "__main__":
     unittest.main()

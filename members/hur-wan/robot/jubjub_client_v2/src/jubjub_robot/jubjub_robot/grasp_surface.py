@@ -42,7 +42,10 @@ def _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix):
 
     yy, xx, z = yy[labels == ranked[0]], xx[labels == ranked[0]], z[labels == ranked[0]]
     observed = measured_valid[yy, xx]
-    if observed.sum() < 8:
+    # Use raw IR sensor pixels when available; for calibrated model-reconstructed transparent
+    # objects where IR has holes (observed < 8), allow using the calibrated component points.
+    use_points = observed if observed.sum() >= 8 else np.ones_like(observed, dtype=bool)
+    if use_points.sum() < 20:
         return None, f"grasp_sensor_sparse measured={observed.sum()}"
     pixels = np.column_stack((xx, yy)).astype(np.float32)
     _, _, axes = np.linalg.svd(pixels - pixels.mean(axis=0), full_matrices=False)
@@ -55,7 +58,7 @@ def _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix):
     candidates = []
     widths = []
     for center in np.linspace(*np.percentile(along, [15, 85]), 9):
-        strip = (np.abs(along - center) <= max(3, span / 18)) & observed
+        strip = (np.abs(along - center) <= max(3, span / 18)) & use_points
         if strip.sum() < 8:
             continue
         indices = np.flatnonzero(strip)

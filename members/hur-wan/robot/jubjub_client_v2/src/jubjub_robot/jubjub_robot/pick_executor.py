@@ -15,7 +15,7 @@ from tf2_ros import TransformException
 
 from .navigator import await_ros_future
 from .robot_types import MapTrack
-from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES
+from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES, compute_grasp_heights
 from std_msgs.msg import Bool
 
 
@@ -40,6 +40,26 @@ class PickExecutor:
     def _base_pose(self):
         return getattr(self.node, "odom_position", None) or self.node.position
 
+    async def _wait_pausable_motion_ready(self, timeout: float = 20.0) -> bool:
+        """Wait briefly if motion is blocked only by a transient LiDAR recovery."""
+        if self.node.motion_ready():
+            return True
+        deadline = time.monotonic() + timeout
+        logged = False
+        while time.monotonic() < deadline:
+            if self.node.manager.stop_requested or getattr(self.node.manager, "shutdown_requested", False):
+                return False
+            reason = self.node.motion_block_reason()
+            if reason is None:
+                return True
+            if reason not in ("lidar_unhealthy", "lidar_heartbeat_missing"):
+                return False
+            if not logged:
+                logger.warning("prepare_view waiting for motion_ready: %s", reason)
+                logged = True
+            await asyncio.sleep(0.2)
+        return self.node.motion_ready()
+
     async def prepare_view(self, observing: bool) -> bool:
         """Move only the arm while the base is stopped; retain the gripper state."""
         if getattr(self, '_observe_timer', None) is not None:
@@ -47,7 +67,7 @@ class PickExecutor:
             self._observe_pub.publish(Bool(data=False))
             self.node.destroy_publisher(self._observe_pub)
             self._observe_timer = None
-        if (self.node.manager.stop_requested or not self.node.motion_ready()
+        if (self.node.manager.stop_requested or not await self._wait_pausable_motion_ready()
                 or not await self.node.wait_stopped()
                 or not await self.verify_servos()):
             return False
@@ -66,7 +86,7 @@ class PickExecutor:
                 if self.node.manager.stop_requested or time.monotonic() >= deadline:
                     return False
                 await asyncio.sleep(.05)
-            if self.node.manager.stop_requested or not self.node.motion_ready():
+            if self.node.manager.stop_requested or not await self._wait_pausable_motion_ready():
                 return False
             changed = any(abs(self.last_servo_positions[i]-v) > 12 for i,v in zip(ids,goals))
             if changed:
@@ -311,13 +331,14 @@ class PickExecutor:
             if not all(math.isfinite(v) for v in offset):
                 return False, "fk_unavailable"
 
-            # 3 cm는 base_footprint 기준 기본 집기 높이 (기존 1 cm에서 컵 벽면을 눌러 튕겨내는 문제 완화).
-            hover = (p.x, p.y, 0.085)
-            grasp = (p.x, p.y, 0.03)
+            # 물체 표면 높이(p.z)에서 1.5 cm 아래 몸통을 목표로 하되 [2.5 cm, 6.5 cm]로 안전 제한한다.
+            hover_z, grasp_z = compute_grasp_heights(p.z)
+            hover = (p.x, p.y, hover_z)
+            grasp = (p.x, p.y, grasp_z)
             start_goals = tuple(previous)
             plan = []
-            logger.info("track=%s pick_plan target_base=%s tip_start=%s fk_offset=%s servo_pulses=%s",
-                        track["track_id"], (p.x, p.y, p.z), start, offset, previous)
+            logger.info("track=%s pick_plan target_base=%s hover_z=%.3f grasp_z=%.3f tip_start=%s fk_offset=%s servo_pulses=%s",
+                        track["track_id"], (p.x, p.y, p.z), hover_z, grasp_z, start, offset, previous)
             for step, xyz in enumerate((hover, grasp), 1):
                 request = SetRobotPose.Request(position=[v - d for v, d in zip(xyz, offset)], pitch=75.0,
                                                pitch_range=[-180.0, 180.0], resolution=1.0)

@@ -370,9 +370,10 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         fp = params["FollowPath"]
         self.assertEqual(fp["angular_dist_threshold"], 0.8)
         self.assertEqual(fp["forward_sampling_distance"], 0.3)
-        self.assertEqual(fp["footprint_model"]["radius"], 0.16)
-        self.assertEqual(fp["min_obstacle_dist"], 0.10)
-        self.assertAlmostEqual(fp["footprint_model"]["radius"] + fp["min_obstacle_dist"], 0.26)
+        self.assertEqual(fp["max_global_plan_lookahead_dist"], 1.05)
+        self.assertEqual(fp["footprint_model"]["radius"], 0.15)
+        self.assertEqual(fp["min_obstacle_dist"], 0.05)
+        self.assertAlmostEqual(fp["footprint_model"]["radius"] + fp["min_obstacle_dist"], 0.20)
         self.assertNotIn("max_vel_y", fp)
 
         detector_text = (pkg / "jubjub_robot" / "trash_detector.py").read_text(encoding="utf-8")
