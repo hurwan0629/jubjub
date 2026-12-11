@@ -51,7 +51,7 @@ class RobotState(Base):
     __tablename__ = "robot_states"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('idle','working','returning','emptying','offline','error')", name="robot_state_status"
+            "status IN ('idle','working','returning','paused','emptying','offline','error')", name="robot_state_status"
         ),
     )
 

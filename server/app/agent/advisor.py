@@ -1,9 +1,8 @@
 """운영 개선 제안 에이전트예요.
 
-- collect_basics: 코드가 실행마다 처음 한 번 넘기는 기본 자료 (넓고 얕게)
+- collect_basics: 코드가 실행마다 처음 한 번 넘기는 기본 자료 (넓고 얕게). 지난 제안과 관리자의 결정도 들어 있어요
 - 조회 도구 (get_point_detail, get_detection_stats): LLM이 필요할 때 불러서 더 자세히 봐요 (좁고 깊게)
 - 검증 도구 (estimate_patrol, check_schedule_conflicts): 제안을 내기 전에 정말 되는지 확인해요
-- 기억 도구 (get_past_proposals): 지난 제안과 관리자의 결정(적용·무시)을 봐요
 - 쓰기 도구 (create_proposal): 서버 검사를 통과한 제안만 대기(pending) 상태로 저장해요
 - LLM 연결 (TOOLS, _call_tool): 도구 설명서와, 도구 요청을 실행하고 판단 로그에 남기는 공통 래퍼
 - 실행 (run_advisor): 기본 자료를 넘기고 LLM과 도구 요청·결과를 주고받다가 finish로 마쳐요
@@ -22,7 +21,7 @@ from statistics import median
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.agent import llm, logbook
+from app.agent import llm, logbook, tracing
 from app.agent.stats import HOURS, KST, MATERIALS, NEAR_POINT_METERS, PATROL_RESULTS, day_range_kst, utc
 from app.core.config import get_settings
 from app.models import (
@@ -55,9 +54,10 @@ CHANGE_KEYS = {"check_point": {"point_id"}, "reorder_points": {"order"}, "add_sc
 TEXT_LIMITS = {"title": 60, "summary": 200, "reason": 500}
 MAX_EVIDENCE = 5
 FINISH_LIMIT = 200  # 실행 요약 (판단 로그 목록 제목)
+BASICS_DAYS = 7  # 기본 자료 기간이에요. 순서 바꾸기 검사도 같은 기간의 탐지로 봐요
 
 
-def collect_basics(db: Session, robot: Robot, days: int = 7, today: date | None = None) -> dict:
+def collect_basics(db: Session, robot: Robot, days: int = BASICS_DAYS, today: date | None = None) -> dict:
     """로봇 하나의 최근 days일 기록을 숫자로 모아요.
 
     기간은 오늘 0시(한국 시간)부터 days일 전까지예요. 오늘은 빼서, 같은 날 몇 번 돌려도 같은 자료가 나와요.
@@ -88,6 +88,8 @@ def collect_basics(db: Session, robot: Robot, days: int = 7, today: date | None 
         "hourly": _hourly(detections),
         "patrol_results": _patrol_results(patrols),
         "errors": [{"code": code, "count": count} for code, count in Counter(e.code for e in errors).most_common()],
+        # 지난 제안은 실행마다 꼭 봐서 처음부터 넣어요 (도구로 따로 부르면 LLM 왕복이 한 번 늘어요)
+        "past_proposals": get_past_proposals(db, robot, today=today)["proposals"],
     }
 
 
@@ -500,7 +502,7 @@ def _change_error(db: Session, robot: Robot, kind: str, change: dict, today: dat
         _, route_points = _active_route(db, robot)
         if order == [rp.point_id for rp in route_points]:
             return {"error": "지금 순서와 같아요. 바꿀 순서를 넣어요"}
-        return None
+        return _reorder_gain_error(db, robot, order, route_points, today)
 
     result = check_schedule_conflicts(db, robot, change["run_at"], change["repeat"], today=today)
     if "error" in result:
@@ -508,6 +510,32 @@ def _change_error(db: Session, robot: Robot, kind: str, change: dict, today: dat
     if not result["ok"]:
         return {"error": "기존 시간표와 겹쳐요", "conflicts": result["conflicts"]}
     return None
+
+
+def _reorder_gain_error(
+    db: Session, robot: Robot, order: list[int], route_points: list[RoutePoint], today: date | None
+) -> dict | None:
+    """탐지가 많은 지점일수록 더 일찍 가게 되는 순서만 받아요.
+
+    지점마다 (탐지 수 × 방문 순서)를 더한 값이 지금보다 작아야 해요. 탐지 수로 가중한 평균 방문 순서가 앞당겨진다는 뜻이에요.
+    거리가 같은 순서(반대로 돌기 등)라도 이 값이 같거나 커지면 바꿀 이유가 없어요. 탐지 1위가 여럿이어도 한 번에 따져요.
+    """
+    _, start, end = _period(BASICS_DAYS, today)
+    point_ids = [rp.point_id for rp in route_points]
+    stats = _point_stats(db, point_ids, _patrols(db, robot, start, end), _detections(db, robot, start, end))
+    counts = {s["point_id"]: s["detections"] for s in stats}
+    total = sum(counts.values())
+    if total == 0:
+        return {"error": f"최근 {BASICS_DAYS}일 탐지가 없어서 순서를 바꿀 근거가 없어요"}
+    now = sum(counts[pid] * (i + 1) for i, pid in enumerate(point_ids))
+    new = sum(counts[pid] * (i + 1) for i, pid in enumerate(order))
+    if new < now:
+        return None
+    return {
+        "error": "탐지가 많은 지점에 더 일찍 가는 순서가 아니에요 "
+        f"(탐지 수로 가중한 평균 방문 순서: 지금 {now / total:.1f}번째, 바꾼 순서 {new / total:.1f}번째). "
+        "탐지가 많은 지점을 앞으로 옮긴 순서만 제안해요"
+    }
 
 
 def _has_pending_same(db: Session, robot: Robot, kind: str, change: dict) -> bool:
@@ -577,12 +605,6 @@ TOOLS = [
         ["run_at", "repeat"],
     ),
     _tool(
-        "get_past_proposals",
-        "이 로봇에 낸 지난 제안과 관리자의 결정(pending 대기, applied 적용, dismissed 무시와 사유)을 봐요.",
-        {"days": {**DAYS, "description": "오늘부터 거슬러 볼 날 수 (기본 30)"}},
-        [],
-    ),
-    _tool(
         "create_proposal",
         "관리자에게 보낼 제안을 저장해요. 서버가 다시 검사하고, 안 되면 error를 돌려줘요. "
         "change 모양: check_point {point_id}, reorder_points {order: [point_id...]}, "
@@ -612,7 +634,6 @@ TOOLS = [
 STEP_TYPES = {
     "get_point_detail": "query",
     "get_detection_stats": "query",
-    "get_past_proposals": "query",
     "estimate_patrol": "validate",
     "check_schedule_conflicts": "validate",
     "create_proposal": "propose",
@@ -621,7 +642,6 @@ STEP_TYPES = {
 TOOL_LABELS = {
     "get_point_detail": "지점 기록 보기",
     "get_detection_stats": "탐지 묶어 보기",
-    "get_past_proposals": "지난 제안 보기",
     "estimate_patrol": "순찰 시간 어림",
     "check_schedule_conflicts": "시간표 겹침 확인",
     "create_proposal": "제안 저장",
@@ -646,7 +666,9 @@ def _call_tool(db: Session, robot: Robot, run: AgentRun, name: str, arguments: s
     elif name not in STEP_TYPES:
         result = {"error": f"없는 도구예요. 쓸 수 있는 도구: {', '.join(STEP_TYPES)}"}
     else:
-        result = _run_tool(db, robot, run, name, args, today)
+        with tracing.tool_span(name, args) as span:
+            result = _run_tool(db, robot, run, name, args, today)
+            span.update(output=result)
 
     why = args.pop("why", None)
     logbook.add_step(
@@ -668,8 +690,6 @@ def _run_tool(db: Session, robot: Robot, run: AgentRun, name: str, args: dict, t
         return get_point_detail(db, robot, args.get("point_id"), _days_arg(args, 7), today=today)
     if name == "get_detection_stats":
         return get_detection_stats(db, robot, _days_arg(args, 7), args.get("group_by"), today=today)
-    if name == "get_past_proposals":
-        return get_past_proposals(db, robot, _days_arg(args, 30), today=today)
     if name == "estimate_patrol":
         return estimate_patrol(db, robot, args.get("point_ids"))
     if name == "check_schedule_conflicts":
@@ -698,8 +718,6 @@ def _step_title(name: str, args: dict, result: dict) -> str:
         return f"{result['name']} 지점의 최근 {result['days']}일 기록을 봤어요"
     if name == "get_detection_stats":
         return f"최근 {result['days']}일 탐지를 {GROUP_LABELS[result['group_by']]}별로 봤어요"
-    if name == "get_past_proposals":
-        return f"최근 {result['days']}일 제안 {len(result['proposals'])}개를 봤어요"
     if name == "estimate_patrol":
         return f"바꾼 순서는 {result['minutes']}분, 지금 순서는 {result['current']['minutes']}분 걸려요"
     if name == "check_schedule_conflicts":
@@ -730,6 +748,8 @@ ADVISOR_INSTRUCTIONS = """\
 - patrol_results: 순찰 결과별 수 (completed 끝까지 돎, stopped 관리자 중지, aborted 로봇 중단,
   missed 시작 못 함, running 진행 중)와 끝까지 돈 순찰이 걸린 시간 중앙값(median_minutes)
 - errors: 로봇 오류 코드별 수 (path_blocked 길 막힘, low_battery 배터리 부족 등)
+- past_proposals: 최근 30일 이 로봇에 낸 제안과 관리자의 결정 (최신순. pending 대기, applied 적용,
+  dismissed 무시와 사유 dismiss_reason, days_ago 며칠 전)
 
 할 수 있는 제안 (create_proposal의 kind):
 - check_point: 경로는 그대로 두고 지점 현장 확인을 부탁해요. 같은 지점을 자주 건너뛰거나 오류가 몰릴 때.
@@ -737,6 +757,9 @@ ADVISOR_INSTRUCTIONS = """\
   탐지가 많은 지점에 더 일찍 가는 순서를 estimate_patrol로 여러 개 비교해요.
   지금 경로를 반대 방향으로 도는 순서도 꼭 비교해요 (거리가 같을 때가 많아요).
   그중 extra_percent가 10 이하인 순서가 있으면 가장 짧은 것을 제안해요. 모두 10을 넘으면 제안하지 않아요.
+  바꾼 순서에서 탐지가 많은 지점들에 지금보다 일찍 가야 해요 (탐지 수로 가중한 평균 방문 순서가 앞당겨져야 해요).
+  모든 지점을 탐지 순으로 줄 세울 필요는 없어요. 반대로 돌기도 탐지 많은 지점이 앞당겨지면 돼요.
+  거리가 같아도 탐지 많은 지점이 늦어지면 바꿀 이유가 없어요. 아니면 create_proposal이 error를 돌려줘요.
   지금 순서의 거리·시간은 결과의 current에 늘 있으니 지금 순서는 따로 확인하지 않아요.
 - add_schedule: 순찰 시간표를 더해요. 기존 순찰이 없는 시간대에 탐지가 몰릴 때.
   먼저 check_schedule_conflicts로 겹치지 않는지 확인해요.
@@ -744,7 +767,7 @@ ADVISOR_INSTRUCTIONS = """\
 일하는 순서:
 1. 기본 자료를 보고 눈에 띄는 점을 찾아요.
 2. 이유가 더 필요하면 조회 도구(get_point_detail, get_detection_stats)를 불러요. 필요한 것만 불러요.
-3. get_past_proposals로 지난 제안을 봐요. 대기 중(pending)인 것과 같은 제안은 내지 않아요.
+3. past_proposals로 지난 제안을 봐요. 대기 중(pending)인 것과 같은 제안은 내지 않아요.
    무시된(dismissed) 제안은 무시 사유가 해결됐다는 근거가 기록에 있을 때만 다시 내요.
 4. 제안 전에 검증 도구로 확인하고, 안 되면 고쳐서 다시 확인해요. 이미 확인한 인자로는 다시 부르지 않아요.
 5. create_proposal로 저장해요. 실행 한 번에 많아야 3개, 중요한 것부터예요. error가 오면 읽고 고쳐요.
@@ -773,25 +796,26 @@ def run_advisor(
     """
     if run is None:
         run = logbook.start_run(db, kind="advisor", trigger=trigger, park_id=robot.park_id, robot_id=robot.id)
-    try:
-        basics = collect_basics(db, robot, today=today)
-        logbook.add_step(
-            db,
-            run,
-            step_type="collect",
-            title=f"최근 {basics['period_days']}일 기록을 모았어요",
-            input={"days": basics["period_days"]},
-            output=_basics_summary(basics),
-        )
-        ended, summary = _agent_loop(db, robot, run, basics, today)
-    except Exception:
-        logbook.fail_run(db, run, "운영 개선 제안을 만들다 실패했어요")
-        raise
+    with tracing.trace_run(db, run):
+        try:
+            basics = collect_basics(db, robot, today=today)
+            logbook.add_step(
+                db,
+                run,
+                step_type="collect",
+                title=f"최근 {basics['period_days']}일 기록을 모았어요",
+                input={"days": basics["period_days"]},
+                output=_basics_summary(basics),
+            )
+            ended, summary = _agent_loop(db, robot, run, basics, today)
+        except Exception:
+            logbook.fail_run(db, run, "운영 개선 제안을 만들다 실패했어요")
+            raise
 
-    if ended:
-        logbook.finish_run(db, run, summary)
-    else:
-        logbook.fail_run(db, run, summary)
+        if ended:
+            logbook.finish_run(db, run, summary)
+        else:
+            logbook.fail_run(db, run, summary)
     return run
 
 
@@ -826,9 +850,7 @@ def _agent_loop(db: Session, robot: Robot, run: AgentRun, basics: dict, today: d
                 if call.name != "finish":
                     tool_calls += 1
                 result = _call_tool(db, robot, run, call.name, call.arguments, today)
-                if call.name == "create_proposal":
-                    answered.clear()  # 제안이 저장되면 지난 제안 조회 결과가 달라져요
-                elif key is not None:
+                if key is not None:  # 조회·검증 결과만 기억해요 (제안 저장은 매번 서버가 다시 검사해요)
                     answered[key] = result
             items.append(
                 {
@@ -870,6 +892,7 @@ def _basics_summary(basics: dict) -> dict:
         "errors": sum(e["count"] for e in basics["errors"]),
         "points": len(basics["point_stats"]),
         "schedules": len(basics["schedules"]),
+        "past_proposals": len(basics["past_proposals"]),
     }
 
 

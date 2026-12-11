@@ -10,7 +10,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import type { HomeRobotStatus, RobotState } from '@/api/types';
 import { AlertCard, Button, Card, Icon, ROBOT_STATE, SectionHeader, StatRow, Text } from '@/components';
 import { useProfile } from '@/hooks/useAccount';
-import { useDecisions } from '@/hooks/useDecisions';
 import { useNotifications } from '@/hooks/useNotifications';
 import { useManagedPark } from '@/hooks/useParkChange';
 import { usePullRefresh } from '@/hooks/usePullRefresh';
@@ -26,6 +25,7 @@ import { SLOT_LABEL, SLOT_WARN_PERCENT } from '@/utils/labels';
 
 import { NoRobotCard } from './home/NoRobotCard';
 import { PatrolControl } from './home/PatrolControl';
+import { ProposalSection } from './home/ProposalSection';
 
 /** 로봇 상태 카드를 빨간색으로 보여 주는 상태 (시안: 로봇 오류 · 연결 끊김) */
 const ALARM_STATES = new Set<RobotState>(['error', 'disconnected']);
@@ -33,7 +33,7 @@ const ALARM_STATES = new Set<RobotState>(['error', 'disconnected']);
 /** 파란 · 빨간 카드 위 상태 배지 색 (시안: 정상 진한 파랑 · 대기 흰색 · 복귀 중 노랑 · 오류 흰색) */
 function badgeTone(state: RobotState): { bg: ColorName; fg: ColorName } {
   if (ALARM_STATES.has(state)) return { bg: 'card', fg: 'error' };
-  if (state === 'returning') return { bg: 'robotIcon', fg: 'robotIconText' };
+  if (state === 'returning' || state === 'paused') return { bg: 'robotIcon', fg: 'robotIconText' };
   if (state === 'idle') return { bg: 'card', fg: 'brandText' };
   return { bg: 'brandBadge', fg: 'card' };
 }
@@ -197,7 +197,7 @@ type HomeContentProps = {
   refreshToken: number;
 };
 
-/** 경로를 정한 뒤의 홈: 알림 → 로봇 선택 → 로봇 상태 → (남은 로봇 경로 설정) → 오늘 요약 → 칸별 적재율 → 에이전트가 방금 한 일 */
+/** 경로를 정한 뒤의 홈: 알림 → 로봇 선택 → 로봇 상태 → (남은 로봇 경로 설정) → 오늘 요약 → 칸별 적재율 → 이번 주 제안 */
 function HomeContent({
   navigation,
   robots,
@@ -212,15 +212,13 @@ function HomeContent({
   const robot = robots?.find((item) => item.id === selectedRobotId) ?? robots?.[0];
   const { data: today, reload: reloadToday } = useTodaySummary();
   const { data: notifications, reload: reloadNotifications } = useNotifications();
-  const { data: decisions, error: decisionError, reload: reloadDecisions } = useDecisions({ limit: 3 });
 
-  // 홈을 당겨서 새로고침하면 요약 · 알림 · 기록도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요)
+  // 홈을 당겨서 새로고침하면 요약 · 알림도 다시 불러와요 (처음 그릴 때는 이미 불러오는 중이라 건너뛰어요). 제안은 ProposalSection이 불러요
   useEffect(() => {
     if (refreshToken === 0) return;
     reloadToday();
     reloadNotifications();
-    reloadDecisions();
-  }, [refreshToken, reloadToday, reloadNotifications, reloadDecisions]);
+  }, [refreshToken, reloadToday, reloadNotifications]);
 
   const unread = notifications?.filter((n) => n.status === 'new') ?? [];
   const latest = unread.find((n) => !n.pinned) ?? unread[0];
@@ -353,7 +351,8 @@ function HomeContent({
               </Text>
             </Pressable>
           ) : null}
-          {/* 순찰 제어: 순찰 중 → 멈추기, 대기 → 지금 순찰 시작, 돌아가는 중 → 그 자리에서 멈추기 */}
+          {/* 순찰 제어: 순찰 중 → 멈추기, 대기 → 지금 순찰 시작, 돌아가는 중 → 그 자리에서 멈추기,
+              멈춤 → 다시 시작 · 분리수거장으로 · 위치 초기화, 오류 → 위치 초기화 */}
           <PatrolControl key={robot.id} robot={robot} onChanged={reloadRobots} />
         </Pressable>
       ) : null}
@@ -417,57 +416,16 @@ function HomeContent({
         </View>
       ) : null}
 
-      {/* 에이전트가 방금 한 일 */}
-      <View style={s.section}>
-        <SectionHeader
-          title="에이전트가 방금 한 일"
-          action="더보기"
-          onPress={() => navigation.navigate('DecisionLog')}
+      {/* 이번 주 제안 (에이전트가 방금 한 일 자리) */}
+      {robot ? (
+        <ProposalSection
+          robotId={robot.id}
+          robotName={robot.name}
+          refreshToken={refreshToken}
+          onOpenEvidence={(p) => navigation.navigate('ProposalEvidence', { robotId: robot.id, proposalId: p.id })}
+          onOpenPast={() => navigation.navigate('PastProposals', { robotId: robot.id })}
         />
-        {decisionError ? (
-          <>
-            <Text variant="13-regular" color="error">
-              {decisionError.message}
-            </Text>
-            <Button label="다시 불러오기" onPress={reloadDecisions} />
-          </>
-        ) : !decisions ? (
-          <Text variant="13-regular" color="textSub">
-            판단 기록을 불러오고 있어요…
-          </Text>
-        ) : decisions.length === 0 ? (
-          <Text variant="13-regular" color="textSub">
-            아직 기록된 판단이 없어요
-          </Text>
-        ) : (
-          <>
-            <Text variant="12-regular" color="textSub">
-              최근 판단 {decisions.length}개
-            </Text>
-            {decisions.map((d) => (
-              <Pressable
-                key={d.id}
-                accessibilityRole="button"
-                accessibilityLabel={d.title}
-                onPress={() => navigation.navigate('DecisionDetail', { id: d.id })}
-              >
-                <Card style={s.logCard}>
-                  <Icon source={icons.timeline} width={12} height={94} />
-                  <View style={s.logBody}>
-                    <Text variant="11-semibold" color="brandText">
-                      {d.time}
-                    </Text>
-                    <Text variant="15-bold">{d.title}</Text>
-                    <Text variant="13-regular" color="textSub" lineHeight="loose">
-                      {d.details.join('\n')}
-                    </Text>
-                  </View>
-                </Card>
-              </Pressable>
-            ))}
-          </>
-        )}
-      </View>
+      ) : null}
     </>
   );
 }
@@ -563,6 +521,4 @@ const s = StyleSheet.create({
   loadCount: { width: 67, textAlign: 'right' },
   track: { height: 6, borderRadius: 4, backgroundColor: colors.bgPhoto, overflow: 'hidden' },
   fill: { height: 6, borderRadius: 4 },
-  logCard: { flexDirection: 'row', gap: space[12], minHeight: 142 },
-  logBody: { flex: 1, gap: space[8] },
 });

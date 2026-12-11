@@ -112,7 +112,7 @@ def apply_proposal(db: Session, user: User, proposal_id: int) -> dict:
 
 @transaction(write=True)
 def dismiss_proposal(db: Session, user: User, proposal_id: int, reason: str | None) -> dict:
-    """제안을 무시해요. 사유는 다음 실행에서 에이전트가 get_past_proposals로 봐요."""
+    """제안을 무시해요. 사유는 다음 실행에서 에이전트가 기본 자료(past_proposals)로 봐요."""
     park = patrol._park(db, user)
     proposal = _pending(db, park, proposal_id)
     _decide(proposal, user, "dismissed")

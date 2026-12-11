@@ -12,6 +12,7 @@ import { Text } from './Text';
  */
 export const ROBOT_STATE: Record<RobotState, { title: string; sentence: string; badge: string; tone: Tone }> = {
   returning: { title: '복귀 중', sentence: '돌아가고 있어요', badge: '복귀 중', tone: 'warn' },
+  paused: { title: '멈춤', sentence: '멈춰 있어요', badge: '멈춤', tone: 'warn' },
   patrolling: { title: '순찰 중', sentence: '순찰 중이에요', badge: '정상', tone: 'brand' },
   picking: { title: '줍는 중', sentence: '쓰레기를 줍고 있어요', badge: '정상', tone: 'brand' },
   toStation: { title: '분리수거장 이동 중', sentence: '분리수거장으로 가고 있어요', badge: '이동', tone: 'brand' },

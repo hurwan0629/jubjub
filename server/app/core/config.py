@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     use_simulator: bool = True
     robot_command_timeout_seconds: float = Field(default=5, gt=0, le=60)
     robot_heartbeat_timeout_seconds: float = Field(default=10, ge=5, le=120)
+    # 이 전압(V)보다 낮아지면 배터리 부족 알림 (로봇 코드 MIN_VOLT와 같은 기준)
+    robot_low_battery_voltage: float = Field(default=10.0, gt=0, le=100, allow_inf_nan=False)
     robot_schedule_enabled: bool = False
     patrol_path_min_step_m: float = Field(default=0.5, gt=0, allow_inf_nan=False)
     patrol_path_max_points: int = Field(default=5000, ge=1, le=100000)
@@ -55,6 +57,10 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr = SecretStr("")
     llm_model: str = ""
     llm_timeout_seconds: float = Field(default=20, gt=0, le=60)
+    # Langfuse 추적 (토큰·비용·걸린 시간). 두 키가 다 있을 때만 켜져요
+    langfuse_public_key: str = Field(default="", repr=False)
+    langfuse_secret_key: SecretStr = SecretStr("")
+    langfuse_base_url: str = "https://cloud.langfuse.com"
     # 순찰 시간 예측 기본값 (기록이 없을 때). 로봇 실제 속도가 정해지면 바꿔요 (KAN-105)
     patrol_default_speed_mps: float = Field(default=0.3, gt=0, le=5)
     patrol_default_dwell_seconds: float = Field(default=10, ge=0, le=600)

@@ -29,7 +29,7 @@ from app.agent.advisor import (
     run_advisor,
 )
 from app.core.config import get_settings
-from app.models import AgentProposal, AgentRun, AgentStep, PatrolPoint, Robot, RobotState, Schedule
+from app.models import AgentProposal, AgentRun, AgentStep, PatrolPoint, Robot, RobotState, Route, Schedule
 from app.services.parks import distance_meters
 from tests import patrol_fixtures
 from tests.daily_report_test import (
@@ -87,6 +87,7 @@ def test_basics_without_records(setup_client):
         "median_minutes": None,
     }
     assert basics["errors"] == []
+    assert basics["past_proposals"] == []
 
 
 def test_basics_counts_only_this_robot_in_period(setup_client):
@@ -171,6 +172,22 @@ def test_basics_robot_without_route(setup_client):
 
 
 # ---------- 조회 도구 ----------
+
+
+def test_basics_include_past_proposals(setup_client):
+    """지난 제안은 도구로 따로 보지 않고 기본 자료에 처음부터 들어 있어요 (최근 30일, 최신순)."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    robot = db.get(Robot, 1)
+    add_proposal(db, ctx, kst(9, day=TODAY - timedelta(days=3)), status="dismissed", dismiss_reason="공사 중이에요")
+    add_proposal(db, ctx, kst(9, day=TODAY - timedelta(days=40)))  # 30일보다 오래돼서 빠져요
+
+    basics = collect_basics(db, robot, today=TODAY)
+
+    assert basics["past_proposals"] == get_past_proposals(db, robot, today=TODAY)["proposals"]
+    assert [(p["status"], p["dismiss_reason"], p["days_ago"]) for p in basics["past_proposals"]] == [
+        ("dismissed", "공사 중이에요", 3)
+    ]
 
 
 def add_week(db, ctx: dict) -> None:
@@ -584,10 +601,18 @@ def test_create_proposal_saves_pending(setup_client):
     assert (saved.status, saved.decided_at) == ("pending", None)
 
 
+def busy_bench(db, ctx: dict, n: int = 1) -> None:
+    """벤치(경로 2번째)를 탐지 1위로 만들어요. 순서 바꾸기는 탐지 1위 지점이 앞당겨져야 저장돼요."""
+    task = add_task(db, ctx, kst(10))
+    for i in range(n):
+        add_detection(db, ctx, task, kst(10, 1 + i), BENCH)
+
+
 def test_create_proposal_checks_reorder_and_schedule(setup_client):
     """순서 변경·시간표 추가는 검증 도구와 같은 검사를 서버가 다시 해요."""
     client, db = setup_client
     ctx = setup_park(client, db)
+    busy_bench(db, ctx)
     run = advisor_run(db, ctx)
     grass, bench = ctx["points"]["잔디광장"], ctx["points"]["벤치"]
 
@@ -606,6 +631,56 @@ def test_create_proposal_checks_reorder_and_schedule(setup_client):
     assert (
         propose(db, run, kind="add_schedule", change={"run_at": "14:00", "repeat": "weekends"})["status"] == "pending"
     )
+
+
+def test_create_proposal_reorder_must_bring_busy_points_earlier(setup_client):
+    """탐지 수로 가중한 평균 방문 순서가 앞당겨져야 해요. 거리가 같은 반대로 돌기라도 같거나 늦어지면 막아요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)  # 경로: 잔디광장 → 벤치
+    run = advisor_run(db, ctx)
+    grass, bench = ctx["points"]["잔디광장"], ctx["points"]["벤치"]
+    reverse = {"order": [bench, grass]}
+
+    assert propose(db, run, kind="reorder_points", change=reverse) == {
+        "error": "최근 7일 탐지가 없어서 순서를 바꿀 근거가 없어요"
+    }
+
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 1), GRASS)
+    add_detection(db, ctx, task, kst(10, 2), GRASS)
+    add_detection(db, ctx, task, kst(10, 3, day=TODAY), BENCH)  # 오늘 것은 기간 밖이라 안 세요
+    assert propose(db, run, kind="reorder_points", change=reverse) == {
+        "error": "탐지가 많은 지점에 더 일찍 가는 순서가 아니에요 "
+        "(탐지 수로 가중한 평균 방문 순서: 지금 1.0번째, 바꾼 순서 2.0번째). 탐지가 많은 지점을 앞으로 옮긴 순서만 제안해요"
+    }
+
+    busy_bench(db, ctx, n=2)  # 잔디광장 2 · 벤치 2: 바꿔도 평균이 같아요
+    assert "지금 1.5번째, 바꾼 순서 1.5번째" in propose(db, run, kind="reorder_points", change=reverse)["error"]
+
+    busy_bench(db, ctx)  # 벤치가 3개로 더 많아져요
+    assert propose(db, run, kind="reorder_points", change=reverse)["status"] == "pending"
+
+
+def test_create_proposal_reorder_weighs_tied_busy_points_together(setup_client):
+    """탐지 1위가 둘이면 하나가 앞당겨져도 다른 하나가 그만큼 늦어지면 막아요 (큰 공원 실험에서 나온 반대로 돌기)."""
+    client, db = setup_client
+    ids = setup_square_route(client, db)  # 경로: A → B → C
+    robot = db.get(Robot, 1)
+    route_id = db.scalar(select(Route.id).where(Route.robot_id == 1, Route.is_active.is_(True)))
+    ctx = {"park_id": robot.park_id, "robot_id": 1, "route_id": route_id}
+    task = add_task(db, ctx, kst(10))
+    for minute, corner in enumerate(["A", "A", "C", "C"]):  # A 2 · B 0 · C 2
+        add_detection(db, ctx, task, kst(10, minute), CORNERS[corner])
+    run = advisor_run(db, ctx)
+    a, b, c = ids["A"], ids["B"], ids["C"]
+
+    # 반대로 돌면 C는 앞당겨지지만 A가 같은 만큼 늦어져요
+    assert (
+        "지금 2.0번째, 바꾼 순서 2.0번째"
+        in propose(db, run, kind="reorder_points", change={"order": [c, b, a]})["error"]
+    )
+    # 탐지 없는 B를 맨 뒤로 보내면 A·C가 둘 다 일찍 가요
+    assert propose(db, run, kind="reorder_points", change={"order": [c, a, b]})["status"] == "pending"
 
 
 def test_create_proposal_rejects_bad_fields(setup_client):
@@ -652,7 +727,8 @@ def test_create_proposal_blocks_pending_duplicate_but_not_dismissed(setup_client
     db.commit()
     assert propose(db, advisor_run(db, ctx), change={"point_id": bench})["status"] == "pending"  # 다시 낼 수 있어요
 
-    propose(db, run, kind="reorder_points", change={"order": [bench, grass]})
+    busy_bench(db, ctx)
+    assert propose(db, run, kind="reorder_points", change={"order": [bench, grass]})["status"] == "pending"
     other_order = propose(db, advisor_run(db, ctx), kind="reorder_points", change={"order": [bench, grass]})
     assert other_order["error"] == "같은 대상에 관리자가 아직 답하지 않은 제안이 있어요"  # 경로는 하나라서
 
@@ -727,7 +803,6 @@ def test_call_tool_titles_come_from_results(setup_client):
     grass, bench = ctx["points"]["잔디광장"], ctx["points"]["벤치"]
 
     call(db, run, "get_detection_stats", why="w", group_by="hour")
-    call(db, run, "get_past_proposals", why="w")
     estimate = call(db, run, "estimate_patrol", why="w", point_ids=[bench, grass])
     call(db, run, "check_schedule_conflicts", why="w", run_at="14:00", repeat="weekends")
     call(db, run, "check_schedule_conflicts", why="w", run_at="10:10", repeat="weekdays")
@@ -749,7 +824,6 @@ def test_call_tool_titles_come_from_results(setup_client):
     assert finished == {"finished": True, "summary": "제안 1개를 만들었어요"}
     assert [(s.step_type, s.title) for s in steps_of(db, run)] == [
         ("query", "최근 7일 탐지를 시간대별로 봤어요"),
-        ("query", "최근 30일 제안 0개를 봤어요"),
         ("validate", f"바꾼 순서는 {estimate['minutes']}분, 지금 순서는 {estimate['current']['minutes']}분 걸려요"),
         ("validate", "주말 14:00 순찰은 기존 시간표와 안 겹쳐요"),
         ("validate", "평일 10:10 순찰은 기존 시간표 1개와 겹쳐요"),
@@ -776,10 +850,14 @@ def test_call_tool_turns_bad_requests_into_errors(setup_client):
     assert call(db, run, "get_point_detail", why="w", point_id=9999) == {"error": "이 로봇 경로에 없는 지점이에요"}
     assert call(db, run, "finish", why="w", summary="") == {"error": "summary: 1~200자 글을 넣어요"}
     # days=0은 기본값으로 바꾸지 않고 그대로 넘겨서 error예요 (null만 기본값)
-    assert call(db, run, "get_past_proposals", why="w", days=0) == {"error": "days는 1~30 사이 정수예요"}
+    assert call(db, run, "get_detection_stats", why="w", group_by="point", days=0) == {
+        "error": "days는 1~30 사이 정수예요"
+    }
+    # 지난 제안은 기본 자료에 있어서 도구가 아니에요
+    assert call(db, run, "get_past_proposals", why="w")["error"].startswith("없는 도구예요")
 
     steps = steps_of(db, run)
-    assert [s.seq for s in steps] == [0, 1, 2, 3, 4, 5]
+    assert [s.seq for s in steps] == [0, 1, 2, 3, 4, 5, 6]
     assert steps[0].title == "지점 기록 보기: 도구 인자는 JSON 객체여야 해요"
     assert (steps[2].step_type, steps[2].tool) == ("decide", "delete_route")
     assert steps[2].title.startswith("도구 요청: 없는 도구예요")
@@ -829,7 +907,7 @@ def test_run_advisor_full_flow(setup_client, monkeypatch):
         monkeypatch,
         [
             tool_call("get_point_detail", "c1", why="벤치를 건너뛴 이유를 보려고요", point_id=bench),
-            tool_call("get_past_proposals", "c2", why="지난 제안을 보려고요"),
+            tool_call("get_detection_stats", "c2", why="지점별 탐지를 보려고요", group_by="point"),
         ],
         [
             tool_call(
@@ -856,20 +934,32 @@ def test_run_advisor_full_flow(setup_client, monkeypatch):
     assert [(s.step_type, s.tool) for s in steps_of(db, run)] == [
         ("collect", None),
         ("query", "get_point_detail"),
-        ("query", "get_past_proposals"),
+        ("query", "get_detection_stats"),
         ("propose", "create_proposal"),
         ("decide", "finish"),
     ]
     collect = steps_of(db, run)[0]
     assert collect.title == "최근 7일 기록을 모았어요"
-    assert collect.output == {"patrols": 2, "detections": 4, "skipped": 2, "errors": 0, "points": 2, "schedules": 1}
+    assert collect.output == {
+        "patrols": 2,
+        "detections": 4,
+        "skipped": 2,
+        "errors": 0,
+        "points": 2,
+        "schedules": 1,
+        "past_proposals": 0,
+    }
     [proposal] = db.scalars(select(AgentProposal).where(AgentProposal.run_id == run.id))
     assert (proposal.kind, proposal.change, proposal.status) == ("check_point", {"point_id": bench}, "pending")
 
     # 처음엔 기본 자료만, 다음부터는 도구 요청과 그 결과가 call_id로 짝지어 붙어요
     first = fake.seen[0]
     assert len(first) == 1 and first[0]["role"] == "user"
-    assert json.loads(first[0]["content"]) == collect_basics(db, db.get(Robot, 1), today=TODAY)
+    # 지난 제안은 실행 전 상태(없음)예요. 지금 다시 모으면 이번 실행에서 저장한 제안이 들어 있어요
+    assert json.loads(first[0]["content"]) == {
+        **collect_basics(db, db.get(Robot, 1), today=TODAY),
+        "past_proposals": [],
+    }
     second = fake.seen[1]
     outputs = [item for item in second if isinstance(item, dict) and item.get("type") == "function_call_output"]
     assert [o["call_id"] for o in outputs] == ["c1", "c2"]
@@ -937,8 +1027,14 @@ def test_run_advisor_stops_at_tool_call_limit(setup_client, monkeypatch):
     setup_park(client, db)
     FakeLLM(
         monkeypatch,
-        [tool_call("get_past_proposals", f"c{i}", why="w", days=i + 1) for i in range(MAX_TOOL_CALLS)],
-        [tool_call("get_past_proposals", "over", why="w"), tool_call("finish", "end", why="w", summary="끝")],
+        [
+            tool_call("get_detection_stats", f"c{i}", why="w", group_by="point", days=i + 1)
+            for i in range(MAX_TOOL_CALLS)
+        ],
+        [
+            tool_call("get_detection_stats", "over", why="w", group_by="hour"),
+            tool_call("finish", "end", why="w", summary="끝"),
+        ],
     )
 
     run = run_advisor(db, db.get(Robot, 1), today=TODAY)
@@ -953,13 +1049,16 @@ def test_run_advisor_finish_does_not_count_toward_limit(setup_client, monkeypatc
     setup_park(client, db)
     FakeLLM(
         monkeypatch,
-        [tool_call("get_past_proposals", f"c{i}", why="w", days=i + 1) for i in range(MAX_TOOL_CALLS)],
-        [tool_call("finish", "end", why="w", summary="지난 제안만 봤어요")],
+        [
+            tool_call("get_detection_stats", f"c{i}", why="w", group_by="point", days=i + 1)
+            for i in range(MAX_TOOL_CALLS)
+        ],
+        [tool_call("finish", "end", why="w", summary="탐지만 봤어요")],
     )
 
     run = run_advisor(db, db.get(Robot, 1), today=TODAY)
 
-    assert (run.status, run.summary) == ("done", "지난 제안만 봤어요")
+    assert (run.status, run.summary) == ("done", "탐지만 봤어요")
 
 
 def test_run_advisor_marks_failed_on_unexpected_error(setup_client, monkeypatch):
@@ -1001,44 +1100,6 @@ def test_run_advisor_answers_repeated_calls_without_running_again(setup_client, 
     }
     assert outputs["e2"]["note"] == "같은 인자로 이미 부른 도구라 앞 결과를 그대로 돌려줘요"
     assert {k: v for k, v in outputs["e2"].items() if k != "note"} == outputs["e1"]
-
-
-def test_run_advisor_repeated_past_proposals_refresh_after_new_proposal(setup_client, monkeypatch):
-    """제안을 저장한 뒤 지난 제안을 다시 보면 새로 조회해요 (저장한 제안이 보여야 해요)."""
-    client, db = setup_client
-    ctx = setup_park(client, db)
-    bench = ctx["points"]["벤치"]
-    fake = FakeLLM(
-        monkeypatch,
-        [tool_call("get_past_proposals", "p1", why="w")],
-        [
-            tool_call(
-                "create_proposal",
-                "c1",
-                why="w",
-                kind="check_point",
-                title="벤치를 확인해 주세요",
-                summary="요약",
-                reason="이유",
-                evidence=[{"tool": "get_point_detail"}],
-                change={"point_id": bench},
-            )
-        ],
-        [tool_call("get_past_proposals", "p2", why="w")],
-        [tool_call("finish", "end", why="w", summary="끝")],
-    )
-
-    run = run_advisor(db, db.get(Robot, 1), today=TODAY)
-
-    outputs = {
-        item["call_id"]: json.loads(item["output"])
-        for item in fake.seen[3]
-        if isinstance(item, dict) and item.get("type") == "function_call_output"
-    }
-    assert outputs["p1"]["proposals"] == []
-    assert [p["title"] for p in outputs["p2"]["proposals"]] == ["벤치를 확인해 주세요"]
-    assert "note" not in outputs["p2"]
-    assert [s.tool for s in steps_of(db, run)].count("get_past_proposals") == 2
 
 
 def test_run_advisor_does_not_reuse_create_proposal_results(setup_client, monkeypatch):

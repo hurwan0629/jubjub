@@ -68,8 +68,28 @@ export type RobotErrorRecord = {
 };
 export const getRobotErrors = (id: string, limit = 20, offset = 0) =>
   live<RobotErrorRecord[]>(`${robotPath(id)}/errors?limit=${limit}&offset=${offset}`);
+/** 순찰 한 번에서 지점마다 도착 · 건너뜀 기록 (GET /robots/{id}/tasks/{taskId}/points) */
+export type RobotTaskPoint = {
+  id: string;
+  taskId: string;
+  pointId: string;
+  seq: number; // 순찰 안에서 몇 번째 지점인지 (0부터)
+  result: 'arrived' | 'skipped';
+  reason: string | null; // 건너뛴 이유 (skipped일 때만)
+  occurredAt: string;
+};
+export const getTaskPoints = (id: string, taskId: string) =>
+  live<RobotTaskPoint[]>(`${robotPath(id)}/tasks/${encodeURIComponent(taskId)}/points`);
 export const startPatrol = (id: string) => live<RobotTask>(`${robotPath(id)}/patrol/start`, 'POST');
-export const stopPatrol = (id: string) =>
-  live<{ taskId: string; accepted: boolean; reason?: string | null }>(`${robotPath(id)}/patrol/stop`, 'POST');
+/** 중지·재개·복귀·위치 초기화 응답. 로봇이 거절하면 accepted가 false이고 reason에 로봇이 보낸 이유가 와요. */
+export type RobotCommandResult = { taskId: string | null; accepted: boolean; reason?: string | null };
+/** 그 자리에서 멈춰요 (상태 paused). 이후 재개 · 복귀 · 위치 초기화 중 하나를 골라요. */
+export const stopPatrol = (id: string) => live<RobotCommandResult>(`${robotPath(id)}/patrol/stop`, 'POST');
+/** 멈춘 순찰을 남은 지점부터 이어서 돌아요. */
+export const resumePatrol = (id: string) => live<RobotCommandResult>(`${robotPath(id)}/patrol/resume`, 'POST');
+/** 멈춘 순찰을 끝내고 분리수거장으로 돌아가요. */
+export const returnPatrol = (id: string) => live<RobotCommandResult>(`${robotPath(id)}/patrol/return`, 'POST');
+/** 사람이 분리수거장으로 옮긴 로봇이 그 위치를 다시 잡아요. 멈춘 순찰은 끝나요. */
+export const resetPose = (id: string) => live<RobotCommandResult>(`${robotPath(id)}/pose/reset`, 'POST');
 export const getDetectionPhoto = (id: string) =>
   live<{ url: string; expiresIn: number }>(`/detections/${encodeURIComponent(id)}/photo`);
