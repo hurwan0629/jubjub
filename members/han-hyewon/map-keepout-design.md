@@ -195,17 +195,76 @@ LLM 없이 코드만으로 지도 → 금지구역 후보 → 관리자 적용 �
 - SLAM 저장 후: `map.yaml`을 읽어 `PUT /robot/slam-map`에 `{name, resolution, origin, negate, occupiedThresh, freeThresh, image: base64(map.pgm)}`로 보내요.
 - Nav2 켜기 전: `GET /robot/keepout`의 `yaml`을 `keepout.yaml`로, `pgm`을 base64 풀어서 `keepout.pgm`으로 `~/jubjub-maps/room_04/`에 써요. 실패하면 있던 파일을 그대로 써요. launch 파일은 바꾸지 않아요.
 
-## 10. 자료 위치
+## 10. 2단계 구현 결과 (2026-12-11)
+
+코드가 만든 후보를 LLM이 **숫자로** 보고 고칠 곳을 골라 관리자에게 제안해요. 웹 확인 화면은 아직이에요 (API만 있어요).
+
+### 흐름
+
+1. 로봇이 지도를 올리면 자동 후보(source `auto`)가 저장돼요. LLM이 설정돼 있으면 응답 뒤에 검토가 시작돼요 (판단 로그 kind `keepout`, trigger `map_upload`).
+2. 관리자가 `POST /robots/{robot_id}/keepouts/{keepout_id}/review`로 다시 검토할 수도 있어요 (trigger `manual`, 같은 로봇 검토가 돌고 있으면 409).
+3. 에이전트가 저장하면 새 금지구역(source `agent`, proposed)이 생기고, 검토한 자동 후보는 replaced가 돼요. 관리자가 적용해야 로봇이 받아요.
+4. 검토하는 사이 관리자가 후보를 이미 적용·무시했으면 저장하지 않아요. LLM이 없거나 실패하면 자동 후보가 그대로 남아요.
+
+### 나눈 일
+
+| 누가 | 하는 일 | 파일 |
+|---|---|---|
+| 코드 | 후보 숫자(폭·깊이·점 수·밀도), 1m보다 좁게 마주 보는 틈과 로봇 통과 여부, 틈을 0.45m로 넓히면 잘리는 변·빠지는 점(비율), 순찰 지점·분리수거장이 금지구역 안인지·갈 수 있는지(로봇 반지름 0.16m 띄워 길찾기), 막히는 바닥 넓이 | `services/keepout_review.py` |
+| 코드 | 고치기 적용(통로 넓히기·빼기·합치기)과 고친 내용 문장 (숫자가 틀리지 않게) | 같은 파일 `apply_changes`, `describe` |
+| LLM | 고치기 종류 고르기, 왜 그런지와 관리자가 확인할 점 쓰기 | `agent/keepout_reviewer.py` |
+
+5장 설계의 "나누기"는 1단계 코드 규칙(통로 줄로 나누기)이 맡아서 에이전트 도구에서 뺐어요. 대신 실제로 남은 문제인 "로봇보다 좁은 틈"을 여는 `open_aisle`을 넣었어요.
+
+| 도구 | 하는 일 |
+|---|---|
+| `check_changes` | 고치기 목록을 적용하면 후보·틈·지점·막히는 바닥이 어떻게 되는지 미리 봐요 |
+| `save_keepout` | 고친 금지구역을 제안으로 저장해요 (실행마다 한 번, 설명 300자) |
+| `finish` | 마무리 |
+
+판단 기준(지시문): 로봇이 못 지나가는 틈은 넓혔을 때 빠지는 점이 잘리는 후보의 10% 이하면 열어요 (의자 다리가 통로로 삐져나온 경우). 그보다 많으면 실제 가구라 그대로 둬요. 점 20개 미만·0.7m 미만 후보는 잡음으로 빼요.
+
+### DB·API 변경
+
+- `keepout_zones`: `agent_run_id`, `summary` 칸 추가, source에 `agent` 추가.
+- `agent_runs`: kind에 `keepout`, trigger에 `map_upload` 추가 (Postgres에서만 제약을 바꿔요).
+- 아직 공용 DB에 올리지 않은 `20261211_0021`에 같이 넣었어요.
+- 금지구역 응답에 `summary`, `runId`가 붙고, 지도 올리기 응답에 `reviewRunId`가 붙어요 (LLM이 없으면 null).
+
+### room_04 결과 (실제 LLM, 6번)
+
+`server/scripts/keepout_experiment.py`로 메모리 DB에서 돌렸어요. 순찰 지점 없이 3번, 순찰 지점 3개(가운데 통로, 오른쪽 줄 사이, 앞쪽 빈 바닥)를 두고 3번이에요. 결과는 `map-keepout/agent-results.jsonl`이에요.
+
+| | 코드만 | 코드+에이전트 |
+|---|---|---|
+| 로봇 keepout과 겹침(IoU, 방 안 바닥) | 0.777 | **0.792** (6번 모두) |
+| 로봇이 못 지나가는 틈 | 1개 (1·3번 사이 0.30m) | 0개 (0.45m) |
+| 막히는 바닥 | 29.07m² | 28.47m² |
+
+- 6번 모두 같은 판단이에요: 1·3번 사이 통로를 열어요 (3번 위쪽 0.15m를 줄이고, 점 64개 중 3개(4.7%)가 빠져요). 다른 틈은 로봇이 지나갈 수 있어 그대로 뒀어요.
+- 도구 순서는 모두 `check_changes` → `save_keepout` → `finish`, 도구 오류 0번이에요.
+- 한 번에 LLM 3번, 입력 약 1.1~1.2만·출력 약 400~600토큰, 11~15초예요.
+- 순찰 지점이 있으면 "오른쪽 줄 사이 지점이 통로를 연 뒤 갈 수 있게 됐다"를 설명에 써요.
+- 처음 지시문은 "점 수의 10% 이하"라고만 써서 LLM이 3개를 "3개 중 3개"로 잘못 읽고 열지 않았어요. 코드가 비율(`lost_percent`)을 계산해 주도록 바꾼 뒤 6번 모두 열었어요. 고친 내용의 숫자 문장도 코드가 쓰고, LLM은 이유만 써요.
+
+### 남은 것
+
+- 웹 확인 화면: 지도 미리보기(`preview.png?keepoutId=`) 위에 자동·에이전트 제안을 겹쳐 보여 주고 적용·무시·다시 검토 버튼을 다는 일이에요.
+- 로봇 keepout은 1·3번 사이가 0.55m인데 에이전트는 0.45m로 열어요. 여는 폭(0.45m)은 로봇 지름 0.32m + 여유로 정했어요.
+- 왼쪽 2번째 줄이 벽까지 닿지 않는 차이는 그대로예요 (벽 사이 틈이 1m보다 넓어서 에이전트가 보지 않아요).
+
+## 11. 자료 위치
 
 | 자료 | 위치 |
 |---|---|
 | room_04 지도 원본 | `C:\harwoon\최프\jubjub-maps\room_04\map.pgm`·`map.yaml` (저장소 밖) |
 | 로봇에서 가져온 파일 (2026-12-11) | `C:\harwoon\최프\jubjub-maps\room_04\from_robot_20261211\` (지금 지도·keepout, v2 Nav2 설정, `navigator.py`, `patrol_goal.py`, 예전 `make_keepout.py`) |
 | 시험 스크립트·그림 | `members/han-hyewon/map-keepout/` |
+| 에이전트 실험 결과 | `members/han-hyewon/map-keepout/agent-results.jsonl` (`server/scripts/keepout_experiment.py`) |
 
 구현할 때 테스트용으로 `map.pgm`·`keepout.pgm`을 `server/tests/data/room_04/`에 넣어요 (각 43KB).
 
-## 11. 정할 것
+## 12. 정할 것
 
 - 12-10에 오른쪽 맨 아래 줄을 줄인 이유 (로봇 담당에게 확인): 순찰 지점이나 분리수거장 때문이면 5-f 검사 규칙으로 넣어요.
 - 금지구역을 공원(park)마다 둘지, 지도 버전마다 둘지: 지도 버전마다 두는 걸 기본으로 생각해요.
