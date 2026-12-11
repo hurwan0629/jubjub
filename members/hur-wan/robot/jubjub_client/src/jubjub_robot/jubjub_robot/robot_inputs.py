@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from builtin_interfaces.msg import Time as TimeMsg
 from .patrol_policy import MIN_DRIVE_VOLTAGE
+from .motion_stop import StopMonitor
 from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, TrackMetadata
 
 if TYPE_CHECKING:
@@ -17,7 +18,7 @@ from geometry_msgs.msg import PointStamped
 from hurwan_robot_interfaces.msg import TrashDetectionArray, TrashTrack, TrashTrackArray
 from hurwan_robot_interfaces.srv import RefineDepth
 from message_filters import Subscriber, TimeSynchronizer
-from nav_msgs.msg import OccupancyGrid, Path
+from nav_msgs.msg import OccupancyGrid, Path, Odometry
 
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -51,10 +52,14 @@ class RobotInputs(Node):
         super().__init__("jubjub_robot_inputs")
 
         self.manager = manager
+        self.observation_after_ns = 0
+        self.stop_monitor = StopMonitor()
 
         # Latest observations
         self.position: Pose | None = None
         self.map_grid: OccupancyGrid | None = None
+        self.keepout_mask: OccupancyGrid | None = None
+        self.global_costmap: OccupancyGrid | None = None
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
         self.latest_plan: tuple[int, list[tuple[float, float]]] | None = None
@@ -88,9 +93,13 @@ class RobotInputs(Node):
         )
 
         self.create_subscription(Bool, "/jubjub/lidar_healthy", self.on_lidar_health, 10)
+        self.create_subscription(Odometry, "/odom", self.on_odom, qos_profile_sensor_data)
         self.create_subscription(OccupancyGrid, "/map", self.on_map,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(Path, "/plan", self.on_plan, 1)
+        self.create_subscription(OccupancyGrid, "/keepout_filter_mask", self.on_keepout,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+        self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_global_costmap, 1)
         self.create_subscription(CameraInfo, "/depth_cam/rgb/camera_info", self.on_camera_info, qos_profile_sensor_data)
 
         self.create_subscription(
@@ -143,6 +152,12 @@ class RobotInputs(Node):
     def on_map(self, grid: OccupancyGrid) -> None:
         self.map_grid = grid
 
+    def on_keepout(self, grid: OccupancyGrid) -> None:
+        self.keepout_mask = grid
+
+    def on_global_costmap(self, grid: OccupancyGrid) -> None:
+        self.global_costmap = grid
+
     def on_plan(self, message: Path) -> None:
         patrol_id = self.manager.patrol_id
         if patrol_id is None or message.header.frame_id != "map" or not self.is_fresh(message.header.stamp):
@@ -165,7 +180,8 @@ class RobotInputs(Node):
     # ----------------------------------------
 
     def on_detections(self, message: TrashDetectionArray) -> None:
-        if not self.is_fresh(message.header.stamp):
+        if (message.header.stamp.sec*10**9 + message.header.stamp.nanosec < self.observation_after_ns
+                or not self.is_fresh(message.header.stamp)):
             return
         stamp = self.stamp_data(message.header.stamp)
         candidates: list[ImageCandidate] = [
@@ -264,6 +280,8 @@ class RobotInputs(Node):
             return None
 
     def on_tracks(self, message: TrashTrackArray) -> None:
+        if message.header.stamp.sec*10**9 + message.header.stamp.nanosec < self.observation_after_ns:
+            return
 
         if (
             message.header.frame_id != "odom"
@@ -296,6 +314,8 @@ class RobotInputs(Node):
         tracks: list[MapTrack] = []
 
         for track in message.tracks:
+            if track.last_seen.sec*10**9 + track.last_seen.nanosec < self.observation_after_ns:
+                continue
 
             point = do_transform_point(
                 PointStamped(
@@ -514,3 +534,25 @@ class RobotInputs(Node):
             "observed": track.observed,
             "last_seen": self.stamp_data(track.last_seen),
         }
+
+    def on_odom(self, message: Odometry) -> None:
+        stamp = message.header.stamp.sec*10**9 + message.header.stamp.nanosec
+        age = (self.get_clock().now().nanoseconds-stamp)/1e9
+        if not -.1 <= age <= .3:
+            return
+        p, q, v = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist
+        yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
+        self.stop_monitor.update(stamp, time.monotonic(), p.x, p.y, yaw,
+                                 v.linear.x, v.linear.y, v.angular.z)
+
+
+    async def wait_stopped(self, timeout: float = 3.0) -> bool:
+        started = time.monotonic()
+        while time.monotonic()-started < timeout:
+            if self.stop_monitor.stopped(started, time.monotonic()):
+                self.get_logger().info('base_stop_confirmed stationary_window_s=0.5')
+                return True
+            await asyncio.sleep(.05)
+        self.get_logger().warning('base_stop_unconfirmed: odometry stale or base still moving')
+        return False
+

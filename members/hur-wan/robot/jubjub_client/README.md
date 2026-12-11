@@ -67,9 +67,9 @@ ros2 topic echo /trash_tracks --once
 ros2 topic hz /trash_debug/image
 ```
 
-The debug image is available on ROS; the main client's synchronized WebSocket
-debug sender is not running in this mode. The current server accepts
-`debug_frame` when its robot debug setting is enabled.
+The debug hub and ROS bag can read `/trash_debug/image` with `debug:=true`.
+With the robot client running, add `server_debug:=true` only for a WebSocket
+server that accepts `debug_frame`. Use the ROS topic for debugging with the team integration server.
 
 ## Real client
 

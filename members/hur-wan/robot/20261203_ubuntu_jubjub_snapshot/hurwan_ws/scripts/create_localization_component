@@ -1,0 +1,8 @@
+ros2 run rclcpp_components component_container_isolated --ros-args -r __node:=jubjub_localization_container
+
+ros2 launch ~/ros2_ws/src/navigation/launch/include/localization.launch.py \
+container_name:=jubjub_localization_container \
+map:=$HOME/jubjub-maps/room_03/map.yaml \
+params_file:=$HOME/ros2_ws/src/navigation/config/nav2_params.yaml \
+namespace:=/ \
+use_namespace:=false use_sim_time:=false autostart:=true

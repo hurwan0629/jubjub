@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 from .corridor import STEP, TURN_FIRST, corridor_route, find_corridor
+from .patrol_goal import ARRIVAL_TOLERANCE, patrol_goal
 
 from rclpy.task import Future as RosFuture
 from rclpy.action.client import ClientGoalHandle
@@ -51,6 +52,7 @@ async def await_ros_future(ros_future: RosFuture) -> Any:
 
 class Navigator:
     """Own at most one Nav2 goal, including the acceptance interval."""
+    CANCEL_ACK_SECONDS = 5.0
 
     def __init__(self, node: RobotInputs) -> None:
         self.node = node
@@ -97,8 +99,24 @@ class Navigator:
         self._locate_corridors(pose)
         route = [origin]
         for waypoint in points:
-            route.extend(corridor_route(self.corridors, route[-1], waypoint))
+            destination = self._resolve_patrol_goal(route[-1], waypoint)
+            if destination is None:
+                break
+            if destination != waypoint:
+                route.append(destination)
+            else:
+                route.extend(corridor_route(self.corridors, route[-1], waypoint))
         return route
+
+    def _resolve_patrol_goal(self, start, goal):
+        cost = self.node.global_costmap
+        if cost is not None and not self.node.is_fresh(cost.header.stamp):
+            cost = None
+        try:
+            return patrol_goal(self.node.keepout_mask, cost, start, goal)
+        except ValueError as error:
+            logger.warning("patrol_grid_invalid: %s", error)
+            return None
 
     def home_distance(self, start: tuple[float, float], home: tuple[float, float]) -> float:
         route = [start, *corridor_route(self.corridors, start, home)]
@@ -142,6 +160,23 @@ class Navigator:
                     pose=self._pose(x, y, yaw), behavior_tree=str(self.tree_dir / "pick_to_pose.xml")))
             if self.node.map_grid is not self._corridor_grid:
                 self._locate_corridors(pose)
+            requested = (x, y)
+            destination = self._resolve_patrol_goal((pose["x"], pose["y"]), requested)
+            if destination is None:
+                logger.warning("patrol_goal_unavailable requested=%s", requested)
+                return NavigationResult.FAILED
+            if destination != requested:
+                logger.info("patrol_goal_adjusted requested=%s destination=%s", requested, destination)
+                # Let the global planner choose the route to the substitute, including corners.
+                heading = math.atan2(destination[1] - pose["y"], destination[0] - pose["x"])
+                goal = NavigateThroughPoses.Goal(poses=[self._pose(*destination, heading)])
+                result = await self._send(self.through, goal)
+                if result == NavigationResult.SUCCEEDED:
+                    actual = self.node.position
+                    if actual is None or math.dist((actual["x"], actual["y"]), destination) > ARRIVAL_TOLERANCE:
+                        logger.warning("adjusted_goal_arrival_unconfirmed destination=%s", destination)
+                        return NavigationResult.FAILED
+                return result
             for wx, wy in corridor_route(self.corridors, (pose["x"], pose["y"]), (x, y)):
                 result = await self._patrol_leg(wx, wy)
                 if result != NavigationResult.SUCCEEDED:
@@ -212,11 +247,17 @@ class Navigator:
             handle = self.goal_handle
             if handle is not None and not self._cancel_sent:
                 logger.info("navigation_cancel_requested")
-                response = await asyncio.wait_for(
-                    await_ros_future(handle.cancel_goal_async()), timeout=5.0
-                )
-                if self.goal_handle is handle:
-                    self._cancel_sent = True
+                request = handle.cancel_goal_async()
+                self._cancel_sent = True
+                try:
+                    response = await asyncio.wait_for(
+                        await_ros_future(request), timeout=self.CANCEL_ACK_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    # The request may already be executing. Its terminal result is
+                    # owned by _send; the manager still requires that result and a stop.
+                    logger.warning("navigation_cancel_ack_timeout; waiting for terminal result")
+                    return
                 if not response.goals_canceling:
                     logger.warning("navigation_cancel_not_accepted; waiting for final result")
 

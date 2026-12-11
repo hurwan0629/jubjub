@@ -148,6 +148,14 @@
       overflow-wrap: anywhere
     }
 
+    #slamMap { max-width: 560px; max-height: 480px; object-fit: contain; image-rendering: pixelated; }
+    #slamMap[hidden] { display: none; }
+    #mapYaml { margin-top: 8px; }
+    #depthPair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; margin:12px 0; }
+    #depthPair[hidden] { display:none; }
+    #depthPair canvas { cursor:crosshair; }
+    #depthTracks { white-space:pre-line; }
+
     table {
       border-collapse: collapse;
       width: 100%;
@@ -188,6 +196,11 @@
       color: #ff9c9c
     }
 
+    .debug-tabs {display:flex;gap:6px;border-bottom:1px solid var(--line);margin-bottom:16px;padding-bottom:6px}
+    .debug-tabs a {color:var(--muted);padding:8px 14px;text-decoration:none;border-radius:6px}
+    .debug-tabs a[aria-current="page"] {color:#edf2f8;background:#315e53}
+    #labView iframe {width:100%;height:78vh;min-height:480px;border:1px solid var(--line);border-radius:8px;background:#111821}
+    #labView a {color:var(--accent)}
     @media(max-width:850px) {
       main {
         padding: 12px
@@ -207,6 +220,12 @@
         <h1>Jubjub Robot Debug</h1><small>개발 전용 · 읽기 전용 · 최신 프레임 및 연결 세션</small>
       </div><span id="connection" class="muted">로그인 필요</span>
     </header>
+    <nav class="debug-tabs" aria-label="디버그 화면"><a id="monitorTab" href="#monitor" aria-current="page">모니터링</a><a id="labTab" href="#pick-lab">집기 실험 · 작업 상황</a></nav>
+    <section id="labView" hidden>
+      <p><a id="labWindow" target="_blank" rel="noopener">실험 화면 새 창에서 열기 ↗</a> <small>로봇 26 · 실험용 SSH 터널 18766</small></p>
+      <iframe id="labScreen" title="집기 실험 작업 기록과 검출 비교"></iframe>
+    </section>
+    <div id="monitorView">
     <section class="panel">
       <form id="login"><label>관리자 ID<input id="loginId" autocomplete="username" required></label><label>비밀번호<input
             id="password" type="password" autocomplete="current-password" required></label><button>로그인</button></form>
@@ -260,6 +279,38 @@
         </div>
       </section>
       <section class="panel wide">
+        <h2>집기 · RGB와 깊이 비교</h2>
+        <div class="controls">
+          <button type="button" id="depthCapture" disabled>깊이 캡처</button>
+          <button type="button" id="depthCorrect" disabled>이 프레임 깊이 보정</button>
+          <label><span><input type="checkbox" id="depthLive" disabled> 실시간 갱신</span></label>
+          <small>가까움(빨강, 0.15 m) → 멂(파랑, 1 m 이상) · 검정은 깊이 없음</small>
+        </div>
+        <p id="depthInfo" class="muted" role="status">모니터링을 시작한 뒤 깊이를 캡처하세요.</p>
+        <div id="depthPair" hidden>
+          <div>RGB<canvas id="depthRgb" aria-label="캡처한 RGB 영상"></canvas></div>
+          <div>깊이<canvas id="depthImage" aria-label="클릭하여 깊이와 로봇 좌표를 읽는 영상"></canvas></div>
+        </div>
+        <p id="depthTracks"></p><p id="depthPoint" role="status"></p>
+        <p id="depthCorrection" role="status" style="white-space:pre-line"></p>
+      </section>
+      <section class="panel wide">
+        <h2>SLAM 지도 · 로봇 추정 위치</h2>
+        <div class="grid">
+          <div>
+            <canvas id="slamMap" hidden aria-label="SLAM 지도와 로봇의 추정 위치 및 전방 방향"></canvas>
+            <p id="mapInfo" class="muted" role="status">이 로봇이 사용 중인 PGM과 YAML을 함께 선택하세요.</p>
+          </div>
+          <div>
+            <label>로컬 지도 파일<input id="mapFiles" type="file" accept=".pgm,.yaml,.yml" multiple></label>
+            <h3>map 기준 마지막 보고 위치</h3>
+            <p id="mapPose">로봇 위치 수신 대기 중</p>
+            <h3>지도 YAML</h3>
+            <pre id="mapYaml">—</pre>
+          </div>
+        </div>
+      </section>
+      <section class="panel wide">
         <h2>WebSocket 통신 기록 <small>현재 연결의 최근 100건 · payload / credential 제외</small></h2>
         <div class="scroll">
           <table>
@@ -280,10 +331,23 @@
         <pre id="rawState">—</pre>
       </section>
     </div>
+    </div>
   </main>
   <script>
     "use strict";
     const $ = id => document.getElementById(id);
+    function showDebugTab() {
+      const lab = location.hash === "#pick-lab";
+      $("monitorView").hidden = lab; $("labView").hidden = !lab;
+      $(lab ? "labTab" : "monitorTab").setAttribute("aria-current", "page");
+      $(lab ? "monitorTab" : "labTab").removeAttribute("aria-current");
+      const url = "http://"+(location.hostname==="127.0.0.1"?"127.0.0.1":"localhost")+":18766/";
+      $("labWindow").href = url;
+      if (lab && !$("labScreen").hasAttribute("src")) $("labScreen").src = url;
+      if (!lab && $("labScreen").hasAttribute("src")) $("labScreen").removeAttribute("src");
+    }
+    window.addEventListener("hashchange",showDebugTab);
+    showDebugTab();
     const canvas = $("canvas"), ctx = canvas.getContext("2d");
     let token = "", generation = 0, timer, latest = null, lastState = 0;
     const fmt = (v, n = 3) => typeof v === "number" && Number.isFinite(v) ? v.toFixed(n) : "—";
@@ -298,6 +362,8 @@
       $("tracks").replaceChildren(); $("frameInfo").textContent = "프레임 대기 중";
     }
     function resetDisplay() {
+      resetDepth();
+      mapState = null; drawSlam();
       clearFrame(); $("events").replaceChildren();
       for (const id of ["state", "battery", "pose", "yaw", "heartbeat", "count", "rawState"]) $(id).textContent = "—";
       $("connection").textContent = "연결 확인 전"; $("connection").className = "muted";
@@ -363,6 +429,197 @@
       }
       latest = frame;
     }
+    function parsePgm(bytes) {
+      let offset = 0;
+      function word() {
+        while (offset < bytes.length) {
+          if (bytes[offset] === 35) {
+            while (offset < bytes.length && bytes[offset] !== 10) offset++;
+          } else if (bytes[offset] <= 32) offset++;
+          else break;
+        }
+        const start = offset;
+        while (offset < bytes.length && bytes[offset] > 32 && bytes[offset] !== 35) offset++;
+        return new TextDecoder("ascii").decode(bytes.subarray(start, offset));
+      }
+      const format = word(), width = Number(word()), height = Number(word()), max = Number(word());
+      if (format !== "P5" || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ||
+          width <= 0 || height <= 0 || max !== 255 || width * height > 10_000_000 ||
+          bytes[offset] > 32) throw new Error("8비트 P5 형식의 PGM 지도가 필요합니다.");
+      offset += bytes[offset] === 13 && bytes[offset + 1] === 10 ? 2 : 1;
+      if (bytes.length - offset < width * height) throw new Error("PGM 픽셀 데이터가 부족합니다.");
+      const image = new ImageData(width, height);
+      for (let i = 0; i < width * height; i++) {
+        const value = bytes[offset + i], pixel = i * 4;
+        image.data[pixel] = image.data[pixel + 1] = image.data[pixel + 2] = value;
+        image.data[pixel + 3] = 255;
+      }
+      return {width, height, image};
+    }
+
+    function mapPixel(x, y, map) {
+      const [ox, oy, angle] = map.origin;
+      const dx = x - ox, dy = y - oy;
+      return [(dx * Math.cos(angle) + dy * Math.sin(angle)) / map.resolution,
+        map.height - (-dx * Math.sin(angle) + dy * Math.cos(angle)) / map.resolution];
+    }
+
+    let slamMap = null, mapState = null, mapSelection = 0;
+    function drawSlam() {
+      const view = $("slamMap"), ctx = view.getContext("2d");
+      const state = mapState;
+      if (slamMap) ctx.putImageData(slamMap.image, 0, 0);
+      if (!state || !Number.isFinite(state.slamX) || !Number.isFinite(state.slamY)) {
+        $("mapPose").textContent = "로봇 위치 수신 대기 중";
+        return;
+      }
+      const {slamX, slamY, slamYaw} = state;
+      const angleKnown = Number.isFinite(slamYaw);
+      $("mapPose").textContent = `x ${fmt(slamX, 2)} m · y ${fmt(slamY, 2)} m · yaw ${angleKnown ? fmt(slamYaw * 180 / Math.PI, 1) + "°" : "—"}`;
+      if (!slamMap) return;
+      const [x, y] = mapPixel(slamX, slamY, slamMap);
+      if (x < 0 || x >= view.width || y < 0 || y >= view.height) {
+        $("mapPose").textContent += " · 지도 범위 밖";
+        return;
+      }
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(view.width / 250, view.width / 250);
+      ctx.strokeStyle = "#142337"; ctx.fillStyle = "#54d9ff"; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      if (angleKnown) {
+        ctx.rotate(slamMap.origin[2] - slamYaw);
+        ctx.moveTo(8, 0); ctx.lineTo(-4, -4); ctx.lineTo(-2, 0); ctx.lineTo(-4, 4); ctx.closePath();
+      } else ctx.arc(0, 0, 3, 0, 2 * Math.PI);
+      ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+
+    $("mapFiles").addEventListener("change", async event => {
+      const selection = ++mapSelection;
+      slamMap = null; $("slamMap").hidden = true; $("mapYaml").textContent = "—"; drawSlam();
+      try {
+        const files = Array.from(event.target.files);
+        const pgm = files.find(f => /\.pgm$/i.test(f.name)), yaml = files.find(f => /\.ya?ml$/i.test(f.name));
+        if (files.length !== 2 || !pgm || !yaml) throw new Error("PGM과 YAML을 하나씩 함께 선택하세요.");
+        if (pgm.size > 11_000_000 || yaml.size > 65536) throw new Error("지도 파일이 너무 큽니다.");
+        const [bytes, source] = await Promise.all([pgm.arrayBuffer(), yaml.text()]);
+        if (selection !== mapSelection) return;
+        $("mapYaml").textContent = source;
+        const fields = source.replace(/#.*$/gm, "");
+        const imageName = /^\s*image:\s*(.+?)\s*$/m.exec(fields)?.[1].trim().replace(/^['"]|['"]$/g, "").split("/").pop();
+        const resolution = Number(/^\s*resolution:\s*([^\s]+)\s*$/m.exec(fields)?.[1]);
+        const origin = /^\s*origin:\s*\[([^\]]+)\]/m.exec(fields)?.[1].split(",").map(v => v.trim() ? Number(v) : NaN);
+        if (imageName !== pgm.name || !Number.isFinite(resolution) || resolution <= 0 ||
+            origin?.length !== 3 || !origin.every(Number.isFinite)) throw new Error("YAML의 image, resolution, origin을 확인하세요.");
+        slamMap = {...parsePgm(new Uint8Array(bytes)), resolution, origin};
+        const view = $("slamMap");
+        view.width = slamMap.width; view.height = slamMap.height; view.hidden = false;
+        $("mapInfo").textContent = `${pgm.name} · ${view.width}×${view.height} px · ${resolution} m/px`;
+        drawSlam();
+      } catch (err) {
+        if (selection === mapSelection) $("mapInfo").textContent = err.message;
+      }
+    });
+    let depthRobot = "", depthFrame = null, depthTimer, depthRequest = 0;
+    function resetDepth() {
+      depthRequest++; clearTimeout(depthTimer); depthRobot = ""; depthFrame = null;
+      $("depthCorrect").disabled = true; $("depthCorrection").textContent = "";
+      $("depthLive").checked = false; $("depthLive").disabled = $("depthCapture").disabled = true;
+      $("depthPair").hidden = true; $("depthPoint").textContent = $("depthTracks").textContent = "";
+      $("depthInfo").textContent = "모니터링을 시작한 뒤 깊이를 캡처하세요.";
+    }
+    async function depthApi(path, params = {}) {
+      const query = new URLSearchParams({ robot: depthRobot, ...params });
+      const url = "http://" + location.hostname + ":18765/" + path + "?" + query;
+      let response;
+      try { response = await fetch(url, {cache:"no-store", credentials:"omit", signal:AbortSignal.timeout(path === "correct" ? 30000 : 6000)}); }
+      catch { throw new Error("깊이 영상에 연결할 수 없습니다. PC의 로봇 SSH 터널을 확인하세요."); }
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "깊이 조회 실패");
+      return data;
+    }
+    const coords = p => p ? p.map(v => fmt(v)).join(", ") + " m" : "TF 대기 중";
+    function paintDepth(mark) {
+      for (const [i, name] of ["depthRgb", "depthImage"].entries()) {
+        const view = $(name), image = depthFrame.images[i], c = view.getContext("2d");
+        view.width = image.width; view.height = image.height; c.drawImage(image, 0, 0);
+        for (const t of depthFrame.tracks) {
+          const [x,y,x2,y2] = t.box, w = x2-x, h = y2-y;
+          c.strokeStyle = "#60ffaf"; c.lineWidth = 2; c.strokeRect(x,y,w,h);
+          c.setLineDash([4,3]); c.strokeRect(x+w/4,y+h/4,w/2,h/2); c.setLineDash([]);
+          c.fillStyle = "#60ffaf"; c.font = "bold 15px sans-serif"; c.fillText("#"+t.id,x,Math.max(15,y-3));
+        }
+        if (mark) {
+          c.beginPath(); c.arc(mark.x,mark.y,5,0,2*Math.PI); c.strokeStyle="black"; c.lineWidth=4; c.stroke();
+          c.strokeStyle="white"; c.lineWidth=2; c.stroke();
+        }
+      }
+    }
+    async function captureDepth() {
+      clearTimeout(depthTimer);
+      $("depthCorrect").disabled = true; $("depthCorrection").textContent = "";
+      const req = ++depthRequest;
+      try {
+        const d = await depthApi("frame");
+        const images = await Promise.all([d.rgb,d.depth].map(async jpeg => {
+          const img = new Image(); img.src = "data:image/jpeg;base64," + jpeg; await img.decode(); return img;
+        }));
+        if (req !== depthRequest) return;
+        depthFrame = {key:d.key, tracks:d.tracks, images};
+        $("depthCorrect").disabled = false;
+        $("depthPair").hidden = false; paintDepth();
+        $("depthInfo").textContent = "영상 시각 " + localTime(Number(d.key)/1e6) + " · RGB/깊이 시차 " + d.delta + " ms · 점선은 깊이 샘플 영역";
+        $("depthPoint").textContent = "봉지 표면을 클릭하면 화면을 고정하고 해당 픽셀의 좌표를 읽습니다.";
+        $("depthTracks").textContent = d.tracks.map(t => "#" + t.id + " · 깊이 " + fmt(t.depth) + " m · base_footprint XYZ (" + coords(t.xyz) + ")").join("\n") ||
+          (d.matched ? "관측된 track 없음" : "이 RGB 시각의 track 메시지 없음");
+      } catch (e) {
+        if (req !== depthRequest) return;
+        depthFrame = null; $("depthPair").hidden = true; $("depthInfo").textContent = e.message;
+        $("depthPoint").textContent = $("depthTracks").textContent = "";
+      } finally {
+        if (req === depthRequest && $("depthLive").checked) depthTimer = setTimeout(captureDepth,1000);
+      }
+    }
+    $("depthCapture").onclick = captureDepth;
+    const depthMetres = v => Number.isFinite(v) ? v.toFixed(3) + " m" : "없음";
+    $("depthCorrect").onclick = async () => {
+      if (!depthFrame) return;
+      const frame = depthFrame, req = ++depthRequest;
+      clearTimeout(depthTimer); $("depthLive").checked = false; $("depthCorrect").disabled = true;
+      $("depthCorrection").textContent = "현재 프레임의 모델 깊이를 센서 실측에 맞추는 중…";
+      try {
+        const d = await depthApi("correct", {key:frame.key});
+        if (req !== depthRequest || frame !== depthFrame || frame.key !== d.key) return;
+        const rows = d.rows.map((r,i) => (r.id == null ? "탐지 " + (i+1) : "#" + r.id) + " " + r.label +
+          " · 센서 " + depthMetres(r.sensor) + " · 모델 보정 " + depthMetres(r.model) +
+          " · 적용 후보 " + depthMetres(r.candidate) + " · 유효 깊이 " + Math.round(100*r.ratio) + "%");
+        $("depthCorrection").textContent = ["센서 기준점 " + d.stats.anchors + "개 · 기준점 오차 중앙값 " +
+          (1000*d.stats.median_error).toFixed(1) + " mm", ...rows,
+          ...(rows.length ? [] : [d.matched ? "이 프레임에 탐지된 물체가 없습니다." : "같은 시각의 탐지 메시지가 없습니다."]),
+          "영상의 한 점을 누르면 해당 픽셀의 실측과 보정값을 비교합니다."].join("\n");
+      } catch (e) {
+        if (req === depthRequest) $("depthCorrection").textContent = e.message;
+      } finally {
+        if (frame === depthFrame) $("depthCorrect").disabled = false;
+      }
+    };
+    $("depthLive").onchange = () => {
+      if ($("depthLive").checked) captureDepth(); else { clearTimeout(depthTimer); depthRequest++; }
+    };
+    for (const id of ["depthRgb","depthImage"]) $(id).onclick = async event => {
+      if (!depthFrame) return;
+      $("depthLive").checked = false; clearTimeout(depthTimer);
+      const req = ++depthRequest, view = $(id), rect = view.getBoundingClientRect();
+      const x = Math.floor((event.clientX-rect.left)*view.width/rect.width), y = Math.floor((event.clientY-rect.top)*view.height/rect.height);
+      paintDepth({x,y});
+      try {
+        const p = await depthApi("point",{key:depthFrame.key,x,y});
+        if (req === depthRequest) $("depthPoint").textContent = `픽셀 (${x}, ${y}) · 센서 ${depthMetres(p.sensor)}` +
+          (p.model == null ? "" : ` · 모델 보정 ${depthMetres(p.model)} · 적용 후보 ${depthMetres(p.depth)}` +
+           (p.sensor == null ? "" : ` · 차이 ${((p.model-p.sensor)*1000).toFixed(1)} mm`)) +
+          ` · base_footprint XYZ (${coords(p.xyz)})`;
+      } catch (e) { if (req === depthRequest) $("depthPoint").textContent = e.message; }
+    };
     async function poll(gen, id) {
       if (gen !== generation) return;
       try {
@@ -372,6 +629,7 @@
         $("connection").textContent = d.connected ? "WebSocket READY" : "WebSocket OFFLINE / 초기화 중";
         $("connection").className = d.connected ? "ok" : "bad";
         $("heartbeat").textContent = fmt(d.heartbeat_age_seconds, 1);
+        if (!d.connected || !d.last_status_at) { mapState = null; drawSlam(); }
         $("count").textContent = d.frame_count + " / " + d.dropped_frames;
         if (!d.connected || !d.frame_id) clearFrame();
         if (d.frame) await drawFrame(d.frame, gen);
@@ -390,6 +648,8 @@
           $("state").textContent = state.status ?? "—"; $("battery").textContent = fmt(state.batteryVoltage);
           $("pose").textContent = fmt(state.slamX) + " / " + fmt(state.slamY);
           $("yaw").textContent = fmt(state.slamYaw);
+          mapState = d.connected && d.last_status_at ? state : null;
+          drawSlam();
           $("rawState").textContent = JSON.stringify(state, null, 2);
           lastState = Date.now();
         }
@@ -398,6 +658,7 @@
         if (gen !== generation) return;
         $("notice").textContent = err.message;
         $("connection").textContent = "조회 실패"; $("connection").className = "bad";
+        mapState = null; drawSlam();
         if (err.status === 401 || err.status === 403 || err.status === 404) {
           resetDisplay(); $("notice").textContent = err.message + " · 권한 및 ID를 확인하세요."; return;
         }
@@ -407,7 +668,9 @@
     $("start").addEventListener("click", () => {
       const id = $("robot").value.trim();
       if (!/^[1-9][0-9]*$/.test(id)) { $("notice").textContent = "Robot ID를 확인하세요."; return; }
-      clearTimeout(timer); generation++; lastState = 0; resetDisplay(); poll(generation, id);
+      clearTimeout(timer); generation++; lastState = 0; resetDisplay();
+      depthRobot = id; $("depthLive").disabled = $("depthCapture").disabled = false;
+      $("depthInfo").textContent = "깊이를 캡처하거나 실시간 갱신을 켜세요."; poll(generation, id);
     });
   </script>
 </body>

@@ -169,6 +169,9 @@ class ServerAdapter:
     async def send_status(self, data: JsonObject) -> None:
         await self._send_telemetry("status", data)
 
+    async def send_recovery_heartbeat(self) -> None:
+        await self._send_telemetry("recovery_heartbeat", {})
+
     async def send_path(self, kind: str, patrol_id: int, points: list[tuple[float, float]]) -> None:
         if kind not in ("patrol_route", "patrol_trail"):
             raise ValueError(f"Unknown patrol path: {kind}")

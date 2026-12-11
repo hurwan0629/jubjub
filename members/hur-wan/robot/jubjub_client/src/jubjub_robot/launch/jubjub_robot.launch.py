@@ -46,7 +46,8 @@ def create_processes(context):
             "--log-level", LaunchConfiguration("log_level"),
             "--log-file", LaunchConfiguration("log_file"),
         ]
-        if IfCondition(debug).evaluate(context):
+        server_debug = LaunchConfiguration("server_debug")
+        if IfCondition(debug).evaluate(context) and IfCondition(server_debug).evaluate(context):
             cmd.append("--debug")
         processes.append(ExecuteProcess(cmd=cmd, name="jubjub_client", output="screen"))
 
@@ -64,7 +65,9 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument("model_path", description="Absolute path to YOLO weights"),
         DeclareLaunchArgument("debug", default_value="false",
-                              description="Publish debug images; enable server debug only when supported"),
+                              description="Publish ROS debug images"),
+        DeclareLaunchArgument("server_debug", default_value="false",
+                              description="With debug:=true, forward images to a server that accepts debug_frame"),
         DeclareLaunchArgument("start_client", default_value="true",
                               description="Run the real server client; false for perception-only mapping"),
         DeclareLaunchArgument("log_level", default_value="INFO"),

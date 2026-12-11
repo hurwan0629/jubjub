@@ -15,6 +15,8 @@ from tf2_ros import TransformException
 
 from .navigator import await_ros_future
 from .robot_types import MapTrack
+from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES
+from std_msgs.msg import Bool
 
 
 logger = logging.getLogger(__name__)
@@ -34,6 +36,66 @@ class PickExecutor:
         self._last_servo_feedback_at: float | None = None
         self.last_servo_positions: dict[int, int] = {}
         self._verify_lock = asyncio.Lock()
+
+    async def prepare_view(self, observing: bool) -> bool:
+        """Move only the arm while the base is stopped; retain the gripper state."""
+        if getattr(self, '_observe_timer', None) is not None:
+            self.node.destroy_timer(self._observe_timer)
+            self._observe_pub.publish(Bool(data=False))
+            self.node.destroy_publisher(self._observe_pub)
+            self._observe_timer = None
+        if (self.node.manager.stop_requested or not self.node.motion_ready()
+                or not await self.node.wait_stopped()
+                or not await self.verify_servos()):
+            return False
+        anchor = self.node.position.copy()
+        goals = OBSERVE_PULSES if observing else TRAVEL_PULSES
+        ids = self.SERVO_IDS[:-1]
+        pub = self.node.create_publisher(ServosPosition, '/servo_controller', 10)
+        mode = self.node.create_publisher(Bool, '/jubjub/observing', 10)
+        timer = None
+        try:
+            deadline = time.monotonic() + 2
+            while not pub.get_subscription_count():
+                if self.node.manager.stop_requested or time.monotonic() >= deadline:
+                    return False
+                await asyncio.sleep(.05)
+            if self.node.manager.stop_requested or not self.node.motion_ready():
+                return False
+            changed = any(abs(self.last_servo_positions[i]-v) > 12 for i,v in zip(ids,goals))
+            if changed:
+                pub.publish(ServosPosition(duration=1.0, position_unit='pulse', position=[
+                    ServoPosition(id=i, position=float(v)) for i,v in zip(ids,goals)]))
+                await asyncio.sleep(1.3)
+            measured = await self.read_servo_positions(ids)
+            p = self.node.position
+            if (measured is None or p is None or self.node.manager.stop_requested
+                    or any(abs(measured[i]-v)>25 for i,v in zip(ids,goals))
+                    or math.hypot(p['x']-anchor['x'],p['y']-anchor['y'])>.015
+                    or abs(math.remainder(p['yaw']-anchor['yaw'],2*math.pi))>math.radians(3)):
+                return False
+            self.node.observation_after_ns = self.node.get_clock().now().nanoseconds
+            self.node.manager.latest_tracks = []
+            self.node.manager.previous_track_frames.clear()
+            self.node.manager.latest_candidates = []
+            self.node.manager.stable_candidates = []
+            self.node.latest_candidates = []
+            self.node.candidate_frames.clear()
+            # Publish the observation mode for diagnostic recordings.
+            mode.publish(Bool(data=observing))
+            if observing:
+                self._observe_pub = mode
+                self._observe_timer = self.node.create_timer(.5, lambda: mode.publish(
+                    Bool(data=not self.node.manager.stop_requested)))
+                timer = self._observe_timer
+            logger.info('camera_pose mode=%s pulses=%s fresh_after_ns=%s',
+                        'observe' if observing else 'travel', goals, self.node.observation_after_ns)
+            return True
+        finally:
+            self.node.destroy_publisher(pub)
+            if timer is None:
+                self.node.destroy_publisher(mode)
+
 
     def ready(self) -> bool:
         last = self._last_servo_feedback_at
@@ -359,7 +421,7 @@ class PickExecutor:
             side_y = side * 0.1121295
             beside = (max(start[0], 0.10), side_y, start[2])
             front_wheel_x, rear_wheel_x = 0.097513, -0.097513
-            drop_x = rear_wheel_x + (front_wheel_x - rear_wheel_x) / 3
+            drop_x = front_wheel_x + (rear_wheel_x - front_wheel_x) / 3
             drop = (drop_x, side_y, start[2])
             plan = []
             for xyz in (beside, drop):
@@ -401,12 +463,14 @@ class PickExecutor:
                         raise RuntimeError("motion_not_ready")
                 if not pub.get_subscription_count():
                     raise RuntimeError("servo_controller_unavailable")
+                check_base(require_ready=False)
                 pub.publish(ServosPosition(duration=2.5, position_unit="pulse", position=[
                     ServoPosition(id=i, position=float(v)) for i, v in zip(arm_ids, goals)]))
                 await asyncio.sleep(3.0)
                 if returning:
                     await wait_return_ready()
                 measured = await self.read_servo_positions(arm_ids)
+                check_base(require_ready=False)
                 if measured is None or any(abs(measured[i] - v) > 20 for i, v in zip(arm_ids, goals)):
                     raise RuntimeError("arm_position_unconfirmed")
                 logger.info("deposit_arm target=%s measured=%s", xyz, measured)

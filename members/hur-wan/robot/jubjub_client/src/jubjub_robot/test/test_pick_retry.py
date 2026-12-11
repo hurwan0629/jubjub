@@ -2,10 +2,11 @@ import asyncio
 import math
 import time
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock, patch
 
 from jubjub_robot.jubjub_manager import JubjubManager
 from jubjub_robot.robot_types import NavigationResult
+from jubjub_robot.server_adapter import ServerRejected
 
 
 def track(track_id=1, stamp=1):
@@ -37,6 +38,129 @@ class Inputs:
 
 
 class PickRetryTest(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        camera = patch.object(JubjubManager, "_prepare_view", new_callable=AsyncMock)
+        self.view = camera.start()
+        self.addCleanup(camera.stop)
+
+    def test_prefers_in_range_only_for_nearly_equal_detour(self):
+        inputs = Inputs()
+        inputs.jpeg_received_at = inputs.tracks_received_at = time.monotonic()
+        manager = JubjubManager(object(), inputs=inputs, pick_executor=Mock())
+        manager.image_size = (640, 360)
+        for stamp in (1, 2):
+            manager.update_tracks([{**track(19, stamp), "x": .288},
+                                   {**track(20, stamp), "x": .312}])
+        for extra, expected in ((.002, 19), (.011, 20)):
+            with self.subTest(extra=extra):
+                manager._collection_cost = lambda t, *_: .144 + (extra if t["track_id"] == 19 else 0)
+                self.assertEqual(manager._select_target({"seq": 0})["track_id"], expected)
+
+    async def test_nearby_confirmation_waits_for_track_confirmation(self):
+        manager = JubjubManager(object(), inputs=Inputs(), pick_executor=Mock())
+        release = asyncio.Event()
+        started = asyncio.Event()
+
+        async def confirm(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return None
+
+        manager._confirm_track = confirm
+        manager._confirm_nearby_track = AsyncMock(return_value=track())
+        task = asyncio.create_task(manager._confirm_after_approach(track(), 0))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            manager._confirm_nearby_track.assert_not_awaited()
+            release.set()
+            self.assertEqual(await asyncio.wait_for(task, 1), track())
+            manager._confirm_nearby_track.assert_awaited_once()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_corrects_once_only_and_requires_fresh_in_range_observations(self):
+        for distance, advance, moves, picked in ((.357, .1, 2, True), (.357, 0, 2, False),
+                                                 (.357, .02, 2, False), (.311, 0, 1, False)):
+            with self.subTest(distance=distance, advance=advance):
+                self.view.reset_mock()
+                inputs = Inputs()
+                manager = JubjubManager(object(), inputs=inputs, pick_executor=Mock())
+                target = {**track(), "x": distance}
+                manager.latest_tracks = [target]
+                manager.refine_target = AsyncMock(return_value=target)
+                manager.handle_detection = AsyncMock()
+                move_count = 0
+                streams = []
+
+                async def publish(first):
+                    for stamp in (first, first + 1):
+                        await asyncio.sleep(.065)
+                        manager.update_tracks([{**target, "last_seen": {"sec": stamp, "nanosec": 0}}])
+
+                async def move(goal, **kwargs):
+                    nonlocal move_count
+                    move_count += 1
+                    self.assertEqual(kwargs["tracked"]["track_id"], 1)
+                    if move_count == 2:
+                        self.assertAlmostEqual(goal["x"], distance - .25)
+                        inputs.position["x"] += advance
+                    streams.append(asyncio.create_task(publish(move_count * 3)))
+                    return NavigationResult.SUCCEEDED, None
+
+                manager._move_until_target = move
+                await asyncio.wait_for(manager._approach_and_pick(target, {"seq": 0, "x": 1., "y": 0.}), 2)
+                await asyncio.gather(*streams)
+                self.assertEqual(move_count, moves)
+                self.assertEqual(manager.handle_detection.await_count, int(picked))
+                self.assertEqual([c.args[0] for c in self.view.await_args_list],
+                                 [True, False, True, False] if moves == 2 else [True, False])
+                if picked:
+                    self.assertEqual(manager.handle_detection.await_args.args[0]["last_seen"]["sec"], 7)
+
+    async def test_detection_ack_gates_result_after_pick_and_deposit(self):
+        for accepted in (True, False):
+            with self.subTest(accepted=accepted):
+                ack = asyncio.Event()
+                deposited = asyncio.Event()
+
+                async def report(kind, _data):
+                    if kind == "detection":
+                        await ack.wait()
+                        if not accepted:
+                            raise ServerRejected("detection rejected")
+
+                async def deposit(_material):
+                    deposited.set()
+                    return True, None
+
+                adapter = Mock(send_event=AsyncMock(side_effect=report))
+                picker = Mock(pick=AsyncMock(return_value=(True, None)),
+                              deposit=AsyncMock(side_effect=deposit))
+                manager = JubjubManager(adapter, pick_executor=picker, inputs=Inputs())
+                manager.latest_tracks = [track()]
+                manager._pick_visual_status = AsyncMock(return_value="absent")
+                task = asyncio.create_task(manager.handle_detection(track()))
+                try:
+                    await asyncio.wait_for(deposited.wait(), 1)
+                    picker.pick.assert_awaited_once()
+                    self.assertEqual([c.args[0] for c in adapter.send_event.await_args_list],
+                                     ["detection"])
+                    ack.set()
+                    if accepted:
+                        await asyncio.wait_for(task, 1)
+                        detection, result = adapter.send_event.await_args_list
+                        self.assertEqual(result.args[0], "pick_result")
+                        self.assertEqual(result.args[1]["result"], "collected")
+                        self.assertEqual(result.args[1]["detection_id"], detection.args[1]["detection_id"])
+                    else:
+                        with self.assertRaises(ServerRejected):
+                            await asyncio.wait_for(task, 1)
+                        adapter.send_event.assert_awaited_once()
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
     async def test_patrol85_skips_clipped_views_and_can_select_a_fourth_candidate(self):
         inputs = Inputs()
         inputs.jpeg_received_at = inputs.tracks_received_at = time.monotonic()

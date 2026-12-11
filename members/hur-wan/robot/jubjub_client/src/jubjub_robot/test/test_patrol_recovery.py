@@ -14,6 +14,29 @@ from jubjub_robot.server_adapter import ServerAdapter
 
 
 class TestEventRetry(unittest.IsolatedAsyncioTestCase):
+    async def test_recovery_heartbeat_ends_after_fault_report(self):
+        from jubjub_robot.main import recovery_heartbeat_loop
+
+        adapter = Mock(ready=True, send_recovery_heartbeat=AsyncMock())
+        manager = JubjubManager(adapter)
+        manager.request_pause("lidar_unhealthy")
+        counts = []
+
+        async def tick(_):
+            counts.append(adapter.send_recovery_heartbeat.await_count)
+            if len(counts) == 1:
+                manager.pause_deadline = 0.
+            elif len(counts) == 2:
+                manager.state = RobotState.ERROR
+            elif len(counts) == 3:
+                manager._clear_patrol(RobotState.ERROR)
+            else:
+                raise asyncio.CancelledError
+
+        with patch("jubjub_robot.main.asyncio.sleep", tick), self.assertRaises(asyncio.CancelledError):
+            await recovery_heartbeat_loop(adapter, manager)
+        self.assertEqual(counts, [1, 1, 2, 2])
+
     def test_navigation_recovery_waits_before_short_backup(self):
         config = Path(__file__).resolve().parents[1] / "config"
         for filename in ("patrol_to_pose.xml", "pick_to_pose.xml"):
@@ -48,7 +71,7 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((controller[checker]["xy_goal_tolerance"], controller[checker]["yaw_goal_tolerance"]),
                              (xy, yaw))
         follow = controller["FollowPath"]
-        self.assertEqual(follow["min_obstacle_dist"], .10)
+        self.assertEqual(follow["min_obstacle_dist"], .26)
         self.assertEqual(follow["max_vel_y"], nav["velocity_smoother"]["ros__parameters"]["max_velocity"][1])
         for name, layer in [("global_costmap", "obstacle_layer"), ("local_costmap", "voxel_layer")]:
             params = nav[name][name]["ros__parameters"]
@@ -127,6 +150,32 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
 
 
 class TestReturnHome(unittest.IsolatedAsyncioTestCase):
+    async def test_normal_return_resumes_home_after_collection(self):
+        manager = JubjubManager(Mock(send_event=AsyncMock()), navigator=Mock())
+        manager.home = {"x": 1., "y": 2.}
+        target = {"track_id": 38}
+        manager._move_until_target = AsyncMock(side_effect=[
+            (NavigationResult.FAILED, None), (NavigationResult.CANCELED, target),
+            (NavigationResult.SUCCEEDED, None)])
+        manager._approach_and_pick = AsyncMock()
+        await manager.return_home("completed")
+        home = {"seq": -1, "x": 1., "y": 2.}
+        manager._approach_and_pick.assert_awaited_once_with(target, home)
+        for call in manager._move_until_target.await_args_list:
+            self.assertEqual(call.args, (home,))
+            self.assertTrue(call.kwargs["returning"] and call.kwargs["allow_collection"])
+        self.assertEqual(manager.state, RobotState.IDLE)
+
+    async def test_urgent_returns_skip_collection(self):
+        for reason, end in (("low_battery", "aborted"), ("patrol_stop", "stopped"), (None, "aborted")):
+            manager = JubjubManager(Mock(send_event=AsyncMock()), navigator=Mock())
+            manager.home = {"x": 1., "y": 2.}
+            if reason:
+                manager.request_stop(reason)
+            manager._move_until_target = AsyncMock(return_value=(NavigationResult.SUCCEEDED, None))
+            await manager.return_home(end)
+            self.assertFalse(manager._move_until_target.await_args.kwargs["allow_collection"])
+
     async def test_canceled_return_clears_task_only_after_server_ack(self):
         acknowledged = asyncio.Event()
         reporting = asyncio.Event()
