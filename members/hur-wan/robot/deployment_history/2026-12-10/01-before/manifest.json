@@ -1,0 +1,490 @@
+[
+  {
+    "path": "jubjub_client.tar.gz",
+    "sha256": "2413866d92ae272bc7a38ee7ad535bfc39aafd4d86f76513c68292bf40625ca3"
+  },
+  {
+    "path": "README.md",
+    "sha256": "9fcfcff234b65e4d2874892d37a2afaf41b45e004f487fd6a51c78dc5881cacc"
+  },
+  {
+    "path": ".vscode/settings.json",
+    "sha256": "601297c74ee0acff19ab267c459b3b92fefb28eecba41da6bf1c073848be6837"
+  },
+  {
+    "path": "robot_debug_hub/2026-12-07-approach-cap-removal.md",
+    "sha256": "45d361c242167d066dfcf71d30b275111bd1182266e9b75cd84581b915325e07"
+  },
+  {
+    "path": "robot_debug_hub/2026-12-07-fast-pick-trial.log",
+    "sha256": "8885c80b957948b2481b32a725902026573e2338e2b19f971bb2a65a69c0d597"
+  },
+  {
+    "path": "robot_debug_hub/2026-12-07-pick-pitch-notes.md",
+    "sha256": "33e07d23aa8ea2a3c208d81fe275e68e526e1d0867fcee84d4c6a7cd094afa8e"
+  },
+  {
+    "path": "robot_debug_hub/2026-12-07-slower-lift-trial.log",
+    "sha256": "bc8f5a3ea750e32cbd20f558b6f0ba7618b5b83c18264f612f14be345b09d26a"
+  },
+  {
+    "path": "robot_debug_hub/app.py",
+    "sha256": "9f2a37750bef1daee60fcfc864cc78a464ae1f6c4c34a578f21a71deb1b82ca4"
+  },
+  {
+    "path": "robot_debug_hub/DEPTH_REFINEMENT_2026-12-07.md",
+    "sha256": "ddeb814d146f0093bb2f0ff56c4b0865d9e02ae2822ae3bf37ce32acf8356841"
+  },
+  {
+    "path": "robot_debug_hub/index.html",
+    "sha256": "87e379cae6d749da196f0c86a532cf515bf2a85d98ac8bb5a7cac869cee2c9e1"
+  },
+  {
+    "path": "robot_debug_hub/patrol.html",
+    "sha256": "61b2acc8457c2cdc1da38007da36cdcdbe6ff30b051996cf19fe2a470f11d542"
+  },
+  {
+    "path": "robot_debug_hub/README.md",
+    "sha256": "0a8e9b48c518c55f51ce9915068ae8df3d6d9b4bbe26fe771962ce39cfb7d22b"
+  },
+  {
+    "path": "robot_debug_hub/self_check.py",
+    "sha256": "1bf653219237f30021c0c19c863b35b51d811ffd43c23cc5c4cea50d99200625"
+  },
+  {
+    "path": "robot_debug_hub/start.ps1",
+    "sha256": "d42ce79527111f56fa166d4e0cd46cf33a4e23ba0d435bcb4a98f0816fcbd75e"
+  },
+  {
+    "path": "robot_debug_hub/STATUS_2026-12-07.md",
+    "sha256": "4e66e31618b706cb82818a8ee718d2861054907fb528d2fd2b0cdc56298a5473"
+  },
+  {
+    "path": "robot_host/README.md",
+    "sha256": "63b6e85ae68b4bf8b823519f7211bf556ef94f6c51b978a02f83467e3a0a7e28"
+  },
+  {
+    "path": "scripts/navigator_smoke.py",
+    "sha256": "fa96b0d694772d066d2fbe2787704f04a8f38b5ea1bb26972ba7c8f8ecf3653e"
+  },
+  {
+    "path": "scripts/pick_depth_web.py",
+    "sha256": "437e5f429e5fa16689613fe792d75d8ae6aaf122bce909d81aeb79a9a33b7abb"
+  },
+  {
+    "path": "scripts/pick_depth_web.py.tmp",
+    "sha256": "400388acecca59fc2f510945c1206ce4f96d487fdf7b690581c66f92cf64c895"
+  },
+  {
+    "path": "scripts/pick_view.py",
+    "sha256": "d3aa37c6dc40474f42da6a6a2683ed2d38dd0305ef9fa20ed64d54104cd6742e"
+  },
+  {
+    "path": "scripts/pick_view.rviz",
+    "sha256": "a8bb81145434483dfc5f3fb0191bed2208ab91904b57a934432f0e5935dab1bb"
+  },
+  {
+    "path": "scripts/start_depth_web.sh",
+    "sha256": "5ffe9b2e18e90611bc005958395d62600c387f615463825b557fd2c0c41319c1"
+  },
+  {
+    "path": "robot_debug_hub/robot/approach_trial.py",
+    "sha256": "0283e359f4773160ef380486a224447a1422e3ae1594ee204918fb3893c32d98"
+  },
+  {
+    "path": "robot_debug_hub/robot/depth_view.py",
+    "sha256": "2d7b9ddf9513cc1f4e7e263f320eddcd6dd8e117e2e311b8a578d889ccee4174"
+  },
+  {
+    "path": "robot_debug_hub/robot/inspect_grasp.py",
+    "sha256": "626a4da551357ac95a019c9f061a5877826ea7294770ce2cc17e1ec31bfe9179"
+  },
+  {
+    "path": "robot_debug_hub/robot/pick_trial.py",
+    "sha256": "88578ea1fee106c069ca17a6caa6d78730eea8462b6fed672ac1074e325888b9"
+  },
+  {
+    "path": "robot_debug_hub/robot/probe.py",
+    "sha256": "b894fb0d1abd1c93a46bf62d748e6f42200cacf1ddaac15962c538e329dc82dc"
+  },
+  {
+    "path": "robot_debug_hub/robot/start_depth.sh",
+    "sha256": "a28edacac5d3260221693c87ab22c8d8f3864c0d8da5adefb4d4753a77733eb5"
+  },
+  {
+    "path": "robot_debug_hub/robot/start_pick.sh",
+    "sha256": "ce0fa394ad43c6e350dc0505a3a7acb3bb3ed7057338d72a56c3e4f913a280c6"
+  },
+  {
+    "path": "robot_debug_hub/robot/start_probe.sh",
+    "sha256": "6c9a2732311b239326cfce0ae3985fcf32645fa65fe8e7051d2cd3de1548f5e5"
+  },
+  {
+    "path": "robot_host/systemd/jubjub_client.service",
+    "sha256": "fddc8b532747442c72e817ecf3c329173e0819f0044e18ade6e1418e0469d8c1"
+  },
+  {
+    "path": "robot_host/systemd/jubjub_kinematics.service",
+    "sha256": "7d3ac79ec721411c7db2291bfad28a41e0d3755d733c9dbf6ffe78b590cc55d3"
+  },
+  {
+    "path": "robot_host/systemd/jubjub_lidar_watchdog.service",
+    "sha256": "52f5c23d5592a211d9d3f67264bb697558e8dcfb0c16ca5d020e42493eb6b4fb"
+  },
+  {
+    "path": "robot_host/systemd/jubjub_navigation.service",
+    "sha256": "6f97f0d577bded929ba68c0bb09777cf3edcabe801f03d3e91f5e2044aba2674"
+  },
+  {
+    "path": "robot_host/systemd/start_app_node.service",
+    "sha256": "f43b8217d7fc910daf1af8fbfeb1e9f9da64e0b30cd981dff9df12f80737ae97"
+  },
+  {
+    "path": "robot_host/tests/test_prepare_jubjub.py",
+    "sha256": "40ce3f72473bf85e6155d91457455a1ddf6d781f95970bef8b2c3b39c4439fd3"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/before_app.sh",
+    "sha256": "a5c7f72cadb660a6f060ffd39a161e4a2a1624be4061c9a1739441cf091013db"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/kill_demos.sh",
+    "sha256": "664ca6146145bbaad6ffefc661da39f635203cd52b69f17977869ecbc61de253"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/localization.sh",
+    "sha256": "f2e68ce7a396bbad67c5195658398cd7a138405dd75593ed4b26e6863005b277"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/navigation.sh",
+    "sha256": "27c64d8369930b9ef9f086789d0213b412310d20b5d83aa3405db5962b3e2f09"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/prepare_jubjub.sh",
+    "sha256": "a87cbf23127a0170fb9ecab70b79d3f467081ca7fe1fedef30c4d274612b7ecd"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/start_client.sh",
+    "sha256": "80b243e71448fe7fe62010b087ff281d185b5535889a68e5b25092c63693ea79"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/start_kinematics.sh",
+    "sha256": "6d6c574413a652a36edf54fdd1af6113ca6ac5d763c09ed9c2204ffd714aa03b"
+  },
+  {
+    "path": "robot_host/hurwan_ws/scripts/start_lidar_watchdog.sh",
+    "sha256": "a0eedd2c879d7d9e6484a05bde9629a6521bea0cf463ae8db7e6f6dc3b516f9c"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/app/launch/start_app.launch.py",
+    "sha256": "7f73399c8f47fdcaf980d93424b6b609a4262787ecc484339221105ef1bbcbcf"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/bringup/launch/bringup.launch.py",
+    "sha256": "9ef3627aa21e87834c7f7961ce9e316d3d3a09b70d2afdb867d8d3b90117117f"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/package.xml",
+    "sha256": "c2bd5a68fe076d607a6d17b4d42abf995ad14e6d945070110299f38608eca2bd"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/setup.cfg",
+    "sha256": "d4b39471a266df1cb9b66aa5c7b387f8859ba7a8b3336a722c16da22340c7334"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/setup.py",
+    "sha256": "ae8544314259f18b3cfbc7a6391be38ab5d1598ec63050090db6a5b875c6c9f3"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/controller/launch/controller.launch.py",
+    "sha256": "951b9a7d7e4663aacbeaa5c77e46bb002c826509aa4b4e58e53600ac1441cd93"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/forward_kinematics.so",
+    "sha256": "97ad0b041ddf5dd01906d35f20138b9a38ae1dffef734ec44055a2e7be61d713"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/inverse_kinematics.so",
+    "sha256": "49dc231be7cc2a021988347b5708fa4d113d583cf296ba9e2ceb9e816bd2f1ba"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/kinematics_control.py",
+    "sha256": "cc7c146e6fdbdc097ffc6a10bbca59ac8c78db9bdadeba5e4f8030526e83fbc8"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/kinematics_demo.py",
+    "sha256": "b878bec45aaf8d2894546ea748dc72e2c0c31e58d74da9a923d29c2b79450e3d"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/search_kinematics_solutions_node.py",
+    "sha256": "40e1f70b2100517ec87b85544a2aa55ca8cf2c781c1c52f65a81d98e537a2093"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/transform.py",
+    "sha256": "63954ad3d5190c5e0ee5a3fe57d0ef76469d7bb08b0f48c7b93de29b671dbec4"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/kinematics/__init__.py",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/launch/kinematics_node.launch.py",
+    "sha256": "aa20523b679327a25d81e74fbcae49f8fbfd6522fe27c176f42565e0d2dc623d"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/resource/kinematics",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/test/test_copyright.py",
+    "sha256": "ea71bbbc6247b5c14d176ed09f39ee274d563cc9b2ec355828ea451ceff31757"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/test/test_flake8.py",
+    "sha256": "37a813a0507f0ce51a2d0b57312d2cc078a0307a3ca85580ea801b0d2f9755d2"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/driver/kinematics/test/test_pep257.py",
+    "sha256": "e8b88d49ee296987b1b40069f81019b5fa09b1aa1bfee9a1faae45bb5cf53eda"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/navigation/config/nav2_controller_teb.yaml",
+    "sha256": "58043c9c2fc55f783a2f62634283db7c9454a671aa76606a2cd066f137b31ebe"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/navigation/config/nav2_params.yaml",
+    "sha256": "6319f1743d3ac686c916095b0b7c3dc7a32b57914e3c744c27517e3b032a1bee"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/navigation/launch/include/bringup.launch.py",
+    "sha256": "0fd13d08035c04ab73b4b25eac29d336000ffd84348015ed87fe72f74d1d7107"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/navigation/launch/include/localization.launch.py",
+    "sha256": "50ce20fa862ca4612d46bb0e1ab33616bfdee0ccddd4980af0417f2b5633e501"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/navigation/launch/include/navigation_base.launch.py",
+    "sha256": "71cd01083584fadcc18666e51188972463fee07303a1ea755fa30f625866b0a7"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/peripherals/launch/lidar.launch.py",
+    "sha256": "ed2ce3867f548eff296f7e2a3272454b6b0e1cc543d127d64bac2a186591eb1d"
+  },
+  {
+    "path": "robot_host/ros2_ws/src/peripherals/launch/include/sllidar_a1.launch.py",
+    "sha256": "7389cd0bf9f08489486b3b36320bbd7d76a7523c878659ad376b8f0476fa49f9"
+  },
+  {
+    "path": "robot_host/software/arm_pc/ActionGroups/jubjub_patrol_init.d6a",
+    "sha256": "7e69cb8c7f975e5557c30885223321dd522dda86f8a8dcaaadaffbd07122e239"
+  },
+  {
+    "path": "robot_host/systemd/start_app_node.service.d/10-jubjub.conf",
+    "sha256": "b7626d8a988c271c03869b8224fdef0eff28b40dc691284e51ce2ee8cdd5dc1e"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/CMakeLists.txt",
+    "sha256": "02b6386c027a6797b076a3a71c5994dd39b3a90063bb33cd4347424cdc65bce9"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/package.xml",
+    "sha256": "c64afee89bd2412d8f34bc44e37a904d5681a878ec87188d126697c643cda649"
+  },
+  {
+    "path": "src/jubjub_robot/package.xml",
+    "sha256": "2e83c7fcbb927f171c3f16106de044f1c8cedad864e96ff50b623ecdc6de253f"
+  },
+  {
+    "path": "src/jubjub_robot/setup.cfg",
+    "sha256": "55cf4ea98ca7d1cd71549a9773bd9b74629b1031097af7537557ee97cbcf3a3f"
+  },
+  {
+    "path": "src/jubjub_robot/setup.py",
+    "sha256": "7f0ecaa5a65941919fb0fd04f9873bb3421ca5693e5b1377d37696a812827479"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/msg/TrashDetection.msg",
+    "sha256": "c578b76e35c7318f3ed2ed25dab8a4f9939e53c41d12e11d62889c86143b45bc"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/msg/TrashDetectionArray.msg",
+    "sha256": "4034c4376dad4771bfa18e16e1f99a4bbfa6fc7259873676a7ef36c76ea6258c"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/msg/TrashTrack.msg",
+    "sha256": "f1bc1b30d61ff1793e7947e94f392cd5b00e61627039087716ee686d4edbad1f"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/msg/TrashTrackArray.msg",
+    "sha256": "af21c6182d57e2b03c18189645e615d169a55f97ca45ad8f291a6d6dd02a25af"
+  },
+  {
+    "path": "src/hurwan_robot_interfaces/srv/RefineDepth.srv",
+    "sha256": "1ebfdfc7316cde1d7d2d48898b007b2f6eab7e730ec01ae83fc081774bde1714"
+  },
+  {
+    "path": "src/jubjub_robot/config/lidar.yaml",
+    "sha256": "2c2a3ea5f1f5863ac37defe8226ef0796afc5af6b808af5a451160057a88aefa"
+  },
+  {
+    "path": "src/jubjub_robot/config/nav2_controller_teb_trial.yaml",
+    "sha256": "dcd9cd9d9b9bda34cc8ed8fd612a1ba933e487edbd92b0af956c79dfc8bb8334"
+  },
+  {
+    "path": "src/jubjub_robot/config/nav2_params_lidar_only.yaml",
+    "sha256": "37315c18a8a40684d95e5d9db7323468b2d7757e6d7bec7ba3ad0624f4da482b"
+  },
+  {
+    "path": "src/jubjub_robot/config/nav2_params_trial.yaml",
+    "sha256": "3ec618eb511999fc2cad5b38da52da37a02b7ae4d732a330b4cd05aced3e664b"
+  },
+  {
+    "path": "src/jubjub_robot/config/navigate_to_pose.xml",
+    "sha256": "1fc930802361ec789f6171b414c658892c05973929181b0343a98575022b28ca"
+  },
+  {
+    "path": "src/jubjub_robot/config/patrol_through_poses.xml",
+    "sha256": "fbc96e541d7e27a700b91d87733bbb78e290add767f0626e35c904a3c691ce52"
+  },
+  {
+    "path": "src/jubjub_robot/config/patrol_to_pose.xml",
+    "sha256": "c16d986608316ea6a30f951c236c71b48c378fa47284d41f0387e3bf47d1be2b"
+  },
+  {
+    "path": "src/jubjub_robot/config/pick_to_pose.xml",
+    "sha256": "1e9e98fc977ed2b1a46801bb83695391396350288e3771300e97a86799d8838b"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/corridor.py",
+    "sha256": "65e07697006b754f639b09ea1dbf7ae9bb134fbdc88983470c4ce5ee8375db3e"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/depth_calibration.py",
+    "sha256": "5b40f3edcf6d12f77e8bced744c9d66fb82512146b16937ebad7afd7e26482fa"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/grasp_surface.py",
+    "sha256": "eb5122e33d1d4f17564aa4a532a3a465745e817b5dca500f61153ae27f9da90e"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/jubjub_manager.py",
+    "sha256": "4376bbfaa3948a9ae61e558cba7003f27a29ee9ae3f30e78bb775d7802df3cc6"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/lidar_watchdog.py",
+    "sha256": "5cbd3e3bbc0e1cff1104fcaec186eae0fd8e8d1bb6f84929d0e22ea915c6e6a5"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/main.py",
+    "sha256": "c0c7398ea748a2c5b78c01d0ffee24ea85aa908e11f1d254114cbbdc3b3c8ad5"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/navigator.py",
+    "sha256": "84f41a2d301b763040d6be2c12d7d878e3a8d1775af57c885073fe8651b858f0"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/patrol_goal.py",
+    "sha256": "0677e76d49d37e62680e22709d9150bcc2b0a0d15f3d6d6dc0a7d281b055d8e8"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/patrol_policy.py",
+    "sha256": "45d3197223178b44e242e49402673758547a563d53e27a6c4cd896318a7c8cc6"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/pick_executor.py",
+    "sha256": "9d0bce2d9582f4d6de5ad44d5f130fcb3ca144398404121a3ce0d4c0f820c3f4"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/robot_inputs.py",
+    "sha256": "b4db8abb7b2c6ba6f9465c109ca9c68510d98f7ef1ef0fb5ac02fdf0f2f36f8c"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/robot_ports.py",
+    "sha256": "b0b17fdd45eaeae70eb711c706158cdb6414287514a1fcb8399b67f2a5310d96"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/robot_types.py",
+    "sha256": "5cfb11ab323f8c3463630907afda7e15574a7496498d91bb2cd581a85087c941"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/server_adapter.py",
+    "sha256": "230a18db29dacba5c9da7263b71a6d6de09143f1c44902dcaeb2bbf81389b910"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/trash_detector.py",
+    "sha256": "c65de92832df74cfda97f2061aae8abf45e4229deb68733b5b5062771a398767"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/trash_detector.py.tmp",
+    "sha256": "b53f23ae4d8de1f9cb3e8612def3399037e639d4073dc81748457dc23263111e"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/trash_tracker.py",
+    "sha256": "71b07fd4246507c1c868d0916301e8366c9724139992c85088a94df35b9e8f6d"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/trash_tracker.py.tmp",
+    "sha256": "3fcdc87a1c815f50f6ef8aaebaccca786bd73a095cb3633a19f35d5717e172df"
+  },
+  {
+    "path": "src/jubjub_robot/jubjub_robot/__init__.py",
+    "sha256": "892761fe86bcaf73022f714736cc37a03d0dffba163ce7db4944de91b59fc3e2"
+  },
+  {
+    "path": "src/jubjub_robot/launch/jubjub_robot.launch.py",
+    "sha256": "a3975c7be862c8816651314efd907ab38beb67c4165dfdc5483985ac34d88d7d"
+  },
+  {
+    "path": "src/jubjub_robot/launch/nav2_keepout.launch.py",
+    "sha256": "60acecfcb28aa5fcc34ed1d47071a1442002e5041f5340c53b3a0ba97ec15255"
+  },
+  {
+    "path": "src/jubjub_robot/resource/jubjub_robot",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_depth_refinement_flow.py",
+    "sha256": "532b645e2b7dddcb3ea2f2fe060a54e5ce7bbf99dafbb3b78769fec0c3d3acce"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_grasp_surface.py",
+    "sha256": "d6bc0e8f46709943d94978fa93a2f2c8ea3fc777493ea33eaecafdc37a9fd0c8"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_lidar_watchdog.py",
+    "sha256": "d21eb86419fd76bd73aaed7e5c99b99ad8edd24cbb971624be4d48d7ef10dcbb"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_patrol_actions.py",
+    "sha256": "1ffad964fe452a681de29f724c35b500a421bfc58b33aac9b385ed231bf655f7"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_patrol_goal.py",
+    "sha256": "a8239eba0ba6a34be060e967e9d61c1d954d9dfa88907762b38b3f3d84a45efe"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_patrol_policy.py",
+    "sha256": "7457c759991e7c687aec4772938ac3a3c33d6d8632691f03b31c507c5c963dbc"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_patrol_recovery.py",
+    "sha256": "11383936d5608ed7d3de7d9ff0352c3acedf58c3e4834d25a7cf31082b732e2d"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_pick_executor.py",
+    "sha256": "592a98a053bf19ddc4e36d79d9db57c9fff1d556db26b01f2679c7b8697a9378"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_pick_retry.py",
+    "sha256": "c1e3d119fd48793a31dd33fc5125bff82fb66d6d44d30dde306949318f8d4530"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_reconnect.py",
+    "sha256": "9e86cf5a7b3fe2b270cdc8509e35513759b472ba07ca597291780d0c2ee3bcc8"
+  },
+  {
+    "path": "src/jubjub_robot/test/test_trash_tracker_tf.py",
+    "sha256": "32c5cb23a9b4557d4675b8cf968784d75a4c30616ae64b4458cd4b0a1d3a6659"
+  }
+]

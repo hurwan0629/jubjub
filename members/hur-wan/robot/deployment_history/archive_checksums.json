@@ -1,0 +1,5 @@
+{
+  "before_patrol_update_20261210_160105/robot_before.tar.gz": "62298d460a191f45fe4cc7b3b47867f4ece4594f97e4ccebf7227da74c6d888d",
+  "deploy_20261210_163056/update.tar.gz": "38b0574b32230797929808db41e9cfacd482ca0d84ff4f1e1b4149f287707790",
+  "deploy_rollback_20261210_171450/update.tar.gz": "78aee5ba2992a2cf68aced7e7b5cfb0b3ea88e97dcbfeff6a98db359dbeb9e61"
+}
