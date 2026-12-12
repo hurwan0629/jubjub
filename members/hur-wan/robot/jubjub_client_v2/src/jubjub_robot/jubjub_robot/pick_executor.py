@@ -247,7 +247,8 @@ class PickExecutor:
 
     async def pick(self, track: MapTrack, grasp_axis_map: float | None = None) -> tuple[bool, str | None]:
         """바닥의 낮은 대상을 집고 팔을 물린 뒤 시각 확인을 맡긴다."""
-        if (not track["observed"] or not self.node.is_track_fresh(track["last_seen"])
+        allow_stale = bool(track.get("far_fallback", False))
+        if (not track["observed"] or (not allow_stale and not self.node.is_track_fresh(track["last_seen"]))
                 or not all(math.isfinite(track[k]) for k in ("x", "y", "z"))):
             return False, "target_not_ready"
         if grasp_axis_map is not None and not math.isfinite(grasp_axis_map):
@@ -384,7 +385,7 @@ class PickExecutor:
 
             if self.node.manager.stop_requested:
                 raise RuntimeError("motion_not_ready")
-            if not self.node.is_track_fresh(track["last_seen"]):
+            if not allow_stale and not self.node.is_track_fresh(track["last_seen"]):
                 return False, "target_not_ready"
             if not 105 <= await self.move_gripper(130) <= 155:
                 return False, "gripper_not_open"

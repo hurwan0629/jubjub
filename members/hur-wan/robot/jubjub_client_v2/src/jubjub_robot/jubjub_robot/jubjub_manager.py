@@ -50,6 +50,8 @@ TRACK_STABLE_TOLERANCE_M = 0.12
 CONFIRM_MATCH_TOLERANCE_M = 0.15
 CONFIRM_TIMEOUT_S = 3.5
 CONFIRM_MIN_CONFIDENCE = 0.40
+FAR_FALLBACK_MIN_CONFIDENCE = 0.60
+FAR_FALLBACK_MIN_DIST_M = 0.18
 REOBSERVE_CANCEL_TIMEOUT_S = 2.5
 FLOOR_MAX_Z_M = 0.14
 HELD_DISTANCE_M = 0.22
@@ -1320,7 +1322,7 @@ class JubjubManager:
                 return
 
             # Stage 3: Tilt camera 12 deg down, confirm in odom frame (+ 1 short re-approach if > 30 cm)
-            confirmed = await self._confirm_for_pick(current, point["seq"])
+            confirmed = await self._confirm_for_pick(current, point["seq"], allow_far_fallback=True)
             if confirmed is None or self.stop_requested:
                 self._mark_cooldown(current["track_id"])
                 return
@@ -1356,7 +1358,26 @@ class JubjubManager:
             return False
         return True
 
-    async def _confirm_for_pick(self, target: MapTrack, seq: int) -> MapTrack | None:
+    def _can_use_far_fallback(self, target: MapTrack) -> bool:
+        """Allow Stage 2 stopped 47 deg odom fallback only for high-conf, in-reach targets."""
+        if (
+            not target["observed"]
+            or target["material"] not in VALID_MATERIALS
+            or not FAR_FALLBACK_MIN_CONFIDENCE <= target["confidence"] <= 1.0
+            or not all(math.isfinite(target[k]) for k in ("x", "y", "z"))
+            or not 0.0 <= self._track_z(target) <= FLOOR_MAX_Z_M
+        ):
+            return False
+        dist = self._distance_to(target)
+        return dist is not None and FAR_FALLBACK_MIN_DIST_M <= dist <= self.pick_distance_m
+
+    async def _confirm_for_pick(
+        self,
+        target: MapTrack,
+        seq: int,
+        *,
+        allow_far_fallback: bool = False,
+    ) -> MapTrack | None:
         """Tilt camera down, confirm target in odom frame, allow 1 short re-approach if > 30 cm."""
         await self._prepare_view(True)
         observed = await self._observe_target(
@@ -1367,6 +1388,16 @@ class JubjubManager:
             allow_material_change=True,
         )
         if observed is None or self.stop_requested:
+            if not self.stop_requested and allow_far_fallback and self._can_use_far_fallback(target):
+                dist = self._distance_to(target) or 0.0
+                logger.info(
+                    "stage3_far_fallback_used track_id=%s material=%s conf=%.2f dist=%.3f",
+                    target["track_id"],
+                    target["material"],
+                    target["confidence"],
+                    dist,
+                )
+                return {**target, "far_fallback": True}
             logger.info("target_confirmation_failed stage=3 reason=timeout track_id=%s", target["track_id"])
             return None
 
@@ -1783,8 +1814,9 @@ class JubjubManager:
         if previous_state != RobotState.RETURNING:
             self.state = RobotState.PICKING
         try:
+            far_fallback = bool(detection.get("far_fallback", False))
             current: MapTrack | None = detection
-            if self.enable_depth_refinement and current is not None:
+            if self.enable_depth_refinement and not far_fallback and current is not None:
                 current = await self.refine_target(current)
 
             dist = self._distance_to(current) if current is not None else None
@@ -1792,7 +1824,7 @@ class JubjubManager:
                 self.stop_requested
                 or current is None
                 or not current["observed"]
-                or not self.inputs.is_track_fresh(current["last_seen"])
+                or (not far_fallback and not self.inputs.is_track_fresh(current["last_seen"]))
                 or not self.inputs.ready()
                 or not self.pick_executor.ready()
                 or current["material"] != detection["material"]
@@ -1807,7 +1839,11 @@ class JubjubManager:
                 success, reason = False, "pick_failed"
                 attempted_ids = {detection["track_id"], current["track_id"]}
                 for attempt in range(2):
-                    grasp = await self.inputs.grasp_point(current)
+                    if bool(current.get("far_fallback", False)):
+                        grasp = None
+                        logger.info("grasp_surface_skipped track_id=%s reason=far_fallback target=track_center", current["track_id"])
+                    else:
+                        grasp = await self.inputs.grasp_point(current)
                     pick_target = current
                     axis_angle = None
                     if grasp is not None:

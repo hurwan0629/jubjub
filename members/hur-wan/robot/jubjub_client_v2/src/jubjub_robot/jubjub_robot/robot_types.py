@@ -65,6 +65,7 @@ class OdomXYZ(TypedDict, total=False):
     odom_x: float
     odom_y: float
     odom_z: float
+    far_fallback: bool
 
 
 class MapTrack(TrackMetadata, XYZ, OdomXYZ):

@@ -716,6 +716,62 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(confirmed2)
         self.assertEqual(confirmed2["material"], "can")
 
+    async def test_r9b_far_fallback_picks_when_stage3_blinds_and_skips_stale_grasp_bbox(self):
+        """r9b: If 59-deg Stage 3 sees 0 detections, high-conf (>=0.60) Stage 2 odom track falls back safely."""
+        inputs = FakeInputs()
+        inputs.is_track_fresh = lambda _stamp: False
+        grasp_calls = []
+
+        async def spy_grasp(_track):
+            grasp_calls.append(_track)
+            return None
+
+        inputs.grasp_point = spy_grasp
+        picker = FakePickExecutor()
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), picker, inputs)
+        manager.patrol_id = 162
+        manager.image_size = (640, 360)
+        manager.confirm_timeout_s = 0.15
+
+        far_target = make_track(19, stamp=2, x=0.24, y=0.0, odom_x=0.24, odom_y=0.0, material="plastic", confidence=0.76)
+        manager.update_tracks([])
+
+        confirmed = await asyncio.wait_for(
+            manager._confirm_for_pick(far_target, 0, allow_far_fallback=True),
+            timeout=1.5,
+        )
+        self.assertIsNotNone(confirmed)
+        self.assertTrue(confirmed.get("far_fallback"))
+
+        async def feed_empty_after_pick():
+            while len(picker.picked) < 1:
+                await asyncio.sleep(0.01)
+            for _ in range(3):
+                manager.update_candidates([])
+                await asyncio.sleep(0.03)
+
+        feeder = asyncio.create_task(feed_empty_after_pick())
+        try:
+            await asyncio.wait_for(manager.handle_detection(confirmed), timeout=2.0)
+            self.assertEqual(len(picker.picked), 1)
+            self.assertEqual(grasp_calls, [])
+            self.assertEqual(picker.deposited, ["plastic"])
+        finally:
+            feeder.cancel()
+            await asyncio.gather(feeder, return_exceptions=True)
+
+    async def test_r9b_far_fallback_rejects_low_conf_or_out_of_range(self):
+        """r9b: Far fallback refuses conf < 0.60 or distance outside 0.18..0.30 m."""
+        inputs = FakeInputs()
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), inputs)
+        manager.confirm_timeout_s = 0.10
+        manager.update_tracks([])
+
+        low_conf = make_track(15, stamp=2, x=0.24, y=0.0, material="general", confidence=0.58)
+        too_far = make_track(16, stamp=2, x=0.35, y=0.0, material="plastic", confidence=0.80)
+        self.assertIsNone(await manager._confirm_for_pick(low_conf, 0, allow_far_fallback=True))
+        self.assertIsNone(await manager._confirm_for_pick(too_far, 0, allow_far_fallback=True))
+
 
 if __name__ == "__main__":
     unittest.main()
