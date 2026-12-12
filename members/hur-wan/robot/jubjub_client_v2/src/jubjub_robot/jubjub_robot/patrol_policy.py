@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass
 
 
-MIN_DRIVE_VOLTAGE = 10.0
+MIN_DRIVE_VOLTAGE = 9.8
 
 
 @dataclass(frozen=True)

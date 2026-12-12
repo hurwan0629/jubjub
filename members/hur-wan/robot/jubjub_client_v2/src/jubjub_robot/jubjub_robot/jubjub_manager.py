@@ -49,6 +49,7 @@ MAX_DETOUR_M = 3.0
 TRACK_STABLE_TOLERANCE_M = 0.12
 CONFIRM_MATCH_TOLERANCE_M = 0.15
 CONFIRM_TIMEOUT_S = 3.5
+CONFIRM_MIN_CONFIDENCE = 0.40
 REOBSERVE_CANCEL_TIMEOUT_S = 2.5
 FLOOR_MAX_Z_M = 0.14
 HELD_DISTANCE_M = 0.22
@@ -1358,7 +1359,13 @@ class JubjubManager:
     async def _confirm_for_pick(self, target: MapTrack, seq: int) -> MapTrack | None:
         """Tilt camera down, confirm target in odom frame, allow 1 short re-approach if > 30 cm."""
         await self._prepare_view(True)
-        observed = await self._observe_target(target, timeout=self.confirm_timeout_s, required_count=2)
+        observed = await self._observe_target(
+            target,
+            timeout=self.confirm_timeout_s,
+            required_count=2,
+            min_confidence=CONFIRM_MIN_CONFIDENCE,
+            allow_material_change=True,
+        )
         if observed is None or self.stop_requested:
             logger.info("target_confirmation_failed stage=3 reason=timeout track_id=%s", target["track_id"])
             return None
@@ -1405,7 +1412,13 @@ class JubjubManager:
             return None
 
         await self._prepare_view(True)
-        final = await self._observe_target(observed, timeout=self.confirm_timeout_s, required_count=2)
+        final = await self._observe_target(
+            observed,
+            timeout=self.confirm_timeout_s,
+            required_count=2,
+            min_confidence=CONFIRM_MIN_CONFIDENCE,
+            allow_material_change=True,
+        )
         if final is None or self.stop_requested:
             logger.info("target_confirmation_failed stage=3 reason=reobserve_timeout track_id=%s", observed["track_id"])
             return None
@@ -1434,11 +1447,15 @@ class JubjubManager:
         *,
         timeout: float = CONFIRM_TIMEOUT_S,
         required_count: int = 2,
+        min_confidence: float = 0.5,
+        allow_material_change: bool = False,
     ) -> MapTrack | None:
         """Wait for fresh observations of the same object in odom frame.
 
         Matches same track_id first; if tracker reassigned the ID, accepts a
-        unique same-material track within CONFIRM_MATCH_TOLERANCE_M in odom frame.
+        nearby track within CONFIRM_MATCH_TOLERANCE_M in odom frame. When
+        allow_material_change is enabled (Stage 3), permits material flips under
+        close-up glare and keeps the material from the higher-confidence sighting.
         """
         if self.inputs is None:
             return None
@@ -1457,7 +1474,12 @@ class JubjubManager:
                 for track in self.latest_tracks:
                     if not track["observed"] or not self.inputs.is_track_fresh(track["last_seen"]):
                         continue
-                    if track["material"] != reference["material"] or not 0.5 <= track["confidence"] <= 1.0:
+                    if not min_confidence <= track["confidence"] <= 1.0:
+                        continue
+                    if allow_material_change:
+                        if track["material"] not in VALID_MATERIALS:
+                            continue
+                    elif track["material"] != reference["material"]:
                         continue
                     if not all(math.isfinite(track[k]) for k in ("x", "y", "z")):
                         continue
@@ -1492,6 +1514,23 @@ class JubjubManager:
                         count = 1
                     last_stamp = stamp
                     if count >= required_count:
+                        if allow_material_change and chosen["material"] != reference["material"]:
+                            kept = (
+                                reference["material"]
+                                if reference["confidence"] > chosen["confidence"]
+                                else chosen["material"]
+                            )
+                            logger.info(
+                                "stage3_material_resolved track_id=%s ref=%s(%.2f) obs=%s(%.2f) kept=%s",
+                                chosen["track_id"],
+                                reference["material"],
+                                reference["confidence"],
+                                chosen["material"],
+                                chosen["confidence"],
+                                kept,
+                            )
+                            if kept != chosen["material"]:
+                                chosen = {**chosen, "material": kept}
                         return chosen
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1577,7 +1616,13 @@ class JubjubManager:
             logger.info("pick_side_retry_not_ready track_id=%s result=%s moved=%.3f", target["track_id"], result.value, moved)
             return None
         await self._prepare_view(True)
-        observed = await self._observe_target(target, timeout=self.confirm_timeout_s, required_count=2)
+        observed = await self._observe_target(
+            target,
+            timeout=self.confirm_timeout_s,
+            required_count=2,
+            min_confidence=CONFIRM_MIN_CONFIDENCE,
+            allow_material_change=True,
+        )
         if observed is None or not inputs.motion_ready():
             return None
         dist = self._distance_to(observed)
@@ -1751,7 +1796,7 @@ class JubjubManager:
                 or not self.inputs.ready()
                 or not self.pick_executor.ready()
                 or current["material"] != detection["material"]
-                or not 0.5 <= current["confidence"] <= 1.0
+                or not CONFIRM_MIN_CONFIDENCE <= current["confidence"] <= 1.0
                 or not all(math.isfinite(current[k]) for k in ("x", "y", "z"))
                 or dist is None
                 or dist > self.pick_distance_m

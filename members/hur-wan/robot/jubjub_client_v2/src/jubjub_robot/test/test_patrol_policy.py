@@ -137,7 +137,7 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         task = asyncio.create_task(self.manager.run_patrol())
         await self.goal(2.)
         self.inputs.position = {"x": 4., "y": 0., "yaw": 0.}
-        self.inputs.battery_voltage = 10.15
+        self.inputs.battery_voltage = 9.95
         self.manager.check_motion(None, driving=True)
         self.manager.check_motion(None, driving=True)
         await self.goal(0.)
@@ -145,10 +145,10 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         await asyncio.wait_for(task, 1)
         error, end = [c.args[1] for c in self.events.await_args_list]
         self.assertEqual((error["code"], error["action"], end["result"]), ("low_battery", "returning", "aborted"))
-        self.assertIn("10.188 V", error["detail"])
+        self.assertIn("9.988 V", error["detail"])
 
     async def test_hard_cutoff_blocks_even_the_return(self):
-        self.fault, self.inputs.battery_voltage = "low_battery", 9.95
+        self.fault, self.inputs.battery_voltage = "low_battery", 9.75
         await asyncio.wait_for(self.manager.run_patrol(), 1)
         self.assertTrue(self.goals.empty())
         errors = [c.args[1] for c in self.events.await_args_list]
@@ -167,7 +167,7 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(PatrolPolicy().recovery_timeout_s, 30)
         with patch.dict(os.environ, {"JUBJUB_MOTION_RECOVERY_SECONDS": "45", "JUBJUB_RETURN_VOLTS_PER_M": ".05"}):
             policy = PatrolPolicy.from_env()
-        self.assertEqual((policy.recovery_timeout_s, policy.required_home_voltage(4.)), (45., 10.2))
+        self.assertEqual((policy.recovery_timeout_s, policy.required_home_voltage(4.)), (45., 10.0))
         for value in (0., -1., float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 PatrolPolicy(recovery_timeout_s=value)

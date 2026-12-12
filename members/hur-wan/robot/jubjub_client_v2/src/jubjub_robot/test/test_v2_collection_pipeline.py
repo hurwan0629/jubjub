@@ -636,6 +636,86 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(21, manager.handled_tracks)
         self.assertNotIn(21, manager.pending_tracks)
 
+    async def test_stage3_accepts_conf_046_while_stage1_keeps_050(self):
+        """Patrol #162 00:22 regression: Stage 3 accepts conf>=0.40, Stage 1 still requires >=0.50."""
+        inputs = FakeInputs()
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), inputs)
+        manager.patrol_id = 162
+        manager.image_size = (640, 360)
+        manager.confirm_timeout_s = 1.0
+
+        # Stage 1 must still reject conf=0.46
+        low_far = make_track(15, stamp=1, x=0.50, y=0.0, material="general", confidence=0.46)
+        manager.update_tracks([low_far])
+        manager.update_tracks([{**low_far, "last_seen": {"sec": 2, "nanosec": 0}}])
+        self.assertIsNone(manager._select_target({"seq": 0, "x": 2.0, "y": 0.0}))
+
+        # Stage 3 confirms same track at conf=0.46 and completes pick + deposit
+        ref = make_track(15, stamp=2, x=0.26, y=0.0, material="general", confidence=0.58)
+
+        async def feed_low_conf():
+            for sec in (3, 4):
+                await asyncio.sleep(0.03)
+                manager.update_tracks([make_track(15, stamp=sec, x=0.26, y=0.0, material="general", confidence=0.46)])
+            while len(manager.pick_executor.picked) < 1:
+                await asyncio.sleep(0.01)
+            for _ in range(3):
+                manager.update_candidates([])
+                await asyncio.sleep(0.03)
+
+        feeder = asyncio.create_task(feed_low_conf())
+        try:
+            confirmed = await asyncio.wait_for(manager._confirm_for_pick(ref, 0), timeout=2.0)
+            self.assertIsNotNone(confirmed)
+            self.assertAlmostEqual(confirmed["confidence"], 0.46)
+            await asyncio.wait_for(manager.handle_detection(confirmed), timeout=2.0)
+            self.assertEqual(manager.pick_executor.deposited, ["general"])
+        finally:
+            feeder.cancel()
+            await asyncio.gather(feeder, return_exceptions=True)
+
+    def test_min_drive_voltage_lowered_to_9_8v(self):
+        """r9: MIN_DRIVE_VOLTAGE lowered from 10.0V to 9.8V so 8m return requires 10.176V."""
+        from jubjub_robot.patrol_policy import MIN_DRIVE_VOLTAGE, PatrolPolicy
+
+        self.assertEqual(MIN_DRIVE_VOLTAGE, 9.8)
+        self.assertAlmostEqual(PatrolPolicy().required_home_voltage(8.0), 10.176, places=3)
+
+    async def test_stage3_material_flip_keeps_higher_confidence_material(self):
+        """Patrol #162 00:38 regression: material flip keeps whichever sighting has higher confidence."""
+        inputs = FakeInputs()
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), inputs)
+        manager.patrol_id = 162
+        manager.confirm_timeout_s = 1.0
+
+        # Case 1: far plastic(0.76) -> near general(0.50) => keep plastic
+        ref_plastic = make_track(19, stamp=2, x=0.24, y=0.0, material="plastic", confidence=0.76)
+
+        async def feed_glare_general():
+            for sec in (3, 4):
+                await asyncio.sleep(0.03)
+                manager.update_tracks([make_track(20, stamp=sec, x=0.24, y=0.02, material="general", confidence=0.50)])
+
+        feeder = asyncio.create_task(feed_glare_general())
+        confirmed = await asyncio.wait_for(manager._confirm_for_pick(ref_plastic, 0), timeout=2.0)
+        await feeder
+        self.assertIsNotNone(confirmed)
+        self.assertEqual(confirmed["material"], "plastic")
+
+        # Case 2: far general(0.52) -> near can(0.88) => update to can
+        ref_general = make_track(30, stamp=5, x=0.24, y=0.0, material="general", confidence=0.52)
+
+        async def feed_clear_can():
+            for sec in (6, 7):
+                await asyncio.sleep(0.03)
+                manager.update_tracks([make_track(30, stamp=sec, x=0.24, y=0.0, material="can", confidence=0.88)])
+
+        feeder = asyncio.create_task(feed_clear_can())
+        confirmed2 = await asyncio.wait_for(manager._confirm_for_pick(ref_general, 0), timeout=2.0)
+        await feeder
+        self.assertIsNotNone(confirmed2)
+        self.assertEqual(confirmed2["material"], "can")
+
 
 if __name__ == "__main__":
     unittest.main()
