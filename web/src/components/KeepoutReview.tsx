@@ -156,7 +156,9 @@ export function KeepoutReview({ robot, onBack }: { robot: api.AdminRobot; onBack
         <span>
           <img src="/icons/banner-bot-yellow.svg" width="28.08" height="28.08" alt="" />
         </span>
-        <strong>라이다에 다리만 찍히는 책상·의자 자리를 막아 로봇이 그 아래로 들어가지 않게 해요.</strong>
+        <strong>
+          라이다에 다리만 찍히는 벤치·테이블을 금지구역으로 막아, 로봇이 갈 수 없는 곳에 들어가지 않게 해요.
+        </strong>
       </div>
 
       {error ? (
