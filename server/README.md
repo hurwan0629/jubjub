@@ -170,7 +170,7 @@ DB 0015의 상태·기록을 사용하는 API, 로봇 토큰 발급, WebSocket �
 |---|---|---|---|
 | 로봇 | PUT | `/robot/slam-map` | `map.yaml` 값 + `map.pgm`(base64) 올리기 → 자동 후보(proposed) |
 | 로봇 | GET | `/robot/keepout` | 적용된 금지구역: `yaml`(keepout.yaml 내용) + `pgm`(keepout.pgm base64) |
-| 관리자 | GET | `/robots/{robot_id}/slam-map` | 최근 지도와 금지구역 목록 |
+| 관리자 | GET | `/robots/{robot_id}/slam-map` | 최근 지도와 금지구역 목록, 가장 최근 검토 상태(`review`) |
 | 관리자 | GET | `/robots/{robot_id}/slam-maps/{map_id}/preview.png?keepoutId=` | 지도 위에 금지구역을 겹친 그림 |
 | 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/apply` | 적용 (`{"rects": [...]}`를 주면 고친 사각형으로) |
 | 관리자 | POST | `/robots/{robot_id}/keepouts/{keepout_id}/dismiss` | 무시 |

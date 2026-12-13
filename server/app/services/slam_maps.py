@@ -154,6 +154,7 @@ def latest(db: Session, user: User, robot_id: int) -> dict:
         "height": slam_map.height,
         "createdAt": slam_map.created_at,
         "keepouts": [_zone_response(z) for z in zones],
+        "review": _review(_last_review(db, robot.id)),
     }
 
 
@@ -214,13 +215,7 @@ def start_review(db: Session, user: User, robot_id: int, keepout_id: int) -> Age
     if not llm.available():
         db.rollback()
         raise AppError(503, "LLM이 설정되지 않아 검토할 수 없어요", code="llm_unavailable")
-    last = db.scalar(
-        select(AgentRun)
-        .where(AgentRun.kind == "keepout", AgentRun.robot_id == robot.id)
-        .order_by(AgentRun.started_at.desc(), AgentRun.id.desc())
-        .limit(1)
-    )
-    if last is not None and last.status == "running" and datetime.now(UTC) - utc(last.started_at) < STALE_REVIEW:
+    if _review_running(_last_review(db, robot.id)):
         db.rollback()
         raise AppError(
             409, "이 로봇의 금지구역을 검토하고 있어요. 끝난 뒤 다시 눌러 주세요", code="keepout_review_running"
@@ -298,6 +293,33 @@ def _zone(db: Session, robot: Robot, keepout_id: int) -> KeepoutZone:
     if zone is None or zone.robot_id != robot.id:
         raise AppError(404, "이 로봇의 금지구역을 찾을 수 없어요", code="keepout_not_found")
     return zone
+
+
+def _last_review(db: Session, robot_id: int) -> AgentRun | None:
+    return db.scalar(
+        select(AgentRun)
+        .where(AgentRun.kind == "keepout", AgentRun.robot_id == robot_id)
+        .order_by(AgentRun.started_at.desc(), AgentRun.id.desc())
+        .limit(1)
+    )
+
+
+def _review_running(run: AgentRun | None) -> bool:
+    return run is not None and run.status == "running" and datetime.now(UTC) - utc(run.started_at) < STALE_REVIEW
+
+
+def _review(run: AgentRun | None) -> dict | None:
+    """가장 최근 금지구역 검토예요. 오래 running으로 남은 것은 멈춘 것(failed)으로 보여요."""
+    if run is None:
+        return None
+    stale = run.status == "running" and not _review_running(run)
+    return {
+        "runId": str(run.id),
+        "trigger": run.trigger,
+        "status": "failed" if stale else run.status,
+        "summary": "검토가 끝나지 않고 멈췄어요. 다시 검토해 주세요" if stale else run.summary,
+        "startedAt": run.started_at,
+    }
 
 
 def _decide(zone: KeepoutZone, user: User, status: str) -> None:

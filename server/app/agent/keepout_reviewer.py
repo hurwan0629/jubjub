@@ -41,7 +41,23 @@ class Review:
 
 
 def prepare(db: Session, robot: Robot, zone: KeepoutZone) -> Review:
+    """검토 자료를 준비해요. 후보 번호는 늘 같은 지도의 자동 후보 순서예요.
+
+    에이전트 제안을 다시 검토할 때도 자동 후보에서 새로 시작해요. 웹 지도에 붙는 번호와 설명 속 번호가 같아야 하고,
+    이미 고친 사각형을 또 고치지 않게 하려는 거예요. 저장하면 검토한 제안(zone)이 replaced가 돼요.
+    """
     slam_map = db.get(SlamMap, zone.slam_map_id)
+    base = zone
+    if zone.source != "auto":
+        base = (
+            db.scalar(
+                select(KeepoutZone)
+                .where(KeepoutZone.slam_map_id == zone.slam_map_id, KeepoutZone.source == "auto")
+                .order_by(KeepoutZone.id.desc())
+                .limit(1)
+            )
+            or zone
+        )
     info = mk.MapInfo(
         resolution=slam_map.resolution,
         origin_x=slam_map.origin_x,
@@ -51,7 +67,7 @@ def prepare(db: Session, robot: Robot, zone: KeepoutZone) -> Review:
         free_thresh=slam_map.free_thresh,
     )
     grid = mk.to_grid(mk.read_pgm(slam_map.image), info)
-    return Review(robot, zone, grid, mk.small_dots(grid), review.numbered(zone.rects), _spots(db, robot))
+    return Review(robot, zone, grid, mk.small_dots(grid), review.numbered(base.rects), _spots(db, robot))
 
 
 def _spots(db: Session, robot: Robot) -> list[dict]:

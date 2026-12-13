@@ -221,7 +221,15 @@ def test_review_full_flow_saves_agent_proposal(setup_client, monkeypatch):
     assert client.get(f"/logs/{run.id}").json()["steps"][2]["stepType"] == "propose"
 
     # 관리자 화면: 지도의 금지구역 목록에 에이전트 제안이 설명과 함께 보이고, 적용하면 로봇이 받아요
-    keepouts = client.get(f"/robots/{robot.id}/slam-map").json()["keepouts"]
+    latest = client.get(f"/robots/{robot.id}/slam-map").json()
+    assert latest["review"] == {
+        "runId": str(run.id),
+        "trigger": "manual",
+        "status": "done",
+        "summary": "통로 하나를 열었어요",
+        "startedAt": latest["review"]["startedAt"],
+    }
+    keepouts = latest["keepouts"]
     assert [(k["source"], k["status"]) for k in keepouts] == [("agent", "proposed"), ("auto", "replaced")]
     assert keepouts[0]["summary"] == agent.summary and keepouts[0]["runId"] == str(run.id)
     assert client.post(f"/robots/{robot.id}/keepouts/{agent.id}/apply").json()["status"] == "applied"
@@ -232,6 +240,34 @@ def test_review_full_flow_saves_agent_proposal(setup_client, monkeypatch):
     floor = mk.room_floor(room_grid())
     auto_mask = mk.rasterize(auto.rects, mask.shape, ROOM_INFO)
     assert mk.overlap(mask, answer, floor) > mk.overlap(auto_mask, answer, floor)  # 사람이 만든 것과 더 가까워져요
+
+
+def test_review_again_starts_from_auto_candidates(setup_client, monkeypatch):
+    """에이전트 제안을 다시 검토해도 자동 후보 번호(웹 지도 번호)로 시작하고, 저장하면 그 제안을 대체해요."""
+    client, db = setup_client
+    robot, auto = uploaded(client, db)
+    FakeLLM(
+        monkeypatch,
+        [tool_call("save_keepout", "c1", why="열어요", changes=OPEN, summary="의자 다리예요.")],
+        [tool_call("finish", "c2", why="끝", summary="끝났어요")],
+    )
+    first = keepout_reviewer.run_review(db, robot, auto)
+    agent = db.scalar(select(KeepoutZone).where(KeepoutZone.agent_run_id == first.id))
+
+    fake = FakeLLM(
+        monkeypatch,
+        [tool_call("save_keepout", "c3", why="그대로 둬요", changes=[], summary="다시 봐도 같아요.")],
+        [tool_call("finish", "c4", why="끝", summary="끝났어요")],
+    )
+    second = keepout_reviewer.run_review(db, robot, agent)
+    basics = json.loads(fake.seen[0][0]["content"])
+    keys = ("x0", "y0", "x1", "y1")
+    assert [{k: c[k] for k in keys} for c in basics["candidates"]] == [{k: r[k] for k in keys} for r in auto.rects]
+    assert [g["between"] for g in basics["gaps"] if not g["robot_can_pass"]] == [[1, 3]]
+    again = db.scalar(select(KeepoutZone).where(KeepoutZone.agent_run_id == second.id))
+    assert again.rects == auto.rects and again.status == "proposed"
+    db.refresh(agent)
+    assert agent.status == "replaced"
 
 
 def test_review_reports_tool_errors_and_saves_once(setup_client, monkeypatch):
@@ -340,11 +376,20 @@ def test_review_api_starts_background_run(setup_client, monkeypatch):
 
     again = client.post(f"/robots/{robot.id}/keepouts/{auto.id}/review")
     assert again.status_code == 409 and again.json()["code"] == "keepout_review_running"
+    assert client.get(f"/robots/{robot.id}/slam-map").json()["review"]["status"] == "running"
+
+    # 30분 넘게 running이면 멈춘 것으로 보고 다시 검토할 수 있어요
+    run.started_at = run.started_at - slam_maps.STALE_REVIEW
+    db.commit()
+    review = client.get(f"/robots/{robot.id}/slam-map").json()["review"]
+    assert (review["status"], review["summary"]) == ("failed", "검토가 끝나지 않고 멈췄어요. 다시 검토해 주세요")
+    assert client.post(f"/robots/{robot.id}/keepouts/{auto.id}/review").status_code == 202
 
     # LLM이 있으면 지도를 올릴 때 검토가 자동으로 시작돼요
     response = client.put("/robot/slam-map", json=upload_body(), headers=robot_headers(robot))
     upload_run = db.get(AgentRun, int(response.json()["reviewRunId"]))
     assert upload_run.trigger == "map_upload"
     assert started[-1] == (upload_run.id, int(response.json()["keepout"]["id"]))
+    assert len(started) == 3
     decided = client.post(f"/robots/{robot.id}/keepouts/{auto.id}/review")  # 새 지도로 replaced된 후보
     assert decided.status_code == 409 and decided.json()["code"] == "keepout_already_decided"
