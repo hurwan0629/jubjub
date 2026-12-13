@@ -3106,3 +3106,241 @@ textarea {
     width: auto;
   }
 }
+/* 배정 변경 · 지도를 한 줄에 둬요 */
+.rl-manage-row {
+  display: inline-flex;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+/* W-05 지도 금지구역 */
+.ko {
+  display: grid;
+  gap: 20px;
+}
+.ko-meta {
+  color: var(--muted);
+  font-size: 14px;
+}
+.ko-empty {
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: 240px;
+  text-align: center;
+}
+.ko-empty p {
+  color: var(--muted);
+}
+.ko-review {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.ko-review-info {
+  background: var(--soft);
+  color: var(--brand-text);
+}
+.ko-review-warn {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.ko-spinner {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 2px solid var(--selected);
+  border-top-color: var(--brand);
+  border-radius: 50%;
+  animation: ko-spin 0.9s linear infinite;
+}
+@keyframes ko-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.ko-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(300px, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .ko-body {
+    grid-template-columns: 1fr;
+  }
+}
+.ko-map-card {
+  display: grid;
+  gap: 14px;
+  min-height: 0;
+}
+.ko-map-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ko-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ko-map {
+  position: relative;
+  margin: 0 auto;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--neutral-bg);
+}
+.ko-map img,
+.ko-map svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.ko-map img {
+  image-rendering: pixelated;
+}
+.ko-zone {
+  fill: var(--error);
+  fill-opacity: 0.38;
+  stroke: var(--error);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.ko-candidate {
+  fill: none;
+  stroke: var(--brand-deep);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+  vector-effect: non-scaling-stroke;
+}
+.ko-number {
+  fill: var(--brand-deep);
+  font-size: 6px;
+  font-weight: 700;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 1.5px;
+}
+.ko-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.ko-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ko-legend i {
+  width: 16px;
+  height: 12px;
+  border-radius: 3px;
+}
+.ko-legend-zone {
+  background: var(--error-bg);
+  border: 1.5px solid var(--error);
+}
+.ko-legend-candidate {
+  border: 1.5px dashed var(--brand-deep);
+}
+.ko-legend-wall {
+  background: var(--text);
+}
+.ko-list {
+  display: grid;
+  gap: 12px;
+}
+.ko-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 2px solid transparent;
+  border-radius: 16px;
+  background: var(--card);
+}
+.ko-card.on {
+  border-color: var(--brand);
+}
+.ko-card.old {
+  opacity: 0.6;
+}
+.ko-card-pick {
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.ko-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 16px;
+}
+.ko-card-meta {
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.ko-summary {
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.ko-time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.ko-status {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ko-proposed {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+.ko-applied {
+  background: var(--done-bg);
+  color: var(--done-text);
+}
+p.ko-applied {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.ko-dismissed,
+.ko-replaced {
+  background: var(--neutral-bg);
+  color: var(--text-disabled);
+}
+.ko-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

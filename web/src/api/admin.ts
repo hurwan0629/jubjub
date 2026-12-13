@@ -1,5 +1,5 @@
 ﻿// 총관리자 기능은 항상 실제 서버를 사용해요. 목업으로 승인 성공을 표시하지 않아요.
-import { request } from './client';
+import { request, requestBlob } from './client';
 import type { ManagedPark } from './types';
 
 export type RegistrationStatus = 'pending' | 'approved' | 'rejected';
@@ -305,3 +305,58 @@ export async function getParkDailyReport(
     generatedAt: new Date().toISOString(),
   };
 }
+
+// ---------- SLAM 지도 금지구역 (keepout) ----------
+
+/** SLAM 좌표(m) 사각형이에요. */
+export type KeepoutRect = { x0: number; y0: number; x1: number; y1: number };
+/** auto: 코드 자동 계산 · agent: 검토 에이전트가 고친 제안 · manual: 관리자가 고쳐 적용 */
+export type KeepoutSource = 'auto' | 'agent' | 'manual';
+/** replaced: 새 지도·새 제안·다른 적용으로 대체됨 */
+export type KeepoutStatus = 'proposed' | 'applied' | 'dismissed' | 'replaced';
+export type Keepout = {
+  id: string;
+  mapId: string;
+  source: KeepoutSource;
+  status: KeepoutStatus;
+  rects: KeepoutRect[];
+  blockedCells: number;
+  summary: string | null;
+  runId: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+};
+export type KeepoutReview = {
+  runId: string;
+  trigger: 'map_upload' | 'manual' | string;
+  status: 'running' | 'done' | 'failed';
+  summary: string | null;
+  startedAt: string;
+};
+export type SlamMap = {
+  id: string;
+  name: string;
+  resolution: number;
+  origin: number[];
+  width: number;
+  height: number;
+  createdAt: string;
+  keepouts: Keepout[];
+  review: KeepoutReview | null;
+};
+const robotPath = (robotId: string) => `/robots/${encodeURIComponent(robotId)}`;
+/** 로봇이 가장 최근에 올린 지도와 그 지도의 금지구역들이에요. 지도가 없으면 404(slam_map_not_found)예요. */
+export const getSlamMap = (robotId: string, signal?: AbortSignal) =>
+  request<SlamMap>(`${robotPath(robotId)}/slam-map`, { signal });
+/** 금지구역 없이 지도만 그린 PNG예요. 금지구역은 화면에서 겹쳐 그려요. */
+export const getSlamMapImage = (robotId: string, mapId: string, signal?: AbortSignal) =>
+  requestBlob(`${robotPath(robotId)}/slam-maps/${encodeURIComponent(mapId)}/preview.png`, { signal });
+export const applyKeepout = (robotId: string, keepoutId: string) =>
+  request<Keepout>(`${robotPath(robotId)}/keepouts/${encodeURIComponent(keepoutId)}/apply`, { method: 'POST' });
+export const dismissKeepout = (robotId: string, keepoutId: string) =>
+  request<Keepout>(`${robotPath(robotId)}/keepouts/${encodeURIComponent(keepoutId)}/dismiss`, { method: 'POST' });
+/** 검토 에이전트를 다시 돌려요 (202). 끝나면 지도의 금지구역 목록에 에이전트 제안이 생겨요. */
+export const reviewKeepout = (robotId: string, keepoutId: string) =>
+  request<{ runId: string }>(`${robotPath(robotId)}/keepouts/${encodeURIComponent(keepoutId)}/review`, {
+    method: 'POST',
+  });

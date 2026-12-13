@@ -136,7 +136,8 @@ export function AdminPage({ onLogout }: { onLogout: () => void }) {
         <main className="admin-main">
           {/* 홈은 인사말 제목을 AdminHome이 직접 보여줘요 */}
           {/* 공원별 보고는 목록 · 일일 보고 제목을 ParkReports가 직접 보여줘요 (W-03 일일 보고는 뒤로 가기 줄이 있어요) */}
-          {tab !== 'home' && tab !== 'reports' && <h1>{tab === 'managers' ? '관리자 보기' : '로봇 목록'}</h1>}
+          {/* 로봇 목록은 제목을 RobotList가 직접 보여줘요 (W-05 지도 금지구역은 뒤로 가기 줄이 있어요) */}
+          {tab === 'managers' && <h1>관리자 보기</h1>}
           {tab === 'home' ? (
             <AdminHome
               registrations={rows}
