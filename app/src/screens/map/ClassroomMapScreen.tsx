@@ -1,57 +1,47 @@
 // A-02 시연 장소 지도 (실시간 · 지난 순찰). 서버 기준점으로 기존 순찰 지점을 자동 변환해요.
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import type { ManagedPark } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, Text } from '@/components';
 import { classroomDemo } from '@/config/classroomDemo';
-import { useClassroomRobots, useClassroomRoute, useClassroomDetections } from '@/hooks/useClassroomDemo';
-import { isPatrolling, livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
+import { useClassroomRobots, useClassroomRoute } from '@/hooks/useClassroomDemo';
+import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { icons } from '@/icons';
-import { colors, layout, radius, softShadow, space } from '@/theme';
+import { colors, layout, softShadow, space } from '@/theme';
 import { geoToCanvas, isRobotFresh, referenceTargets } from '@/utils/classroomCoordinates';
 import { formatTime } from '@/utils/date';
 import { loopPath } from '@/utils/route';
 
+import { Classroom3dCanvas } from './Classroom3dCanvas';
 import { ClassroomCanvas } from './ClassroomCanvas';
-import { MapRefreshArea } from './MapRefreshArea';
+import { PastMapViewport } from './PastMapViewport';
+import type { PastMapViewportHandle } from './PastMapViewport';
 import { errorText, geoOf, pathCoords, patrolHeadline } from './pastPatrol';
 import { PastPatrolPanel } from './PastPatrolPanel';
 import { usePastPatrol } from './usePastPatrol';
 
 type Props = { park: ManagedPark; onBack: () => void; onEditRoute: () => void };
 export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
-  const { robots, error, now, refresh: refreshRobots } = useClassroomRobots(park);
+  const { robots, error, now } = useClassroomRobots(park);
   const [selectedId, setSelectedId] = useState<string>();
   const robot = robots.find((item) => item.id === selectedId) ?? robots[0];
-  const { route, error: routeError, refresh: refreshRoute } = useClassroomRoute(park, robot?.id);
+  const { route, error: routeError } = useClassroomRoute(park, robot?.id);
   const markers = route ? referenceTargets(route) : [];
-  const { detections, refresh: refreshDetections } = useClassroomDetections(robot?.id);
   const [layer, setLayer] = useState<'live' | 'past'>('live');
   const [bodyHeight, setBodyHeight] = useState(600);
-  const [zoom, setZoom] = useState(1);
+  const viewport = useRef<PastMapViewportHandle>(null);
   const pastOn = layer === 'past';
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
-  // 실시간: 순찰 중이면 로봇이 계산한 지나갈 경로(점선)와 지나간 경로(실선)를 그려요.
-  const livePaths = useLivePaths(!pastOn && robot && isPatrolling(robot.status) ? [robot.id] : []);
+  // 전체 순찰 경로와 현재 Nav2 예정 경로를 함께 보여줘요.
+  const livePaths = useLivePaths(!pastOn && robot ? [robot.id] : []);
   const livePath = robot ? livePaths[robot.id] : undefined;
-  const liveRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);
-  const liveTrail = useMemo(() => livePathCoords(livePath?.trail), [livePath]);
-  const { data: pastPath, refresh: refreshPath } = usePatrolPath(
-    pastOn && past.selected?.hasPath ? past.selected.id : undefined,
-    planned,
-  );
-  const refreshMap = async () => {
-    await Promise.all([
-      refreshRobots(),
-      refreshRoute(),
-      refreshDetections(),
-      ...(pastOn ? [past.refresh(), refreshPath()] : []),
-    ]);
-  };
+  const liveRoute = useMemo(() => livePathCoords(livePath?.plan), [livePath]);
+  const fullRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);
+  const { data: pastPath } = usePatrolPath(pastOn && past.selected?.hasPath ? past.selected.id : undefined, planned);
   const stops = [
     ...(pastPath?.errors ?? []).map((e, i) => ({
       id: `error-${i}`,
@@ -71,6 +61,8 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
     robot?.lat != null &&
     robot.lng != null &&
     !geoToCanvas(park.bounds, classroomDemo, { latitude: robot.lat, longitude: robot.lng }).inside;
+  const MapCanvas = pastOn ? ClassroomCanvas : Classroom3dCanvas;
+
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title={park.name} onBack={onBack} />
@@ -79,21 +71,22 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
         <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={104} />
       </FilterBar>
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        <MapRefreshArea onRefresh={refreshMap}>
-          <View style={[s.canvas, { transform: [{ scale: zoom }] }]}>
-            <ClassroomCanvas
+        <View style={s.canvas}>
+          <PastMapViewport key={layer} ref={viewport} enabled={pastOn}>
+            <MapCanvas
               key={classroomDemo.mapId}
               bounds={park.bounds}
               robots={pastOn ? [] : robots}
               selectedRobotId={robot?.id}
               markers={markers}
-              detections={pastOn ? [] : detections}
+              detections={[]}
               now={now}
-              planned={pastOn ? undefined : liveRoute.length > 1 ? liveRoute : planned}
-              walked={pastOn ? pathCoords(pastPath) : liveTrail}
+              patrolRoute={pastOn ? undefined : fullRoute}
+              planned={pastOn ? undefined : liveRoute}
+              walked={pastOn ? pathCoords(pastPath) : undefined}
               stops={pastOn ? stops : undefined}
             />
-          </View>
+          </PastMapViewport>
           <View style={s.liveBadge}>
             <Icon source={icons.radio} size={16} />
             <Text variant="12-semibold" color={robot?.status === 'error' && !pastOn ? 'error' : 'brandText'}>
@@ -106,32 +99,34 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
                     : `실시간 · ${robot?.lastSeenAt ? formatTime(new Date(robot.lastSeenAt)) : '--:--'} 갱신`}
             </Text>
           </View>
-          <View style={pastOn ? s.pastControls : s.controls}>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom(1)}
-              accessibilityRole="button"
-              accessibilityLabel="지도 가운데로"
-            >
-              <Icon source={icons.locateFixed} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom((value) => Math.min(3, value + 0.25))}
-              accessibilityRole="button"
-              accessibilityLabel="확대"
-            >
-              <Icon source={icons.plus} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => setZoom((value) => Math.max(1, value - 0.25))}
-              accessibilityRole="button"
-              accessibilityLabel="축소"
-            >
-              <Icon source={icons.minus} size={20} />
-            </Pressable>
-          </View>
+          {pastOn ? (
+            <View style={s.pastControls}>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => viewport.current?.reset()}
+                accessibilityRole="button"
+                accessibilityLabel="지도 가운데로"
+              >
+                <Icon source={icons.locateFixed} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => viewport.current?.zoomIn()}
+                accessibilityRole="button"
+                accessibilityLabel="확대"
+              >
+                <Icon source={icons.plus} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => viewport.current?.zoomOut()}
+                accessibilityRole="button"
+                accessibilityLabel="축소"
+              >
+                <Icon source={icons.minus} size={20} />
+              </Pressable>
+            </View>
+          ) : null}
           {!pastOn ? (
             <View style={s.bottomInfo}>
               {robots.length > 1 ? (
@@ -151,24 +146,10 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
                   {routeError?.message || error?.message || '지도 밖 좌표가 있어요. 공원 기준점을 확인해 주세요.'}
                 </Text>
               ) : null}
-              <View style={s.legend}>
-                {[
-                  { icon: icons.legendBot, label: '로봇' },
-                  { icon: icons.legendRecycle, label: '분리수거장' },
-                  { icon: icons.legendHand, label: '집기 불가' },
-                ].map((item) => (
-                  <View key={item.label} style={s.legendItem}>
-                    <Icon source={item.icon} size={18} />
-                    <Text variant="11-regular" color="textSub">
-                      {item.label}
-                    </Text>
-                  </View>
-                ))}
-              </View>
               <Button label="경로 편집" onPress={onEditRoute} />
             </View>
           ) : null}
-        </MapRefreshArea>
+        </View>
         {pastOn ? (
           <PastPatrolPanel
             availableHeight={bodyHeight}
@@ -217,14 +198,4 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   bottomInfo: { position: 'absolute', bottom: 14, left: space[16], right: space[16], gap: space[12] },
-  legend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    paddingHorizontal: space[12],
-    paddingVertical: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    ...softShadow,
-  },
-  legendItem: { alignItems: 'center', gap: 5 },
 });

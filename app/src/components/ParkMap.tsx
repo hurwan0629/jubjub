@@ -157,7 +157,7 @@ function NaverParkMap({
             key={line.id}
             coords={line.coords}
             color={line.color}
-            width={line.solid ? 4 : 3}
+            width={line.width ?? (line.solid ? 4 : 3)}
             pattern={line.solid ? [] : [5, 6]}
           />
         ))}

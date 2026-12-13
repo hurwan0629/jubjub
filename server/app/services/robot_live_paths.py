@@ -1,8 +1,8 @@
-"""순찰 중 로봇이 보낸 지나갈 경로(patrol_route)와 지나간 경로(patrol_trail)를 메모리에 둬요.
+"""순찰 경로(route), Nav2 예정 경로(plan), 지나간 경로(trail)를 메모리에 둬요.
 
 로봇마다 진행 중인 순찰의 최신 경로 하나만 보관해요. 단일 서버 프로세스 전제이고,
 서버를 재시작하면 사라져요. 지나간 경로는 로봇이 계속 다시 보내서 곧 채워지지만,
-지나갈 경로는 순찰 시작 때 한 번만 오므로 다음 순찰까지 비어 있어요.
+전체 순찰 경로는 시작 때 한 번, Nav2 경로는 /plan이 바뀔 때마다 받아요.
 """
 
 import logging
@@ -16,7 +16,7 @@ from app.services.robot_coordinates import to_geo
 
 logger = logging.getLogger(__name__)
 
-KINDS = {"patrol_route": "route", "patrol_trail": "trail"}
+KINDS = {"patrol_route": "route", "patrol_plan": "plan", "patrol_trail": "trail"}
 _latest: dict[int, dict] = {}
 
 
@@ -67,8 +67,12 @@ def _with_geo(anchors, points):
 
 
 def current(robot_id, task_id, anchors):
-    """진행 중인 순찰(task_id)의 지나갈 경로와 지나간 경로. 없으면 빈 목록이에요."""
+    """진행 중인 순찰의 route·trail·plan을 각각 돌려줘요. 없으면 빈 목록이에요."""
     entry = _latest.get(robot_id)
     if entry is None or task_id is None or entry["patrol_id"] != task_id:
-        return [], []
-    return _with_geo(anchors, entry.get("route", [])), _with_geo(anchors, entry.get("trail", []))
+        return [], [], []
+    return (
+        _with_geo(anchors, entry.get("route", [])),
+        _with_geo(anchors, entry.get("trail", [])),
+        _with_geo(anchors, entry.get("plan", [])),
+    )

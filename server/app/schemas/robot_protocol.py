@@ -92,7 +92,7 @@ class ErrorInput(Input):
 
 
 class PatrolPathInput(Input):
-    """patrol_route(지나갈 경로)와 patrol_trail(지나간 경로)은 모양이 같아요. 점 개수 상한은 서비스에서 설정으로 확인해요."""
+    """patrol_route·patrol_plan·patrol_trail의 공통 형식이에요. 점 개수 상한은 서비스에서 확인해요."""
 
     patrol_id: Identifier
     points: list[Position] = Field(max_length=100000)
@@ -113,6 +113,7 @@ DATA_TYPES = {
     "error": ErrorInput,
     "ack": AckInput,
     "patrol_route": PatrolPathInput,
+    "patrol_plan": PatrolPathInput,
     "patrol_trail": PatrolPathInput,
 }
 
@@ -128,6 +129,7 @@ class RobotMessage(Input):
         "error",
         "ack",
         "patrol_route",
+        "patrol_plan",
         "patrol_trail",
     ]
     message_id: UUID

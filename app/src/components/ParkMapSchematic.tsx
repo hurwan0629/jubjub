@@ -130,7 +130,7 @@ export function ParkMapSchematic({
                 points={line.points}
                 fill="none"
                 stroke={line.color}
-                strokeWidth={line.solid ? 4 : 3}
+                strokeWidth={line.width ?? (line.solid ? 4 : 3)}
                 strokeDasharray={line.solid ? undefined : '5 6'}
                 strokeLinecap="round"
               />
