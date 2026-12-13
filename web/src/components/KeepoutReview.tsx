@@ -13,7 +13,7 @@ import {
   reviewNotice,
 } from '../utils/keepout';
 
-const REVIEW_POLL_MS = 4000; // 검토 중일 때 다시 불러오는 간격
+const POLL_MS = 4000; // 검토 중이거나 지도를 기다릴 때 다시 불러오는 간격
 type Action = 'apply' | 'dismiss';
 
 export function KeepoutReview({ robot, onBack }: { robot: api.AdminRobot; onBack: () => void }) {
@@ -58,13 +58,14 @@ export function KeepoutReview({ robot, onBack }: { robot: api.AdminRobot; onBack
     return () => controller.abort();
   }, [load]);
 
-  // 검토가 도는 동안에만 자주 다시 불러와요
+  // 검토가 도는 동안과 아직 지도가 없을 때만 자주 다시 불러와요 (지도를 올리면 바로 보여요)
   const running = map?.review?.status === 'running';
+  const waiting = running || map === null;
   useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => void load(), REVIEW_POLL_MS);
+    if (!waiting) return;
+    const timer = setInterval(() => void load(), POLL_MS);
     return () => clearInterval(timer);
-  }, [running, load]);
+  }, [waiting, load]);
 
   // 지도 그림은 지도가 바뀔 때만 받아요
   const mapId = map?.id;
@@ -174,7 +175,7 @@ export function KeepoutReview({ robot, onBack }: { robot: api.AdminRobot; onBack
       {map === null ? (
         <section className="board ko-empty">
           <h2>아직 올린 지도가 없어요</h2>
-          <p>{robot.name}이 SLAM으로 지도를 만들어 올리면 금지구역 후보가 자동으로 생겨요.</p>
+          <p>{robot.name}이 SLAM으로 지도를 만들어 올리면 여기에 바로 보이고, 금지구역 후보가 자동으로 생겨요.</p>
         </section>
       ) : null}
 
@@ -397,7 +398,8 @@ function ConfirmDialog({
 
 const round = (n: number) => Math.round(n * 10) / 10;
 function when(iso: string) {
-  const d = new Date(iso);
+  // 시간대가 빠진 시각(로컬 SQLite 시연 DB)은 서버가 UTC로 저장한 것이라 UTC로 읽어요
+  const d = new Date(/(Z|[+-]\d\d:?\d\d)$/i.test(iso) ? iso : `${iso}Z`);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
