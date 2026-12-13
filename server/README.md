@@ -179,3 +179,5 @@ DB 0015의 상태·기록을 사용하는 API, 로봇 토큰 발급, WebSocket �
 로봇 API는 WebSocket과 같은 `X-Robot-Id` + `Authorization: Bearer <로봇 토큰>`으로 인증해요.
 
 LLM이 설정돼 있으면 지도를 올린 뒤 금지구역 검토 에이전트(`agent/keepout_reviewer.py`)가 뒤에서 후보를 검토해요. 로봇보다 좁은 틈을 열거나 잡음 후보를 뺀 제안(source `agent`)과 설명(`summary`)을 새로 만들고, 실행은 판단 로그(kind `keepout`)에 남아요. 실험은 `python -m pytest scripts/keepout_experiment.py -p no:cacheprovider -q -s` (메모리 DB, 실제 LLM)예요.
+
+시연(로봇·공용 DB 없이): `python scripts/keepout_demo.py setup`으로 로컬 SQLite 시연 DB(`server/.keepout-demo/`)를 만들고, 그 DB로 서버·웹을 켠 뒤 `python scripts/keepout_demo.py upload`로 로봇 대신 room_04 지도를 올려요. 자세한 순서는 스크립트 맨 위 설명에 있어요.
