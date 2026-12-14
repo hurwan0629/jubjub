@@ -48,6 +48,8 @@ build/
 devel/
 install/
 logs/
+# 앱의 판단 로그 화면은 실행 로그 폴더가 아니라 소스 코드예요.
+!/app/src/screens/logs/
 *.bag
 .catkin_workspace
 .catkin_tools/
@@ -91,3 +93,11 @@ server/tests/test_*.py
 
 # 로컬 개발용 SQLite DB (server/app/scripts, jubjub-server-local)
 server/local.db
+
+# Firebase native build credentials remain local / EAS file variables
+google-services.json
+GoogleService-Info.plist
+
+# Generated repository analysis
+/graphify-out/
+.ruff_cache/

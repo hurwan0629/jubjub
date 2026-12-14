@@ -5,6 +5,7 @@
 /** 로봇 상태 (화면설계서 A-01 로봇 상태 카드 + 연결 끊김 예외) */
 export type RobotState =
   | 'returning'
+  | 'paused' // 순찰 중지로 그 자리에 멈춤 (재개 · 복귀 · 위치 초기화 대기)
   | 'patrolling' // 순찰 중
   | 'picking' // 줍는 중
   | 'toStation' // 분리수거장 이동 중
@@ -154,7 +155,7 @@ export type AssignedRobot = {
   name: string;
   serialNo: string;
   parkId: string | null;
-  status: 'idle' | 'working' | 'returning' | 'emptying' | 'offline' | 'error';
+  status: 'idle' | 'working' | 'returning' | 'paused' | 'emptying' | 'offline' | 'error';
   slamX: number | null;
   slamY: number | null;
   lat: number | null;
@@ -260,6 +261,7 @@ export type NotificationType =
   | 'unpickable'
   | 'lowBattery'
   | 'patrol' // 순찰을 시작하지 못함 (서버 patrol_missed)
+  | 'missedPoint' // 순찰 지점을 건너뜀 (서버 point_skipped)
   | 'robotAssignment' // 로봇 배정 요청 승인 · 반려
   | 'dailyReport'
   | 'other'; // 앱이 아직 모르는 서버 알림 종류
@@ -303,28 +305,51 @@ export type AppNotification = {
 };
 
 /** 판단 로그 유형 (A-08 필터) */
-export type DecisionType = 'plan' | 'recapture' | 'pick' | 'store' | 'empty' | 'notify' | 'route' | 'teleop' | 'report';
+export type DecisionType = 'report' | 'reorder' | 'proposal';
+export type DecisionStatus = 'running' | 'done' | 'failed';
 
 /** GET /logs */
 export type Decision = {
   id: string;
   type: DecisionType;
   time: string; // 'HH:mm'
+  startedAt: string; // UTC ISO 시각
+  status: DecisionStatus;
   title: string;
   details: string[];
 };
 
-/** GET /reports/{date} */
+export type DecisionStep = {
+  seq: number;
+  stepType: string;
+  title: string;
+  reason: string | null;
+  tool: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  createdAt: string;
+};
+
+export type DecisionDetail = Decision & { steps: DecisionStep[] };
+
+/** 일일 보고 재질 (detections.material과 같은 값) */
+export type ReportMaterial = 'plastic' | 'can' | 'glass' | 'general';
+
+/** 일일 보고 카드 종류: 못 주운 쓰레기 · 로봇 오류 · 건너뛴 순찰 지점 */
+export type UnresolvedKind = 'unpickable' | 'robotError' | 'missedPoint';
+
+/** GET /reports/{date} (API 명세서 9-1 DailyReportResponse) */
 export type DailyReport = {
-  date: string; // 'YYYY-MM-DD'
-  summary: string;
-  pickups: number;
-  pickSuccessRate: number; // 0~100
-  patrols: number;
-  stationVisits: number;
-  byMaterial: { slot: Slot; count: number }[];
-  hourly: { range: string; count: number }[];
-  unresolved: { kind: 'unpickable' | 'robotError' | 'missedPoint'; title: string; body: string }[];
+  date: string; // 'YYYY-MM-DD' 한국 날짜
+  summary: string; // 지난 날은 GPT(실패하면 템플릿), 오늘은 템플릿 문장
+  pickups: number; // 수거 성공 개수
+  pickSuccessRate: number; // 0~100, 소수 첫째 자리. 시도가 없으면 0.0
+  patrols: number; // 그날 시작한 순찰 수 (중지 · 중단 · 시작 못 함 · 진행 중 포함)
+  stationVisits: number; // 분리수거장 이동 수
+  byMaterial: { material: ReportMaterial; count: number }[]; // 항상 4개
+  hourly: { range: string; count: number }[]; // '00–02' … '22–24' 항상 12개
+  unresolved: { kind: UnresolvedKind; title: string; body: string }[]; // 0~3개
+  checkPoints: string[]; // 현장에서 확인할 일 0~3개. GPT 요약일 때만
 };
 export type ParkChange = {
   id: string;
@@ -343,4 +368,116 @@ export type ParkChange = {
   createdAt: string;
   reviewedAt: string | null;
   conflictingManagerName: string | null;
+};
+
+/** 순찰 결과. running은 아직 끝나지 않은 순찰이에요. */
+export type PatrolResult = 'completed' | 'stopped' | 'aborted' | 'missed' | 'running';
+
+/** A-02 지도 - 지난 순찰: 그날 순찰 목록 한 줄 (GET /patrols?date=YYYY-MM-DD, 최신이 먼저) */
+export type PatrolSummary = {
+  id: string;
+  robotName: string;
+  startedAt: string; // ISO
+  endedAt: string | null; // 진행 중이면 null
+  result: PatrolResult;
+  pickups: number; // 주운 쓰레기
+  failed: number; // 줍지 못한 쓰레기
+  errors: number; // 순찰 중 오류
+  distanceM: number | null; // 실제로 다닌 거리 (경로가 없으면 null)
+  hasPath: boolean; // 저장된 경로가 있는지 (끝난 순찰만 있어요)
+};
+
+/** 로봇이 지나간 점 하나. 위치는 SLAM 좌표(x, y)와 위경도를 둘 다 받아요. */
+export type PatrolPathPoint = {
+  t: string; // ISO
+  x: number | null;
+  y: number | null;
+  latitude: number | null; // 공원 기준점이 없던 때는 null
+  longitude: number | null;
+};
+
+/** 지난 순찰에서 탐지 · 오류가 생긴 곳. 위경도는 공원 기준점이 없던 때 null이에요. */
+export type PatrolPathPosition = {
+  x: number | null;
+  y: number | null;
+  latitude: number | null;
+  longitude: number | null;
+};
+
+/** A-02 지도 - 지난 순찰: 순찰 하나의 경로와 그때 생긴 탐지 · 오류 (GET /patrols/{id}/path) */
+export type PatrolPath = {
+  taskId: string;
+  points: PatrolPathPoint[]; // 경로가 없으면 빈 배열
+  detections: (PatrolPathPosition & {
+    id: string;
+    material: 'plastic' | 'can' | 'glass' | 'general';
+    pickupResult: 'collected' | 'failed' | null;
+    time: string;
+  })[];
+  errors: (PatrolPathPosition & { code: string; action: string; time: string })[];
+};
+
+/** 운영 개선 제안 종류: 지점 확인 · 순찰 순서 바꾸기 · 시간표 추가 */
+export type ProposalKind = 'check_point' | 'reorder_points' | 'add_schedule';
+
+/** 제안 상태: 대기 · 적용 · 무시 · 만료(경로·시간표가 바뀌어 쓸 수 없게 됨) */
+export type ProposalStatus = 'pending' | 'applied' | 'dismissed' | 'expired';
+
+/** 순찰 지점 ID. 서버는 숫자, 목업은 'p1' 같은 글자예요. 경로의 PatrolPoint.id와 String()으로 비교해요. */
+export type ProposalPointId = number | string;
+
+/**
+ * 제안 근거 한 개. 에이전트가 적은 그대로라 키가 정해져 있지 않아요 (안쪽 키는 snake_case).
+ * tool: 어느 도구 결과인지. 기본 자료면 "basics"이고 key에 어느 자료인지 적혀요.
+ * 예) { tool: 'get_point_detail', point_id: 15, skipped: 3, reason: '길이 막혀요' }
+ */
+export type ProposalEvidence = { tool: string; key?: string } & Record<string, unknown>;
+
+type ProposalBase = {
+  id: string;
+  robotId: string;
+  runId: string; // 제안을 만든 에이전트 실행 (GET /logs/{runId})
+  title: string;
+  summary: string;
+  reason: string;
+  evidence: ProposalEvidence[]; // 1~5개
+  status: ProposalStatus;
+  dismissReason: string | null;
+  createdAt: string; // ISO
+  decidedAt: string | null; // 적용 · 무시 · 만료된 시각
+};
+
+/** GET /robots/{robotId}/proposals (API 명세서 9-4). kind마다 change 모양이 달라요. */
+export type Proposal = ProposalBase &
+  (
+    | { kind: 'check_point'; change: { point_id: ProposalPointId } } // 적용해도 경로는 그대로, 확인 기록만 남아요
+    | { kind: 'reorder_points'; change: { order: ProposalPointId[] } } // 경로를 이 순서로 다시 저장해요
+    | { kind: 'add_schedule'; change: { run_at: string; repeat: ScheduleRepeat } } // 시간표에 한 줄 더해요
+  );
+
+/** POST /robots/{robotId}/proposals/generate 응답 (202) */
+export type ProposalGenerateStarted = { runId: string; status: 'running' };
+
+/** 에이전트 실행의 단계 하나 (GET /logs/{runId} steps) */
+export type AgentRunStep = {
+  seq: number;
+  stepType: 'collect' | 'query' | 'validate' | 'decide' | 'propose' | 'report';
+  title: string;
+  reason: string | null;
+  tool: string | null;
+  input: Record<string, unknown>;
+  output: Record<string, unknown>;
+  createdAt: string;
+};
+
+/** 운영 개선 제안 실행 (GET /logs?type=proposal, GET /logs/{runId}) */
+export type ProposalRun = {
+  id: string;
+  type: 'proposal';
+  time: string; // 시작 시각 'HH:mm' (한국 시간)
+  startedAt: string;
+  status: 'running' | 'done' | 'failed';
+  title: string; // 끝나면 실행 요약 (예: 제안 2개를 만들었어요)
+  details: string[];
+  steps?: AgentRunStep[]; // GET /logs/{runId}에만 있어요
 };

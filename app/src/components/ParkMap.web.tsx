@@ -14,7 +14,8 @@ import 'leaflet/dist/leaflet.css';
 type MapRuntime = { lib: typeof Leaflet; map: Leaflet.Map; group: Leaflet.LayerGroup };
 
 export function ParkMap(props: ParkMapProps) {
-  const { bounds, area, markers, route, routes, children, faded, style, ref } = props;
+  const { bounds, area, markers, route, routes, focus, focusBottomInset = 0, children, faded, style, ref } = props;
+  const focusKey = (focus ?? []).map((p) => `${p.latitude},${p.longitude}`).join(';');
   const container = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   useEffect(() => {
@@ -86,13 +87,28 @@ export function ParkMap(props: ParkMapProps) {
     };
   }, [attempt]);
 
+  // 지도를 다시 불러올 때마다 bounds가 새 객체로 와요. 값이 같으면 보던 화면을 그대로 둬요.
+  const boundsKey = `${bounds.southWest.latitude},${bounds.southWest.longitude},${bounds.northEast.latitude},${bounds.northEast.longitude}`;
   useEffect(() => {
     if (!runtime) return;
-    const extent = runtime.lib.latLngBounds(mapCoordinate(bounds.southWest), mapCoordinate(bounds.northEast));
+    const { southWest, northEast } = latest.current.bounds;
+    const extent = runtime.lib.latLngBounds(mapCoordinate(southWest), mapCoordinate(northEast));
     runtime.map.setMaxBounds(extent.pad(0.5));
     runtime.map.invalidateSize();
     runtime.map.fitBounds(extent, { padding: [24, 24], animate: false });
-  }, [runtime, bounds]);
+  }, [runtime, boundsKey]);
+
+  // 고른 경로가 다 보이게 맞춰요 (focusKey가 바뀔 때만)
+  useEffect(() => {
+    const points = latest.current.focus ?? [];
+    if (!runtime || points.length === 0) return;
+    runtime.map.fitBounds(runtime.lib.latLngBounds(points.map(mapCoordinate)), {
+      paddingTopLeft: [40, 80],
+      paddingBottomRight: [40, 40 + focusBottomInset],
+      maxZoom: 18,
+      animate: false,
+    });
+  }, [runtime, focusKey, focusBottomInset]);
 
   useEffect(() => {
     if (!runtime) return;

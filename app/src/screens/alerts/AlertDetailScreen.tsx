@@ -23,13 +23,14 @@ const TYPE_TONE: Record<NotificationType, Tone> = {
   unpickable: 'warn',
   lowBattery: 'error',
   patrol: 'warn',
+  missedPoint: 'warn',
   robotAssignment: 'brand',
   dailyReport: 'brand',
   other: 'neutral',
 };
 
 /** 로봇 상태 알림 (위치 보기 + 조치 완료) */
-const ROBOT_ALERTS = new Set<NotificationType>(['robotError', 'lowBattery', 'patrol']);
+const ROBOT_ALERTS = new Set<NotificationType>(['robotError', 'lowBattery', 'patrol', 'missedPoint']);
 
 function whenText(n: AppNotification) {
   return n.time.includes(':') && !n.time.includes('월') && !n.time.includes('어제') ? `오늘 ${n.time}` : n.time;

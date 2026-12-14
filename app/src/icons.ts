@@ -43,6 +43,7 @@ export const icons = {
   // 보고
   datePrev: require('../assets/icons/date-prev.svg'),
   dateNext: require('../assets/icons/date-next.svg'),
+  calendar: require('../assets/icons/calendar.svg'), // A-02 지도 - 지난 순찰 날짜 고르기
   reportHand: require('../assets/icons/report-hand.svg'),
   reportAlert: require('../assets/icons/report-alert.svg'),
   reportRoute: require('../assets/icons/report-route.svg'),

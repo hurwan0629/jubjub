@@ -5,11 +5,13 @@
 """
 
 from app.core.db import Base
+from app.models.agent import AgentProposal, AgentRun, AgentStep
 from app.models.daily_report import DailyReport
 from app.models.notification_push import NotificationPushDelivery
 from app.models.operations import ParkChangeRequest
 from app.models.park_catalog import ParkCatalogEntry
 from app.models.patrol import Park, PatrolPoint, Route, RoutePoint, Schedule
+from app.models.patrol_path import PatrolPath
 from app.models.robot import Robot, RobotState
 from app.models.robot_assignment import RobotAssignmentRequest, RobotAssignmentRequestRobot
 from app.models.robot_protocol import RobotError, RobotMessageReceipt, RobotTaskPoint
@@ -23,6 +25,7 @@ __all__ = [
     "User",
     "Park",
     "PatrolPoint",
+    "PatrolPath",
     "Route",
     "RoutePoint",
     "Schedule",
@@ -41,4 +44,7 @@ __all__ = [
     "NotificationPushDelivery",
     "PushToken",
     "DailyReport",
+    "AgentProposal",
+    "AgentRun",
+    "AgentStep",
 ]

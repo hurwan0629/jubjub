@@ -1,13 +1,13 @@
 """순찰 기록을 먼저 확정하고 로봇의 수락·종료를 따로 처리해요."""
 
 from datetime import UTC, datetime, timedelta
-from math import isfinite
 
 from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.models import Park, PatrolPoint, RecyclingStation, RobotTask, Route, RoutePoint
+from app.services import patrol_path
 from app.services.robot_api import owned_robot, task_response
 from app.services.robot_coordinates import to_slam
 from app.services.robot_protocol import active_tasks, notify, robot_record, utc
@@ -27,51 +27,30 @@ def _missed(db, task, when):
     )
 
 
-def debug_plan(db, user, robot_id):
-    robot = owned_robot(db, user, robot_id)
-    route = db.scalar(select(Route).where(
-        Route.robot_id == robot.id, Route.park_id == robot.park_id, Route.is_active.is_(True)
-    ))
+def _active_route(db, robot, park):
+    route = db.scalar(
+        select(Route).where(Route.robot_id == robot.id, Route.park_id == park.id, Route.is_active.is_(True))
+    )
     if route is None:
         raise AppError(409, "활성 순찰 경로를 먼저 저장해 주세요", code="robot_route_required")
-    points = db.execute(
-        select(RoutePoint.seq, PatrolPoint.name)
-        .join(PatrolPoint, RoutePoint.point_id == PatrolPoint.id)
-        .where(RoutePoint.route_id == route.id).order_by(RoutePoint.seq)
-    ).all()
-    return {"routeId": str(route.id), "points": [{"seq": seq, "name": name} for seq, name in points],
-            "position": {"x": robot.slam_x, "y": robot.slam_y}, "status": robot.status}
+    return route
 
 
-def _debug_data(robot, route, points, coordinates):
-    if coordinates["routeId"] != str(route.id):
-        raise AppError(409, "경로가 변경됐어요. 다시 조회해 주세요", code="debug_route_changed")
-    selected = coordinates["points"]
-    seqs = [point["seq"] for point in selected]
-    if not seqs or len(seqs) != len(set(seqs)):
-        raise AppError(422, "서로 다른 seq를 사용해 주세요", code="debug_point_invalid")
-    x, y = robot.slam_x, robot.slam_y
-    if (x is None or y is None or not isfinite(x) or not isfinite(y)
-            or robot.last_seen_at is None
-            or (datetime.now(UTC) - utc(robot.last_seen_at)).total_seconds() > get_settings().robot_heartbeat_timeout_seconds):
-        raise AppError(409, "최신 SLAM 위치가 필요해요", code="debug_pose_required")
-    for point in [coordinates["home"], *selected]:
-        if not all(isfinite(point[key]) for key in ("x", "y")):
-            raise AppError(422, "유효한 SLAM 좌표를 입력해 주세요", code="debug_goal_invalid")
-    return {"home": coordinates["home"], "points": sorted(selected, key=lambda point: point["seq"])}
+def _home(db, park, route):
+    """경로의 출발·종료 분리수거장을 로봇 지도 좌표로 바꿔요."""
+    station = db.get(RecyclingStation, route.default_station_id)
+    if station is None or station.park_id != park.id or station.deleted_at:
+        raise AppError(409, "경로의 분리수거장을 확인해 주세요", code="robot_station_invalid")
+    return to_slam(park.anchor_points, station.lat, station.lng)
 
 
-def prepare_start(db, user, robot_id, connected, trigger, planned=None, *, debug_coordinates=None):
+def prepare_start(db, user, robot_id, connected, trigger, planned=None):
     try:
         robot = owned_robot(db, user, robot_id, lock=True) if user else robot_record(db, robot_id, lock=True)
         park = db.get(Park, robot.park_id) if robot.park_id else None
         if park is None or park.status != "approved":
             raise AppError(409, "승인된 공원에 로봇을 할당해 주세요", code="robot_park_required")
-        route = db.scalar(
-            select(Route).where(Route.robot_id == robot.id, Route.park_id == park.id, Route.is_active.is_(True))
-        )
-        if route is None:
-            raise AppError(409, "활성 순찰 경로를 먼저 저장해 주세요", code="robot_route_required")
+        route = _active_route(db, robot, park)
         when = planned or datetime.now(UTC)
         if planned:
             existing = db.scalar(
@@ -86,8 +65,6 @@ def prepare_start(db, user, robot_id, connected, trigger, planned=None, *, debug
                 db.rollback()
                 return existing.id, None
         busy = bool(active_tasks(db, robot.id)) or robot.status != "idle" or not connected
-        if debug_coordinates is not None and busy:
-            raise AppError(409, "연결된 대기 로봇만 테스트할 수 있어요", code="debug_robot_busy")
         task = RobotTask(
             park_id=park.id, robot_id=robot.id, task_type="patrol", route_id=route.id, trigger=trigger, started_at=when
         )
@@ -97,9 +74,7 @@ def prepare_start(db, user, robot_id, connected, trigger, planned=None, *, debug
         if busy:
             _missed(db, task, when)
         else:
-            station = db.get(RecyclingStation, route.default_station_id)
-            if station is None or station.park_id != park.id or station.deleted_at:
-                raise AppError(409, "경로의 분리수거장을 확인해 주세요", code="robot_station_invalid")
+            home = _home(db, park, route)
             points = db.execute(
                 select(RoutePoint.seq, PatrolPoint)
                 .join(PatrolPoint, RoutePoint.point_id == PatrolPoint.id)
@@ -108,32 +83,11 @@ def prepare_start(db, user, robot_id, connected, trigger, planned=None, *, debug
             ).all()
             if not points:
                 raise AppError(409, "순찰 지점을 먼저 저장해 주세요", code="robot_route_required")
-            if debug_coordinates is not None:
-                data = {"patrol_id": task.id, **_debug_data(robot, route, points, debug_coordinates)}
-                # 도착 이벤트가 요청한 모든 seq를 찾도록 디버그 작업에 비활성 경로를 만들어요.
-                debug_route = Route(
-                    park_id=park.id, robot_id=robot.id, default_station_id=route.default_station_id,
-                    is_active=False, created_by=user.id,
-                )
-                db.add(debug_route)
-                db.flush()
-                for point in data["points"]:
-                    # shortcut: SLAM 좌표만 정확하고 위경도는 필수 칼럼의 임시값이에요. 위경도 표시가 필요해지면 별도 저장해요.
-                    debug_point = PatrolPoint(
-                        park_id=park.id, name=f"Debug seq {point['seq']}",
-                        lat=points[0][1].lat, lng=points[0][1].lng,
-                        slam_x=point["x"], slam_y=point["y"], deleted_at=when,
-                    )
-                    db.add(debug_point)
-                    db.flush()
-                    db.add(RoutePoint(route_id=debug_route.id, seq=point["seq"], point_id=debug_point.id))
-                task.route_id = debug_route.id
-            else:
-                data = {
-                    "patrol_id": task.id,
-                    "home": to_slam(park.anchor_points, station.lat, station.lng),
-                    "points": [{"seq": seq, **to_slam(park.anchor_points, point.lat, point.lng)} for seq, point in points],
-                }
+            data = {
+                "patrol_id": task.id,
+                "home": home,
+                "points": [{"seq": seq, **to_slam(park.anchor_points, point.lat, point.lng)} for seq, point in points],
+            }
         db.commit()
         return task.id, data
     except Exception:
@@ -141,13 +95,13 @@ def prepare_start(db, user, robot_id, connected, trigger, planned=None, *, debug
         raise
 
 
-def finish_start(db, robot_id, task_id, accepted, *, debug=False):
+def finish_start(db, robot_id, task_id, accepted):
     try:
         robot = robot_record(db, robot_id, lock=True)
         task = db.get(RobotTask, task_id)
         if accepted:
             route = db.get(Route, task.route_id)
-            if not debug and route.applied_at is None:
+            if route.applied_at is None:
                 route.applied_at = datetime.now(UTC)
             if task.ended_at is None and robot.status == "idle":
                 robot.status = "working"
@@ -160,33 +114,98 @@ def finish_start(db, robot_id, task_id, accepted, *, debug=False):
         raise
 
 
-async def start(db, user, robot_id, connections, trigger="request", planned=None, *, debug_coordinates=None):
-    task_id, data = prepare_start(
-        db, user, robot_id, connections.connected(robot_id), trigger, planned,
-        debug_coordinates=debug_coordinates,
-    )
+async def start(db, user, robot_id, connections, trigger="request", planned=None):
+    task_id, data = prepare_start(db, user, robot_id, connections.connected(robot_id), trigger, planned)
     if data is None:
         return task_response(db.get(RobotTask, task_id))
     # 응답을 받지 못하면 실제 출발했을 수도 있어 기록을 진행 중으로 남겨 재접속 때 대조해요.
     result = await connections.command(robot_id, "patrol_start", data, get_settings().robot_command_timeout_seconds)
-    response = finish_start(db, robot_id, task_id, result.result == "accepted", debug=debug_coordinates is not None)
+    response = finish_start(db, robot_id, task_id, result.result == "accepted")
     return {**response, "accepted": result.result == "accepted", "reason": result.reason}
 
 
-async def stop(db, user, robot_id, connections):
+async def _patrol_command(db, user, robot_id, connections, kind, allowed, status):
+    """진행 중인 순찰에 명령을 보내고, 로봇이 수락하면 상태를 바꿔요. 실제 종료는 patrol_end를 기다려요."""
     robot = owned_robot(db, user, robot_id, lock=True)
     tasks = active_tasks(db, robot.id)
     if not tasks:
         db.rollback()
         raise AppError(409, "진행 중인 순찰이 없어요", code="robot_task_not_active")
+    if robot.status not in allowed:
+        db.rollback()
+        if kind == "patrol_stop":
+            raise AppError(409, "순찰 중일 때만 중지할 수 있어요", code="robot_not_working")
+        raise AppError(409, "순찰을 중지한 뒤에 선택해 주세요", code="robot_not_paused")
     task_id = tasks[0].id
     db.rollback()
     result = await connections.command(
-        robot_id, "patrol_stop", {"patrol_id": task_id}, get_settings().robot_command_timeout_seconds
+        robot_id, kind, {"patrol_id": task_id}, get_settings().robot_command_timeout_seconds
     )
     robot = robot_record(db, robot_id, lock=True)
     task = db.get(RobotTask, task_id)
     if result.result == "accepted" and task.ended_at is None:
-        robot.status = "returning"
+        if status == "returning" and robot.status != "returning":
+            notify(
+                db,
+                robot.park_id,
+                robot.id,
+                "patrol_returning",
+                "분리수거장 복귀 요청을 수락했어요",
+                "로봇이 복귀 중이에요. 종료 결과를 기다리고 있어요",
+                datetime.now(UTC),
+            )
+        robot.status = status
     db.commit()
     return {"taskId": str(task_id), "accepted": result.result == "accepted", "reason": result.reason}
+
+
+async def stop(db, user, robot_id, connections):
+    """그 자리에 멈춰요(paused). 이후 재개·복귀·위치 초기화 중 하나를 골라요."""
+    return await _patrol_command(db, user, robot_id, connections, "patrol_stop", ("working", "returning"), "paused")
+
+
+async def resume(db, user, robot_id, connections):
+    return await _patrol_command(db, user, robot_id, connections, "patrol_resume", ("paused",), "working")
+
+
+async def return_home(db, user, robot_id, connections):
+    return await _patrol_command(db, user, robot_id, connections, "patrol_return", ("paused",), "returning")
+
+
+async def reset_pose(db, user, robot_id, connections):
+    """사람이 로봇을 분리수거장으로 옮긴 뒤 로봇이 그 위치를 다시 잡게 해요."""
+    robot = owned_robot(db, user, robot_id, lock=True)
+    if robot.status in ("working", "returning"):
+        db.rollback()
+        raise AppError(409, "로봇이 움직이는 중이에요. 순찰을 먼저 중지해 주세요", code="robot_moving")
+    park = db.get(Park, robot.park_id) if robot.park_id else None
+    if park is None or park.status != "approved":
+        db.rollback()
+        raise AppError(409, "승인된 공원에 로봇을 할당해 주세요", code="robot_park_required")
+    try:
+        home = _home(db, park, _active_route(db, robot, park))
+    except Exception:
+        db.rollback()
+        raise
+    db.rollback()
+    result = await connections.command(
+        robot_id, "pose_reset", {"position": {**home, "yaw": 0.0}}, get_settings().robot_command_timeout_seconds
+    )
+    accepted = result.result == "accepted"
+    closed = None
+    try:
+        robot = robot_record(db, robot_id, lock=True)
+        if accepted:
+            # 멈춰 있던 순찰은 관리자가 끝낸 것이라 stopped, 오류로 멈춘 순찰은 aborted로 닫아요.
+            outcome = "stopped" if robot.status == "paused" else "aborted"
+            now = datetime.now(UTC)
+            for task in active_tasks(db, robot.id):
+                task.result, task.ended_at = outcome, max(now, utc(task.started_at))
+                patrol_path.flush(db, task)
+                closed = task.id
+            robot.status = "idle"
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return {"taskId": str(closed) if closed else None, "accepted": accepted, "reason": result.reason}

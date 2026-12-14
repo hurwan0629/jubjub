@@ -111,6 +111,8 @@ def _process(db, job: NotificationPushDelivery, now: datetime):
                 {
                     "to": token.token,
                     "sound": "default",
+                    "priority": "high",
+                    "channelId": "robot-alerts",
                     "title": "JUBJUB",
                     "body": "새 알림이 도착했어요. 앱에서 확인해 주세요.",
                     "data": {"notificationId": str(notification.id), "type": notification.notification_type},

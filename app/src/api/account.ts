@@ -1,5 +1,7 @@
 // 계정 · 알림 설정 API (C-02 설정)
+
 import { mockFor, mockResponse, request, setAuthToken } from './client';
+import { disableDevicePush } from './devicePushSession';
 import { mockNotificationSettings, mockProfile } from './mock/account';
 import { getMockSession } from './mock/onboarding';
 import type { NotificationSettings, Profile } from './types';
@@ -24,7 +26,8 @@ export function updateNotificationSettings(patch: Partial<NotificationSettings>)
 }
 
 /** 로그아웃: 저장한 토큰을 지워요. 서버 로그아웃 경로는 API 명세서(KAN-23)가 나오면 붙여요. */
-export function logout(): Promise<void> {
+export async function logout(): Promise<void> {
+  await disableDevicePush();
   setAuthToken(null);
   return Promise.resolve();
 }

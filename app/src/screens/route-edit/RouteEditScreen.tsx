@@ -6,20 +6,11 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { saveRouteConfig } from '@/api/route';
 import type { LatLng, PatrolPoint, RouteConfig } from '@/api/types';
-import {
-  Button,
-  FilterChip,
-  Header,
-  Icon,
-  MapHint,
-  ParkMap,
-  PointList,
-  PointNameSheet,
-  ScheduleList,
-  Text,
-} from '@/components';
+import { Button, FilterChip, Header, Icon, MapHint, PointList, PointNameSheet, ScheduleList, Text } from '@/components';
 import type { ParkMapMarker } from '@/components';
+import { ClassroomParkMap } from '@/components/ClassroomParkMap';
 import { PatrolRobotScope } from '@/components/PatrolRobotScope';
+import { classroomDemo } from '@/config/classroomDemo';
 import { useRouteConfig } from '@/hooks/useRoute';
 import { useStations } from '@/hooks/useStations';
 import { icons } from '@/icons';
@@ -157,7 +148,8 @@ function RouteEditor({
 
       {tab === 'route' ? (
         <ScrollView contentContainerStyle={s.scroll}>
-          <ParkMap
+          <ClassroomParkMap
+            catalogId={draft.catalogId}
             style={s.map}
             bounds={draft.bounds}
             area={draft.area}
@@ -184,7 +176,13 @@ function RouteEditor({
           ) : blocked ? (
             <MapHint tone="error" text="로봇이 갈 수 없는 위치예요" />
           ) : (
-            <MapHint text="지도를 꾹 눌러 지점을 추가할 수 있어요" />
+            <MapHint
+              text={
+                classroomDemo.enabled && classroomDemo.catalogIds.includes(draft.catalogId ?? '')
+                  ? '도면의 교실 안을 눌러 지점을 추가할 수 있어요'
+                  : '지도를 꾹 눌러 지점을 추가할 수 있어요'
+              }
+            />
           )}
           {/* 비우러 갈 분리수거장 (C-02에서 삭제가 막혔을 때 여기서 바꿔요) */}
           {stations && stations.length > 1 ? (

@@ -7,8 +7,10 @@ import time
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import Field, ValidationError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.config import get_settings
 from app.core.db import get_db
@@ -16,7 +18,8 @@ from app.core.errors import AppError, error_body
 from app.models import Park
 from app.routers.patrol import DB, Admin
 from app.schemas.robot_protocol import Finite, Input, RobotMessage
-from app.services import robot_api, robot_commands, robot_protocol
+from app.services import robot_api, robot_commands, robot_live_paths, robot_protocol
+from app.services.live_path_stream import snapshot
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["robot-protocol"])
@@ -49,6 +52,11 @@ def state(robot_id: RobotID, db: DB, user: Admin):
     return robot_api.state(db, user, robot_id)
 
 
+@router.get("/robots/{robot_id}/live-path", summary="진행 중인 순찰의 지나갈 경로와 지나간 경로")
+def live_path(robot_id: RobotID, db: DB, user: Admin):
+    return robot_api.live_path(db, user, robot_id)
+
+
 @router.get("/robots/{robot_id}/tasks")
 def tasks(robot_id: RobotID, db: DB, user: Admin, limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
     return robot_api.records(db, user, robot_id, "tasks", limit, offset)
@@ -76,9 +84,24 @@ async def start(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.start(db, user, robot_id, request.app.state.robot_connections)
 
 
-@router.post("/robots/{robot_id}/patrol/stop")
+@router.post("/robots/{robot_id}/patrol/stop", summary="순찰 중지 (그 자리에 멈춤)")
 async def stop(robot_id: RobotID, db: DB, user: Admin, request: Request):
     return await robot_commands.stop(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/resume", summary="멈춘 순찰 재개")
+async def resume(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.resume(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/patrol/return", summary="멈춘 순찰을 끝내고 분리수거장 복귀")
+async def return_home(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.return_home(db, user, robot_id, request.app.state.robot_connections)
+
+
+@router.post("/robots/{robot_id}/pose/reset", summary="분리수거장으로 옮긴 로봇의 위치 초기화")
+async def reset_pose(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    return await robot_commands.reset_pose(db, user, robot_id, request.app.state.robot_connections)
 
 
 @router.put("/park/anchors")
@@ -107,7 +130,6 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
         if not raw_id.isdecimal() or not 0 < int(raw_id) <= 9223372036854775807:
             raise AppError(401, "로봇 인증 정보를 확인해 주세요", code="robot_unauthorized")
         robot_id = int(raw_id)
-        # print(f"robot_id:{robot_id}, token: {token}")
         robot_protocol.authenticate(db, robot_id, token)
         db.rollback()
     except AppError:
@@ -130,38 +152,31 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                 db.expire_all()
                 robot_protocol.authenticate(db, robot_id, token)
                 db.rollback()
-                decoded = json.loads(raw)
-                if isinstance(decoded, dict) and decoded.get("type") == "debug_frame":
-                    # Best-effort developer telemetry: no ACK, DB write or heartbeat extension.
-                    if get_settings().robot_debug_enabled and connection.ready:
-                        try:
-                            connection.debug.accept_frame(decoded)
-                        except (ValueError, AppError):
-                            connection.debug.dropped_frames += 1
-                            connection.debug.record("local", "debug_frame_invalid")
-                    continue
-                message = RobotMessage.model_validate(decoded)
+                message = RobotMessage.model_validate(json.loads(raw))
                 if not connection.ready and message.type != "hello":
                     raise AppError(409, "hello 메시지를 먼저 보내 주세요", code="robot_hello_required")
                 if message.type == "ack":
                     if connections.resolve(connection, message):
                         connection.last_seen = time.monotonic()
-                        connection.debug.record("rx", "ack", message.request_id)
+                    continue
+                if message.type in robot_live_paths.KINDS:
+                    # 지나갈 경로·지나간 경로: 메모리에 최신 것만 두고 답(ack)은 보내지 않아요.
+                    robot_live_paths.receive(db, robot_id, message)
+                    socket.app.state.live_path_stream.publish(robot_id)
+                    connection.last_seen = time.monotonic()
                     continue
                 response = robot_protocol.process_message(db, robot_id, message)
-                connection.debug.record("rx", message.type, message.message_id)
+                if message.type in {"hello", "patrol_end", "error"}:
+                    socket.app.state.live_path_stream.publish(robot_id)
                 connection.last_seen = time.monotonic()
                 if message.type == "hello":
                     connection.ready = True
                 if response:
                     await socket.send_json(response)
-                    connection.debug.record("tx", "ack", message.message_id)
             except (ValidationError, ValueError):
-                connection.debug.record("local", "robot_message_invalid")
                 db.rollback()
                 await socket.send_json(error_body(422, "로봇 메시지 형식을 확인해 주세요", "robot_message_invalid"))
             except AppError as exc:
-                connection.debug.record("local", exc.code)
                 db.rollback()
                 await socket.send_json(error_body(exc.status, exc.message, exc.code))
                 if exc.status == 401:
@@ -179,3 +194,43 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                 logger.warning("로봇 연결 종료 상태를 저장하지 못했어요: %s", robot_id)
             # 상태 저장 뒤에 양보해야 새 연결의 hello를 offline으로 덮어쓰지 않아요.
             await connections._close(connection, 4000)
+
+
+@socket_router.websocket("/ws/robots/{robot_id}/live-path")
+async def live_path_socket(socket: WebSocket, robot_id: RobotID, db: Annotated[Session, Depends(get_db)]):
+    await socket.accept()
+    try:
+        auth = await asyncio.wait_for(socket.receive_json(), 10)
+        token = auth.get("token") if isinstance(auth, dict) else None
+        if not isinstance(token, str) or not token:
+            await socket.close(code=4401)
+            return
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+        with socket.app.state.live_path_stream.subscribe(robot_id) as changed:
+            while True:
+                changed.clear()
+                body = await run_in_threadpool(snapshot, db, credentials, robot_id)
+                await socket.send_json(body)
+                # 경로 변경과 연결 종료를 함께 기다려 구독자를 정리해요.
+                update = asyncio.create_task(changed.wait())
+                disconnected = asyncio.create_task(socket.receive())
+                try:
+                    done, _ = await asyncio.wait(
+                        {update, disconnected}, timeout=30, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if disconnected in done:
+                        if disconnected.result()["type"] != "websocket.disconnect":
+                            await socket.close(code=4400)
+                        break
+                finally:
+                    update.cancel()
+                    disconnected.cancel()
+                    await asyncio.gather(update, disconnected, return_exceptions=True)
+    except AppError as exc:
+        await socket.close(code=4401 if exc.status == 401 else 4403)
+    except (TimeoutError, ValueError):
+        await socket.close(code=4401)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        db.rollback()

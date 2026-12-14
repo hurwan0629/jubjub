@@ -7,11 +7,23 @@
 from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import uuid4
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 
 from app.agent.stats import collect_day
 from app.core.security import create_access_token
-from app.models import Detection, PatrolPoint, Robot, RobotError, RobotTask, RobotTaskPoint
+from app.models import (
+    AgentRun,
+    AgentStep,
+    DailyReport,
+    Detection,
+    PatrolPoint,
+    Robot,
+    RobotError,
+    RobotTask,
+    RobotTaskPoint,
+)
 from app.models.patrol import Route
 from tests import patrol_fixtures
 from tests.patrol_fixtures import choose, config
@@ -178,6 +190,7 @@ def test_empty_day(setup_client):
     assert body["hourly"][-1] == {"range": "22–24", "count": 0}
     assert all(h["count"] == 0 for h in body["hourly"])
     assert body["unresolved"] == []
+    assert body["checkPoints"] == []
 
 
 def test_mixed_day(setup_client):
@@ -323,3 +336,337 @@ def test_report_requires_login(setup_client):
     response = get_report(client)
 
     assert response.status_code == 401, response.text
+
+
+# ---------- 저장·재사용 (daily_reports) ----------
+
+
+def today_kst() -> date:
+    return datetime.now(KST).date()
+
+
+def saved_reports(db) -> list[DailyReport]:
+    db.expire_all()  # API가 같은 세션으로 커밋한 최신 값을 다시 읽어요
+    return list(db.scalars(select(DailyReport)))
+
+
+def test_past_day_is_saved_once(setup_client):
+    """지난 날은 처음 조회할 때 저장하고, 다시 조회해도 새로 만들지 않아요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+
+    first = get_report(client)
+    assert first.status_code == 200, first.text
+    rows = saved_reports(db)
+    assert len(rows) == 1
+    row = rows[0]
+    assert (row.park_id, row.report_date, row.source) == (ctx["park_id"], DAY, "template")
+    assert row.summary == first.json()["summary"]
+    assert row.metrics["pickups"] == 1
+    assert row.check_points == []
+
+    second = get_report(client)
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+    assert db.scalar(select(func.count()).select_from(DailyReport)) == 1
+
+
+def test_saved_summary_is_reused_when_numbers_match(setup_client):
+    """숫자가 그대로면 저장된 문장을 그대로 돌려줘요 (나중에 LLM 문장을 다시 만들지 않게)."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    add_task(db, ctx, kst(10))
+    assert get_report(client).status_code == 200
+
+    row = saved_reports(db)[0]
+    row.summary = "저장된 문장이에요."
+    db.commit()
+
+    assert get_report(client).json()["summary"] == "저장된 문장이에요."
+
+
+def test_late_records_update_saved_report(setup_client):
+    """저장한 뒤 그날 기록이 늦게 들어오면(로봇 재연결 등) 같은 줄을 새 숫자·문장으로 고쳐요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+    before = get_report(client).json()
+
+    add_detection(db, ctx, task, kst(11), material="plastic")
+    after = get_report(client)
+
+    assert after.status_code == 200, after.text
+    assert after.json()["pickups"] == before["pickups"] + 1
+    rows = saved_reports(db)
+    assert len(rows) == 1
+    assert rows[0].metrics["pickups"] == 2
+    assert rows[0].summary == after.json()["summary"] != before["summary"]
+
+
+def test_today_is_not_saved(setup_client):
+    """오늘은 기록이 계속 쌓이는 중이라 계산만 하고 저장하지 않아요."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    response = get_report(client, today_kst())
+
+    assert response.status_code == 200, response.text
+    assert response.json()["date"] == today_kst().isoformat()
+    assert saved_reports(db) == []
+
+
+def test_future_day_is_rejected(setup_client):
+    """아직 오지 않은 날은 400이에요."""
+    client, db = setup_client
+    setup_park(client, db)
+
+    response = get_report(client, today_kst() + timedelta(days=1))
+
+    assert response.status_code == 400, response.text
+    assert response.json()["code"] == "report_date_in_future"
+    assert saved_reports(db) == []
+
+
+# ---------- GPT 요약 (진짜 LLM 대신 가짜 함수) ----------
+# conftest가 LLM_API_KEY를 비워서 기본은 템플릿이에요. 여기서는 daily_report가 가져간 ask_json만 바꿔 끼워요.
+
+
+def fake_llm(monkeypatch, summary: str | None, check_points: list[str] | None = None) -> list[str]:
+    """ask_json을 정해진 답으로 바꿔요. summary=None이면 실패(None)를 흉내 내요. 받은 자료를 calls에 모아요."""
+    calls: list[str] = []
+
+    def fake_ask_json(instructions, data, schema):
+        calls.append(data)
+        return None if summary is None else schema(summary=summary, check_points=check_points or [])
+
+    monkeypatch.setattr("app.agent.daily_report.ask_json", fake_ask_json)
+    return calls
+
+
+def add_one_pickup(client, db) -> dict:
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))  # 잔디광장, 캔 1개 주움
+    return ctx
+
+
+def test_llm_summary_is_saved(setup_client, monkeypatch):
+    """GPT가 성공하면 그 문장과 확인할 것을 source=llm으로 저장해요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["summary"] == "오늘 1번 순찰하며 1개를 주웠어요."
+    row = saved_reports(db)[0]
+    assert row.source == "llm"
+    assert row.summary == "오늘 1번 순찰하며 1개를 주웠어요."
+    assert row.check_points == ["잔디광장 주변을 확인해 주세요."]
+    # 확인할 것은 응답에도 실려 나가요 (앱 화면용)
+    assert response.json()["checkPoints"] == ["잔디광장 주변을 확인해 주세요."]
+    # GPT에는 그날 집계(stats)를 넘겨요
+    assert len(calls) == 1 and '"pickups": 1' in calls[0]
+
+
+def test_llm_is_not_called_again_when_numbers_match(setup_client, monkeypatch):
+    """저장된 보고서의 숫자가 그대로면 GPT를 다시 부르지 않아요 (비용이 한 번만 들어요)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    calls = fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
+
+    first = get_report(client).json()
+    second = get_report(client).json()
+
+    assert len(calls) == 1
+    assert second["summary"] == first["summary"] == "오늘 1번 순찰하며 1개를 주웠어요."
+    assert second["checkPoints"] == first["checkPoints"] == ["잔디광장 주변을 확인해 주세요."]
+
+
+def test_llm_failure_falls_back_to_template(setup_client, monkeypatch):
+    """GPT가 실패하면(None) 템플릿 문장으로 저장해요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, None)
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["summary"].startswith("오늘은 1번 순찰하며 쓰레기 1개를 주웠어요")
+    row = saved_reports(db)[0]
+    assert (row.source, row.check_points) == ("template", [])
+
+
+def test_llm_made_up_number_falls_back_to_template(setup_client, monkeypatch):
+    """GPT 문장에 집계에 없는 숫자가 있으면 버리고 템플릿을 써요 (숫자는 코드가 책임져요)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, "오늘 쓰레기 99개를 주웠어요.", ["확인할 것 없음"])
+
+    response = get_report(client)
+
+    assert response.status_code == 200, response.text
+    assert "99" not in response.json()["summary"]
+    row = saved_reports(db)[0]
+    assert (row.source, row.check_points) == ("template", [])
+
+
+def test_today_never_calls_llm(setup_client, monkeypatch):
+    """오늘은 조회할 때마다 숫자가 바뀌어서 GPT를 부르지 않아요."""
+    client, db = setup_client
+    setup_park(client, db)
+    calls = fake_llm(monkeypatch, "부르면 안 되는 문장이에요.")
+
+    assert get_report(client, today_kst()).status_code == 200
+    assert calls == []
+
+
+# ---------- 판단 로그 (agent_runs·agent_steps) ----------
+# 새 문장을 만들 때만 실행(run) 하나와 단계 두 개(collect → report)를 남겨요. 조회(오늘·재사용)는 남기지 않아요.
+
+
+def saved_runs(db) -> list[AgentRun]:
+    db.expire_all()
+    return list(db.scalars(select(AgentRun).order_by(AgentRun.id)))
+
+
+def saved_steps(db, run_id: int) -> list[AgentStep]:
+    db.expire_all()
+    return list(db.scalars(select(AgentStep).where(AgentStep.run_id == run_id).order_by(AgentStep.seq)))
+
+
+def test_new_report_is_logged_as_run(setup_client):
+    """지난 날 보고서를 처음 만들면 done 실행 하나와 단계 두 개를 남기고, 보고서가 그 실행을 가리켜요."""
+    client, db = setup_client
+    ctx = add_one_pickup(client, db)
+
+    assert get_report(client).status_code == 200
+
+    runs = saved_runs(db)
+    assert len(runs) == 1
+    run = runs[0]
+    assert (run.kind, run.trigger, run.status) == ("daily_report", "manual", "done")
+    assert run.park_id == ctx["park_id"]
+    assert run.robot_id is None  # 일일 보고는 공원 단위예요
+    assert run.summary == f"{DAY} 일일 보고를 만들었어요"
+    assert run.ended_at is not None
+
+    steps = saved_steps(db, run.id)
+    assert [(s.seq, s.step_type) for s in steps] == [(0, "collect"), (1, "report")]
+    assert steps[0].title == f"{DAY} 기록을 모았어요"
+    assert steps[0].output == {"pickups": 1, "failed": 0, "patrols": 1, "errors": 0}
+    assert steps[1].title == "템플릿으로 요약 문장을 만들었어요"
+    assert steps[1].output == {"source": "template", "check_points": 0}
+
+    assert saved_reports(db)[0].run_id == run.id
+
+
+def test_llm_report_step_says_gpt(setup_client, monkeypatch):
+    """GPT로 만들면 문장 단계 제목과 결과에 그게 드러나요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+    fake_llm(monkeypatch, "오늘 1번 순찰하며 1개를 주웠어요.", ["잔디광장 주변을 확인해 주세요."])
+
+    assert get_report(client).status_code == 200
+
+    report_step = saved_steps(db, saved_runs(db)[0].id)[1]
+    assert report_step.title == "GPT로 요약 문장을 만들었어요"
+    assert report_step.output == {"source": "llm", "check_points": 1}
+
+
+def test_reused_and_today_reports_are_not_logged(setup_client):
+    """저장본을 그대로 쓰거나 오늘 보고를 볼 때는 판단이 없어서 실행을 남기지 않아요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    assert get_report(client).status_code == 200  # 새로 만듦 → 실행 1개
+    assert get_report(client).status_code == 200  # 재사용
+    assert get_report(client, today_kst()).status_code == 200  # 오늘
+
+    assert len(saved_runs(db)) == 1
+
+
+def test_late_records_log_new_run_and_point_report_to_it(setup_client):
+    """늦게 들어온 기록으로 보고서를 다시 만들면 새 실행을 남기고, 보고서는 가장 최근 실행을 가리켜요."""
+    client, db = setup_client
+    ctx = setup_park(client, db)
+    task = add_task(db, ctx, kst(10))
+    add_detection(db, ctx, task, kst(10, 30))
+    assert get_report(client).status_code == 200
+
+    add_detection(db, ctx, task, kst(11), material="plastic")
+    assert get_report(client).status_code == 200
+
+    first, second = saved_runs(db)
+    assert first.status == second.status == "done"
+    assert saved_reports(db)[0].run_id == second.id
+    assert saved_steps(db, second.id)[0].output["pickups"] == 2
+
+
+def test_report_bug_marks_run_failed(setup_client, monkeypatch):
+    """DB 말고 다른 오류(코드 버그 등)는 실행을 failed로 남기고 오류를 그대로 올려요 (500)."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    def broken_template(stats):
+        raise RuntimeError("템플릿 버그")
+
+    monkeypatch.setattr("app.agent.daily_report.template_summary", broken_template)
+
+    with pytest.raises(RuntimeError, match="템플릿 버그"):
+        get_report(client)
+
+    run = saved_runs(db)[0]
+    assert (run.status, run.summary) == ("failed", "일일 보고를 만들다 실패했어요")
+    assert run.ended_at is not None
+    # 실패 전에 남긴 집계 단계는 그대로 있어요
+    assert [s.step_type for s in saved_steps(db, run.id)] == ["collect"]
+    assert saved_reports(db) == []
+
+
+def test_report_db_error_returns_503_and_marks_run_failed(setup_client, monkeypatch):
+    """저장하다 DB 오류가 나면 503이고, 실행은 failed로 남고, 보고서는 저장되지 않아요."""
+    client, db = setup_client
+    add_one_pickup(client, db)
+
+    def db_down(*args, **kwargs):
+        raise OperationalError("COMMIT", {}, Exception("연결이 끊겼어요"))
+
+    monkeypatch.setattr("app.agent.logbook.finish_run", db_down)
+
+    response = get_report(client)
+
+    assert response.status_code == 503, response.text
+    assert response.json()["code"] == "report_unavailable"
+    run = saved_runs(db)[0]
+    assert run.status == "failed"
+    assert run.ended_at is not None
+    assert saved_reports(db) == []
+
+
+def test_unresolved_translates_robot_codes():
+    """로봇이 보낸 영어 사유·오류 설명은 한글로 바꾸고, 모르는 영어는 화면에 그대로 내보내지 않아요."""
+    from app.agent.daily_report import build_unresolved, detail_label, reason_label
+
+    stats = {
+        "failed_pickups": [{"time": "11:30:00", "material": "can", "reason": "grasp_failed"}],
+        "errors": [{"time": "10:40:00", "code": "device_failure", "detail": "No data: lidar, camera"}],
+        "skipped_points": [{"time": "10:20:00", "name": "벤치", "reason": "navigation_failed"}],
+    }
+    assert build_unresolved(stats) == [
+        {"kind": "unpickable", "title": "줍지 못한 쓰레기 1개", "body": "11:30:00 캔 · 집지 못함"},
+        {"kind": "robotError", "title": "로봇 오류 1번", "body": "10:40:00 장치 고장 · 신호 없음: 라이다·카메라"},
+        {"kind": "missedPoint", "title": "돌지 못한 순찰 지점 1곳", "body": "10:20:00 벤치 · 길을 찾지 못함"},
+    ]
+    assert reason_label(None) == "사유 없음"
+    assert reason_label("사람이 많아요") == "사람이 많아요"
+    assert reason_label("something_new") == "사유 미상"
+    assert detail_label("Navigation to home failed twice") == "분리수거장 복귀 2번 실패"
+    assert detail_label("battery_voltage=10.6") == "배터리 10.6V"
+    assert detail_label("No data: ") == "센서 신호 없음"
+    assert detail_label("Unexpected stack trace") is None
+    assert detail_label("나뭇가지") == "나뭇가지"

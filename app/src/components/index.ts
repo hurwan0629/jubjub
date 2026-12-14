@@ -10,7 +10,7 @@ export { Header } from './Header';
 export { Icon } from './Icon';
 export { MapHint } from './MapHint';
 export { ParkMap } from './ParkMap';
-export type { ParkMapHandle, ParkMapMarker, ParkMapMarkerKind, ParkMapProps } from './parkMapTypes';
+export type { ParkMapHandle, ParkMapMarker, ParkMapMarkerKind, ParkMapProps, ParkMapRoute } from './parkMapTypes';
 export { PointList } from './PointList';
 export { PointNameSheet } from './PointNameSheet';
 export { ScheduleList } from './ScheduleList';

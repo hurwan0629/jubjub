@@ -8,9 +8,12 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
-from app.routers import api, auth, health, parks, robot_debug
+from app.routers import api, auth, health, parks
 from app.routers.robot_protocol import socket_router
 from app.schemas.common import ErrorResponse
+from app.services.agent_scheduler import agent_loop
+from app.services.live_path_stream import LivePathStream
+from app.services.notification_worker import push_loop
 from app.services.robot_connections import RobotConnections
 from app.services.robot_scheduler import scheduler_loop
 
@@ -28,12 +31,20 @@ def create_app() -> FastAPI:
             if settings.robot_schedule_enabled
             else None
         )
+        push_worker = asyncio.create_task(push_loop()) if settings.expo_push_enabled else None
+        agent_worker = asyncio.create_task(agent_loop()) if settings.agent_enabled else None
         try:
             yield
         finally:
             if worker:
                 worker.cancel()
                 await asyncio.gather(worker, return_exceptions=True)
+            if push_worker:
+                push_worker.cancel()
+                await asyncio.gather(push_worker, return_exceptions=True)
+            if agent_worker:
+                agent_worker.cancel()
+                await asyncio.gather(agent_worker, return_exceptions=True)
             for robot_id in list(app.state.robot_connections.connections):
                 await app.state.robot_connections.disconnect(robot_id, 1001)
 
@@ -45,6 +56,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     app.state.robot_connections = RobotConnections()
+    app.state.live_path_stream = LivePathStream()
 
     app.add_middleware(
         CORSMiddleware,
@@ -61,7 +73,6 @@ def create_app() -> FastAPI:
     app.include_router(parks.router)
     app.include_router(api.router)
     app.include_router(socket_router)
-    app.include_router(robot_debug.router)
 
     return app
 

@@ -44,6 +44,14 @@ test('새 로봇 API는 선택한 로봇으로 순찰 제어와 기록을 조회
   assert.equal(calls.at(-1).method, 'POST');
   await robotProtocol.stopPatrol('7');
   assert.equal(calls.at(-1).url, 'http://localhost:8000/robots/7/patrol/stop');
+  await robotProtocol.resumePatrol('7');
+  assert.equal(calls.at(-1).url, 'http://localhost:8000/robots/7/patrol/resume');
+  assert.equal(calls.at(-1).method, 'POST');
+  await robotProtocol.returnPatrol('7');
+  assert.equal(calls.at(-1).url, 'http://localhost:8000/robots/7/patrol/return');
+  await robotProtocol.resetPose('7');
+  assert.equal(calls.at(-1).url, 'http://localhost:8000/robots/7/pose/reset');
+  assert.equal(calls.at(-1).method, 'POST');
   response = [];
   await robotProtocol.getDetections('7');
   assert.equal(calls.at(-1).url, 'http://localhost:8000/robots/7/detections?limit=20&offset=0');
@@ -60,6 +68,19 @@ test('복귀 중인 로봇도 홈 상태로 표시한다', async () => {
   const robots = await require('../src/api/robot.ts').getHomeRobots();
   assert.equal(robots[0].state, 'returning');
   assert.equal(robots[0].activity, '분리수거장으로 돌아가고 있어요');
+});
+
+test('멈춘 로봇은 멈춤 상태와 멈춘 지점을 보여 준다', async () => {
+  const robot = { id: '7', name: 'A', status: 'paused', batteryVoltage: null, lastSeenAt: null };
+  response = (url) =>
+    url.endsWith('/robots')
+      ? [robot]
+      : url.endsWith('/state')
+        ? { ...robot, currentTaskId: '3', processedPoints: 1 }
+        : { points: [{ name: '정문' }, { name: '분수대' }], schedule: [] };
+  const robots = await require('../src/api/robot.ts').getHomeRobots();
+  assert.equal(robots[0].state, 'paused');
+  assert.equal(robots[0].activity, '순찰 지점 2곳 중 1곳에서 멈췄어요');
 });
 
 test('route writes carry the original catalog and propagate a park change conflict', async () => {
@@ -255,7 +276,7 @@ test('경로를 다시 저장할 때 선택한 분리수거장 ID를 유지한�
   assert.equal(body.stations, undefined);
 });
 
-test('홈은 배정된 로봇의 이름과 상태를 각각 표시하고 가짜 배터리 비율을 만들지 않는다', async () => {
+test('홈은 배정된 로봇의 이름과 상태를 표시하고 수신한 전압으로만 배터리 잔량을 계산한다', async () => {
   const robots = require('../src/api/robot.ts');
   const list = [
     { id: '1', name: '로봇 1', status: 'working', batteryVoltage: 11.8, lastSeenAt: '2026-11-17T05:00:00Z' },
@@ -285,7 +306,7 @@ test('홈은 배정된 로봇의 이름과 상태를 각각 표시하고 가짜 
       ['2', '로봇 2', 'idle'],
     ],
   );
-  assert.equal(home[0].battery, null);
+  assert.equal(home[0].battery, 73);
   assert.equal(home[0].batteryVoltage, 11.8);
   assert.equal(home[1].battery, null);
   // 순찰 중인 로봇은 지점 진행과 다음 지점을 서버 상태와 저장된 경로로 보여 줘요

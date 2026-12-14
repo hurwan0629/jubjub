@@ -5,12 +5,12 @@ from datetime import UTC, datetime, time
 from functools import wraps
 
 from shapely.geometry import Point, Polygon
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.models import Robot, User
+from app.models import AgentProposal, Robot, User
 from app.models.park_catalog import ParkCatalogEntry
 from app.models.patrol import Park, PatrolPoint, Route, RoutePoint, Schedule
 from app.models.station import RecyclingStation
@@ -283,6 +283,17 @@ def _save_route(
         for point in _points(db, previous):
             point.deleted_at = datetime.now(UTC)
         db.flush()
+    if robot_id is not None:
+        # 지점 id가 새로 생겨서, 옛 지점을 가리키는 대기 제안(지점 확인·순서 바꾸기)은 쓸 수 없어요
+        db.execute(
+            update(AgentProposal)
+            .where(
+                AgentProposal.robot_id == robot_id,
+                AgentProposal.status == "pending",
+                AgentProposal.kind.in_(("check_point", "reorder_points")),
+            )
+            .values(status="expired", decided_at=datetime.now(UTC))
+        )
     route = Route(
         park_id=park.id,
         robot_id=robot_id,

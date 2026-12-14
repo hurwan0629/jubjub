@@ -3,8 +3,9 @@ import { Linking, Pressable, ScrollView, StyleSheet, TextInput, View } from 'rea
 
 import { ApiError } from '@/api/client';
 import type { LatLng, Park, ParkArea, ParkBounds, PatrolPoint, PatrolSlot } from '@/api/types';
-import { Icon, MapHint, ParkMap, PointList, PointNameSheet, ScheduleList, Text } from '@/components';
+import { Icon, MapHint, PointList, PointNameSheet, ScheduleList, Text } from '@/components';
 import type { ParkMapMarker } from '@/components';
+import { ClassroomParkMap as ParkMap } from '@/components/ClassroomParkMap';
 import { useParkSearch } from '@/hooks/useParks';
 import { icons } from '@/icons';
 import { colors, layout, radius, softShadow, space, typography } from '@/theme';

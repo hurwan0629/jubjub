@@ -16,12 +16,14 @@ import { DefaultTheme, NavigationContainer } from '@react-navigation/native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { RootNavigator } from '@/navigation';
 import { colors } from '@/theme';
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg } };
 
 export default function App() {
+  usePushNotifications();
   const [loaded] = useFonts({
     Inter_400Regular,
     Inter_500Medium,

@@ -1,4 +1,4 @@
-// A-02 지도. 웹에서는 OpenStreetMap, 개발용 빌드에서는 네이버 지도, Expo Go에서는 도식 지도를 보여 줘요.
+// A-02 지도 (실시간 · 지난 순찰). 웹에서는 OpenStreetMap, 개발용 빌드에서는 네이버 지도, Expo Go에서는 도식 지도를 보여 줘요.
 import type { BottomTabScreenProps } from '@react-navigation/bottom-tabs';
 import type { CompositeScreenProps } from '@react-navigation/native';
 import { useFocusEffect } from '@react-navigation/native';
@@ -7,10 +7,13 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import type { LatLng, MapDetection, SavedRobotRoute, SavedRouteMap } from '@/api/types';
+import type { LatLng, MapDetection, PatrolPath, SavedRobotRoute, SavedRouteMap } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
-import type { ParkMapHandle, ParkMapMarker } from '@/components';
+import type { ParkMapHandle, ParkMapMarker, ParkMapRoute } from '@/components';
+import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
+import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { useSavedRouteMap } from '@/hooks/useMap';
+import { usePatrolPath } from '@/hooks/usePatrols';
 import { selectRobot } from '@/hooks/useSelectedRobot';
 import { icons } from '@/icons';
 import type { RootParams, TabParams } from '@/navigation';
@@ -18,31 +21,13 @@ import { colors, layout, radius, softShadow, space } from '@/theme';
 import { formatTime } from '@/utils/date';
 import { distanceMeters } from '@/utils/geo';
 
+import { ClassroomMapScreen } from './map/ClassroomMapScreen';
+import { MapRefreshArea } from './map/MapRefreshArea';
 import { MapSheet } from './map/MapSheet';
 import type { MapSelection } from './map/MapSheet';
-
-/** 히트맵 칸 크기 (위도 · 경도 약 0.0003도 ≈ 30m). 칸마다 탐지 건수를 숫자로 보여 줘요. */
-const HEAT_CELL = 0.0003;
-
-/** 최근 7일 탐지를 칸으로 묶어요 (A-02 지도 - 발생 히트맵) */
-function heatMarkers(detections: MapDetection[]): ParkMapMarker[] {
-  const cells = new Map<string, { lat: number; lng: number; count: number }>();
-  detections.forEach((d) => {
-    const key = `${Math.round(d.position.latitude / HEAT_CELL)}:${Math.round(d.position.longitude / HEAT_CELL)}`;
-    const cell = cells.get(key) ?? { lat: 0, lng: 0, count: 0 };
-    cell.lat += d.position.latitude;
-    cell.lng += d.position.longitude;
-    cell.count += 1;
-    cells.set(key, cell);
-  });
-  return [...cells.entries()].map(([key, c]) => ({
-    id: `heat-${key}`,
-    kind: 'point' as const,
-    position: { latitude: c.lat / c.count, longitude: c.lng / c.count },
-    label: `${c.count}건`,
-    order: c.count,
-  }));
-}
+import { errorText, geoOf, pathCoords, patrolHeadline } from './map/pastPatrol';
+import { PastPatrolPanel } from './map/PastPatrolPanel';
+import { usePastPatrol } from './map/usePastPatrol';
 
 /** 탐지 위치와 가장 가까운 순찰 지점 이름 (상세 카드 제목) */
 function nearestPlace(data: SavedRouteMap, position: LatLng) {
@@ -58,7 +43,6 @@ function nearestPlace(data: SavedRouteMap, position: LatLng) {
 }
 
 /** 로봇마다 경로 색을 달리해요 (시안: Jubi 1 파랑 · Jubi 2 주황) */
-const ROUTE_COLORS = [colors.brand, colors.robotAlt, colors.brandText, colors.done];
 
 /** 분리수거장에서 출발해 순찰 지점을 순서대로 돌고 분리수거장으로 돌아오는 점선 */
 function loopOf(route: SavedRobotRoute): LatLng[] {
@@ -87,26 +71,48 @@ function markersOf(data: SavedRouteMap): ParkMapMarker[] {
   );
   const robots: ParkMapMarker[] = data.routes.flatMap((route, r) =>
     route.position
-      ? [
-          {
-            id: `robot-${route.robotId ?? r}`,
-            kind: 'robot' as const,
-            position: route.position,
-            label: route.robotName,
-          },
-        ]
+      ? [{ id: `robot-${route.robotId ?? r}`, kind: 'robot', position: route.position, showLabel: false }]
       : [],
   );
   // 집기 불가 쓰레기 (최근 7일, 줍지 못한 것)
-  const unpickable: ParkMapMarker[] = data.detections
-    .filter((d) => d.pickupResult === 'failed')
-    .map((d) => ({
-      id: `detection-${d.id}`,
-      kind: 'unpickable' as const,
-      position: d.position,
-      label: `${MATERIAL_SHORT[d.material]} · ${formatTime(new Date(d.detectedAt))}`,
-    }));
-  return [...stations, ...points, ...unpickable, ...robots];
+  return [...stations, ...points, ...robots];
+}
+
+/** 지난 순찰 지도: 분리수거장 · 그 순찰에서 줍지 못한 쓰레기 · 멈춘 곳 */
+function pastMarkersOf(data: SavedRouteMap, path: PatrolPath | null): ParkMapMarker[] {
+  const stations: ParkMapMarker[] = data.stations.map((st) => ({
+    id: `station-${st.id}`,
+    kind: 'station',
+    position: st.position,
+    label: st.name,
+  }));
+  const failed: ParkMapMarker[] = (path?.detections ?? []).flatMap((d) => {
+    const position = geoOf(d);
+    return d.pickupResult === 'failed' && position
+      ? [
+          {
+            id: `past-detection-${d.id}`,
+            kind: 'unpickable' as const,
+            position,
+            label: `${MATERIAL_SHORT[d.material] ?? '쓰레기'} · ${formatTime(new Date(d.time))}`,
+          },
+        ]
+      : [];
+  });
+  const stops: ParkMapMarker[] = (path?.errors ?? []).flatMap((e, i) => {
+    const position = geoOf(e);
+    return position
+      ? [
+          {
+            id: `past-error-${i}`,
+            kind: 'robot' as const,
+            position,
+            label: `${formatTime(new Date(e.time))} ${errorText(e.code)}`,
+          },
+        ]
+      : [];
+  });
+  return [...stations, ...failed, ...stops];
 }
 
 const MATERIAL_SHORT: Record<MapDetection['material'], string> = {
@@ -116,33 +122,79 @@ const MATERIAL_SHORT: Record<MapDetection['material'], string> = {
   general: '쓰레기',
 };
 
-const LEGEND = [
-  { icon: icons.legendBot, label: '로봇' },
-  { icon: icons.legendRecycle, label: '분리수거장' },
-  { icon: icons.legendHand, label: '집기 불가' },
-];
-
 type Props = CompositeScreenProps<BottomTabScreenProps<TabParams, 'Map'>, NativeStackScreenProps<RootParams>>;
 
-export function MapScreen({ navigation }: Props) {
-  const [layer, setLayer] = useState<'live' | 'heat'>('live');
-  const { data, error, reload } = useSavedRouteMap();
+export function MapScreen(props: Props) {
+  const park = useClassroomDemoPark();
+  return park ? (
+    <ClassroomMapScreen
+      key={`${park.id}:${park.catalogId}`}
+      park={park}
+      onBack={() => props.navigation.navigate('Home')}
+      onEditRoute={() => props.navigation.navigate('RouteEdit')}
+    />
+  ) : (
+    <OutdoorMapScreen {...props} />
+  );
+}
+
+function OutdoorMapScreen({ navigation }: Props) {
+  const [layer, setLayer] = useState<'live' | 'past'>('live');
+  const { data, error, reload, refresh: refreshMapOverview } = useSavedRouteMap();
   const map = useRef<ParkMapHandle>(null);
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
   useFocusEffect(useCallback(() => reload(), [reload]));
 
-  const routes = useMemo(
+  // 로봇이 보낸 전체 경로는 초록, 현재 이동 경로는 진한 파란색 실선으로 표시해요.
+  const robotIds = (data?.routes ?? []).flatMap((route) => (route.robotId ? [route.robotId] : []));
+  const livePaths = useLivePaths(layer === 'live' ? robotIds : []);
+  const routes = useMemo<ParkMapRoute[]>(
     () =>
-      data?.routes.map((route, i) => ({
-        id: route.robotId ?? `route-${i}`,
-        coords: loopOf(route),
-        color: ROUTE_COLORS[i % ROUTE_COLORS.length],
-      })) ?? [],
-    [data],
+      data?.routes.flatMap((route, i) => {
+        const id = route.robotId ?? `route-${i}`;
+        const live = route.robotId ? livePaths[route.robotId] : undefined;
+        const full = livePathCoords(live?.route);
+        const ahead = livePathCoords(live?.plan);
+        return [
+          ...(full.length > 1 ? [{ id: `${id}-full`, coords: full, color: colors.patrolRoute, solid: true }] : []),
+          ...(ahead.length > 1
+            ? [{ id: `${id}-plan`, coords: ahead, color: colors.navPlan, width: 5, solid: true }]
+            : []),
+        ];
+      }) ?? [],
+    [data, livePaths],
   );
+  // 지난 순찰에는 실제로 지나간 길만 그려요. planned는 목업 경로 생성에만 사용해요.
+  const pastOn = layer === 'past';
+  const [bodyHeight, setBodyHeight] = useState(600);
+  const past = usePastPatrol(pastOn);
+  const pastRobotRoute =
+    data?.routes.find((r) => r.robotName === past.selected?.robotName && r.points.length) ??
+    data?.routes.find((r) => r.points.length);
+  const planned = useMemo(() => (pastRobotRoute ? loopOf(pastRobotRoute) : []), [pastRobotRoute]);
+  const { data: pastPath, refresh: refreshPath } = usePatrolPath(
+    pastOn && past.selected?.hasPath ? past.selected.id : undefined,
+    planned,
+  );
+  const refreshMap = async () => {
+    await Promise.all([refreshMapOverview(), ...(pastOn ? [past.refresh(), refreshPath()] : [])]);
+  };
+  const pastRoutes = useMemo<ParkMapRoute[]>(() => {
+    const walked = pathCoords(pastPath);
+    return [
+      ...(walked.length > 1 ? [{ id: 'past-walked', coords: walked, color: colors.brandText, solid: true }] : []),
+    ];
+  }, [pastPath]);
+
+  // 실제로 기록된 경로가 있을 때만 그 경로에 지도를 맞춰요.
+  const pastFocus = useMemo(() => {
+    const walked = pathCoords(pastPath);
+    return walked.length > 1 ? walked : [];
+  }, [pastPath]);
+
   const markers = useMemo(
-    () => (data ? (layer === 'heat' ? heatMarkers(data.detections) : markersOf(data)) : []),
-    [data, layer],
+    () => (data ? (layer === 'past' ? pastMarkersOf(data, pastPath) : markersOf(data)) : []),
+    [data, layer, pastPath],
   );
   const hasRoute = !!data?.routes.some((route) => route.points.length > 0);
   const [selection, setSelection] = useState<MapSelection | null>(null);
@@ -151,7 +203,7 @@ export function MapScreen({ navigation }: Props) {
 
   /** 마커 id → 상세 카드 (A-03) */
   const openMarker = (id: string) => {
-    if (!data || layer === 'heat') return;
+    if (!data || layer === 'past') return;
     if (id.startsWith('detection-')) {
       const detection = data.detections.find((d) => `detection-${d.id}` === id);
       if (detection) setSelection({ kind: 'detection', detection, place: nearestPlace(data, detection.position) });
@@ -177,126 +229,123 @@ export function MapScreen({ navigation }: Props) {
       <FilterBar>
         <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={104} />
         <FilterChip
-          label="히트맵"
-          selected={layer === 'heat'}
+          label="지난 순찰"
+          selected={layer === 'past'}
           onPress={() => {
-            setLayer('heat');
+            setLayer('past');
             setSelection(null);
           }}
-          minWidth={88}
+          minWidth={104}
         />
       </FilterBar>
 
-      <View style={s.body}>
-        {data ? (
-          <ParkMap
-            ref={map}
-            style={s.map}
-            bounds={data.bounds}
-            area={data.area}
-            routes={layer === 'heat' ? undefined : routes}
-            markers={markers}
-            onMarkerPress={openMarker}
-          />
-        ) : (
-          <View style={s.map} />
-        )}
+      <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
+        <MapRefreshArea onRefresh={refreshMap} enabled={!pastOn}>
+          {data ? (
+            <ParkMap
+              ref={map}
+              style={s.map}
+              bounds={data.bounds}
+              area={data.area}
+              routes={layer === 'past' ? pastRoutes : routes}
+              focus={layer === 'past' ? pastFocus : undefined}
+              markers={markers}
+              onMarkerPress={openMarker}
+            />
+          ) : (
+            <View style={s.map} />
+          )}
 
-        {/* 실시간 상태 */}
-        <View style={s.liveBadge}>
-          <Icon source={icons.radio} size={16} />
-          <Text variant="12-semibold" color={stopped && layer === 'live' ? 'error' : 'brandText'}>
-            {layer === 'heat'
-              ? `최근 7일 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`
-              : stopped
-                ? `로봇 오류 · ${stopped.errorSince ? `${formatTime(new Date(stopped.errorSince))}부터 ` : ''}멈춰 있어요`
-                : `실시간 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`}
-          </Text>
-        </View>
-
-        {/* 불러오기 실패 · 아직 경로 없음 */}
-        {error && !data ? (
-          <View style={s.notice}>
-            <Text variant="13-regular" color="error">
-              {error.message}
+          {/* 실시간 상태 */}
+          <View style={[s.liveBadge, pastOn ? s.pastBadge : null]}>
+            <Icon source={icons.radio} size={16} />
+            <Text variant="12-semibold" color={stopped && layer === 'live' ? 'error' : 'brandText'}>
+              {layer === 'past'
+                ? patrolHeadline(past.selected, pastPath, past.patrols)
+                : stopped
+                  ? `로봇 오류 · ${stopped.errorSince ? `${formatTime(new Date(stopped.errorSince))}부터 ` : ''}멈춰 있어요`
+                  : `실시간 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`}
             </Text>
-            <Button label="다시 불러오기" variant="soft" onPress={reload} />
           </View>
-        ) : data && !hasRoute ? (
-          <View style={s.notice}>
-            <Text variant="15-bold">아직 저장된 순찰 경로가 없어요</Text>
-            <Text variant="13-regular" color="textSub">
-              경로를 정하면 분리수거장과 순찰 지점을 잇는 경로가 지도에 보여요.
-            </Text>
-            <Button label="경로 정하기" onPress={() => navigation.navigate('RouteSetup')} />
-          </View>
-        ) : null}
 
-        {/* 지도 조작 */}
-        <View style={s.controls}>
-          <Pressable
-            style={s.controlButton}
-            onPress={() => map.current?.recenter()}
-            accessibilityRole="button"
-            accessibilityLabel="공원 가운데로"
-          >
-            <Icon source={icons.locateFixed} size={20} />
-          </Pressable>
-          <Pressable
-            style={s.controlButton}
-            onPress={() => map.current?.zoomIn()}
-            accessibilityRole="button"
-            accessibilityLabel="확대"
-          >
-            <Icon source={icons.plus} size={20} />
-          </Pressable>
-          <Pressable
-            style={s.controlButton}
-            onPress={() => map.current?.zoomOut()}
-            accessibilityRole="button"
-            accessibilityLabel="축소"
-          >
-            <Icon source={icons.minus} size={20} />
-          </Pressable>
-        </View>
-
-        {/* 지도 하단 정보 */}
-        {selection ? (
-          <MapSheet
-            selection={selection}
-            onClose={() => setSelection(null)}
-            onAlerts={() => navigation.navigate('Alerts')}
-            onRobotHome={(robotId) => {
-              selectRobot(robotId);
-              navigation.navigate('Home');
-            }}
-            onEditRoute={() => navigation.navigate('RouteEdit')}
-            onStations={() => navigation.navigate('Stations')}
-          />
-        ) : layer === 'heat' ? (
-          <View style={s.bottomInfo}>
-            <View style={s.heatLegend}>
-              <Text variant="12-bold">최근 7일 기준 · 탐지 {data?.detections.length ?? 0}건</Text>
-              <Text variant="11-regular" color="textSub">
-                숫자는 그 근처에서 로봇이 찾은 쓰레기 수예요. 많은 곳일수록 숫자가 커요
+          {/* 불러오기 실패 · 아직 경로 없음 */}
+          {error && !data ? (
+            <View style={s.notice}>
+              <Text variant="13-regular" color="error">
+                {error.message}
               </Text>
+              <Button label="다시 불러오기" variant="soft" onPress={reload} />
             </View>
-          </View>
-        ) : (
-          <View style={s.bottomInfo}>
-            <View style={s.legend}>
-              {LEGEND.map((l) => (
-                <View key={l.label} style={s.legendItem}>
-                  <Icon source={l.icon} size={18} />
-                  <Text variant="11-regular" color="textSub">
-                    {l.label}
-                  </Text>
-                </View>
-              ))}
+          ) : data && !hasRoute && layer === 'live' ? (
+            <View style={s.notice}>
+              <Text variant="15-bold">아직 저장된 순찰 경로가 없어요</Text>
+              <Text variant="13-regular" color="textSub">
+                경로를 정하면 분리수거장과 순찰 지점을 잇는 경로가 지도에 보여요.
+              </Text>
+              <Button label="경로 정하기" onPress={() => navigation.navigate('RouteSetup')} />
             </View>
-            {hasRoute ? <Button label="경로 편집" onPress={() => navigation.navigate('RouteEdit')} /> : null}
+          ) : null}
+
+          {/* 지도 조작 */}
+          <View style={pastOn ? s.pastControls : s.controls}>
+            <Pressable
+              style={s.controlButton}
+              onPress={() => map.current?.recenter()}
+              accessibilityRole="button"
+              accessibilityLabel="공원 가운데로"
+            >
+              <Icon source={icons.locateFixed} size={20} />
+            </Pressable>
+            <Pressable
+              style={s.controlButton}
+              onPress={() => map.current?.zoomIn()}
+              accessibilityRole="button"
+              accessibilityLabel="확대"
+            >
+              <Icon source={icons.plus} size={20} />
+            </Pressable>
+            <Pressable
+              style={s.controlButton}
+              onPress={() => map.current?.zoomOut()}
+              accessibilityRole="button"
+              accessibilityLabel="축소"
+            >
+              <Icon source={icons.minus} size={20} />
+            </Pressable>
           </View>
-        )}
+
+          {/* 지도 하단 정보 */}
+          {selection ? (
+            <MapSheet
+              selection={selection}
+              onClose={() => setSelection(null)}
+              onAlerts={() => navigation.navigate('Alerts')}
+              onRobotHome={(robotId) => {
+                selectRobot(robotId);
+                navigation.navigate('Home');
+              }}
+              onEditRoute={() => navigation.navigate('RouteEdit')}
+              onStations={() => navigation.navigate('Stations')}
+            />
+          ) : layer === 'past' ? null : (
+            <View style={s.bottomInfo}>
+              {hasRoute ? <Button label="경로 편집" onPress={() => navigation.navigate('RouteEdit')} /> : null}
+            </View>
+          )}
+        </MapRefreshArea>
+        {pastOn ? (
+          <PastPatrolPanel
+            availableHeight={bodyHeight}
+            date={past.date}
+            today={past.today}
+            onDateChange={past.changeDate}
+            patrols={past.patrols}
+            error={past.error}
+            onRetry={past.reload}
+            selectedId={past.selected?.id}
+            onSelect={past.select}
+          />
+        ) : null}
       </View>
     </SafeAreaView>
   );
@@ -320,6 +369,8 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   controls: { position: 'absolute', right: space[16], top: 68, gap: space[8] },
+  pastControls: { position: 'absolute', right: space[16], bottom: 12, flexDirection: 'row', gap: space[8] },
+  pastBadge: { top: 12, right: space[16] },
   controlButton: {
     width: layout.touchMin,
     height: layout.touchMin,
@@ -330,23 +381,6 @@ const s = StyleSheet.create({
     ...softShadow,
   },
   bottomInfo: { position: 'absolute', left: space[16], right: space[16], bottom: 14, gap: space[12] },
-  legend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    paddingHorizontal: space[12],
-    paddingVertical: 14,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    ...softShadow,
-  },
-  legendItem: { alignItems: 'center', gap: 5 },
-  heatLegend: {
-    backgroundColor: colors.card,
-    borderRadius: radius[16],
-    padding: space[16],
-    gap: 6,
-    ...softShadow,
-  },
   notice: {
     position: 'absolute',
     left: space[16],

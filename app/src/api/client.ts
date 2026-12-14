@@ -1,6 +1,7 @@
 // 서버 통신 공통 함수.
 // EXPO_PUBLIC_API_URL 이 비어 있으면 목업 데이터(api/mock)를 써요. 주소를 넣으면 서버에 만들어진 API(SERVER_READY)만
 // 서버로 보내고, 나머지는 계속 목업을 써요. 백엔드가 API를 만들면 SERVER_READY에 추가해요.
+// 판단 로그는 목업 없이 실제 서버만 사용해요. 주소가 없으면 연결 설정 안내를 보여줘요.
 
 export const API_URL = process.env.EXPO_PUBLIC_API_URL ?? '';
 export const USE_MOCK = API_URL === '';
@@ -18,13 +19,27 @@ export type ApiResource =
   | 'robot'
   | 'route'
   | 'robotRequests' // 로봇 배정 · 추가 요청 (server/app/routers/robot_assignment.py)
-  | 'decisions';
+  | 'decisions'
+  | 'patrols' // 지난 순찰 목록 · 경로 (GET /patrols, GET /patrols/{id}/path)
+  | 'proposals'; // 운영 개선 제안 · 제안 실행 (GET /robots/{id}/proposals, GET /logs?type=proposal)
 
 /**
  * 서버에 이미 만들어진 API. EXPO_PUBLIC_API_URL 이 있어도 여기 없는 자원은 목업을 써요.
  * 백엔드가 API를 만들면 여기에 추가해요. (server/AUTH.md: 로그인 · 회원가입 · /me, server/PARKS.md: 공원 검색)
  */
-const SERVER_READY: readonly ApiResource[] = ['auth', 'me', 'parks', 'park', 'route', 'robotRequests', 'notifications'];
+const SERVER_READY: readonly ApiResource[] = [
+  'auth',
+  'me',
+  'parks',
+  'park',
+  'route',
+  'robotRequests',
+  'notifications',
+  'reports', // 일일 보고 GET /reports/{date} (API 명세서 9-1)
+  'decisions', // 판단 로그 목록·상세 (API 명세서 9-2·9-3)
+  'patrols', // 지난 순찰 GET /patrols?date=, GET /patrols/{id}/path
+  'proposals', // 운영 개선 제안 9-4 ~ 9-7, 제안 실행 GET /logs?type=proposal · /logs/{runId}
+];
 
 /** 이 자원을 목업으로 처리할지 */
 export const mockFor = (resource: ApiResource) => USE_MOCK || !SERVER_READY.includes(resource);
@@ -48,10 +63,19 @@ export class ApiError extends Error {
 }
 
 let authToken: string | null = null;
+const authListeners = new Set<(token: string | null) => void>();
+export function observeAuthToken(listener: (token: string | null) => void) {
+  authListeners.add(listener);
+  listener(authToken);
+  return () => {
+    authListeners.delete(listener);
+  };
+}
 
 /** 로그인 후 받은 JWT를 저장해 다음 요청부터 붙여요 */
 export function setAuthToken(token: string | null) {
   authToken = token;
+  authListeners.forEach((listener) => listener(token));
 }
 
 /** 실제 서버에 요청해요. 응답이 2xx가 아니면 ApiError를 던져요. */
