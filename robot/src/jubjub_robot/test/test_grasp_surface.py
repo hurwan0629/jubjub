@@ -111,13 +111,13 @@ class GraspSurfaceTest(unittest.TestCase):
     def test_compute_grasp_heights_adapts_to_object_height(self):
         from jubjub_robot.collection_geometry import compute_grasp_heights
 
-        self.assertEqual(compute_grasp_heights(0.030), (0.085, 0.025))
+        self.assertEqual(compute_grasp_heights(0.030), (0.135, 0.025))
         hover_cup, grasp_cup = compute_grasp_heights(0.070)
         self.assertAlmostEqual(grasp_cup, 0.055, places=4)
-        self.assertAlmostEqual(hover_cup, 0.110, places=4)
+        self.assertAlmostEqual(hover_cup, 0.160, places=4)
         hover_tall, grasp_tall = compute_grasp_heights(0.110)
         self.assertAlmostEqual(grasp_tall, 0.065, places=4)
-        self.assertAlmostEqual(hover_tall, 0.120, places=4)
+        self.assertAlmostEqual(hover_tall, 0.170, places=4)
 
 
 if __name__ == "__main__":

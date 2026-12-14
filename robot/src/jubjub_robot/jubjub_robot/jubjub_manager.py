@@ -62,6 +62,9 @@ PENDING_TRACK_MAX_DISTANCE_M = 1.2
 PENDING_TRACK_MAX_ITEMS = 5
 POSE_RESET_WAIT_S = 3.0
 POSE_RESET_DIST_M = 0.5
+HOME_EXCLUSION_RADIUS_M = 0.90
+MAX_TARGET_BBOX_AREA_RATIO = 0.50
+HOME_SORT_YAW_RAD = math.pi  # map -X (origin left) facing ArUco sorting mat
 
 
 class RobotState(str, Enum):
@@ -160,6 +163,10 @@ class JubjubManager:
         self.pick_distance_m = PICK_DISTANCE_M
         self.approach_standoff_m = APPROACH_STANDOFF_M
         self.max_detour_m = MAX_DETOUR_M
+        self.home_exclusion_radius_m = HOME_EXCLUSION_RADIUS_M
+        self.home_sort_yaw: float | None = float(
+            os.environ.get("JUBJUB_HOME_SORT_YAW", str(HOME_SORT_YAW_RAD))
+        )
         self.confirm_timeout_s = CONFIRM_TIMEOUT_S
         self.cooldown_s = FAILED_TRACK_COOLDOWN_S
         self.detour_used_m = 0.0
@@ -850,8 +857,20 @@ class JubjubManager:
                     and self.bin_sorter is not None
                     and self.bin_sorter.has_items()
                 ):
-                    self.set_phase("sorting_bins", "홈 도착 · ArUco 분리배출 중")
+                    self.set_phase("sorting_bins", "홈 도착 · ArUco 방향 정렬 및 분리배출 중")
                     try:
+                        if self.home_sort_yaw is not None and self.navigator is not None:
+                            align_res = await self.navigator.go_to(
+                                home["x"], home["y"], yaw=self.home_sort_yaw
+                            )
+                            logger.info(
+                                "home_bin_sort_align patrol_id=%s yaw=%.3f result=%s",
+                                self.patrol_id,
+                                self.home_sort_yaw,
+                                align_res.value,
+                            )
+                            if self.inputs is not None:
+                                await self.inputs.wait_stopped()
                         sort_ok, sort_reason = await self.bin_sorter.empty_at_home()
                         logger.info(
                             "home_bin_sort_finished patrol_id=%s ok=%s reason=%s",
@@ -1083,6 +1102,21 @@ class JubjubManager:
         goal = (point["x"], point["y"])
         return max(0.0, math.dist(here, trash) + math.dist(trash, goal) - math.dist(here, goal))
 
+    def _is_excluded_target(self, track: MapTrack) -> bool:
+        """Skip targets inside the home/ArUco sorting zone or oversized floor-mat bboxes."""
+        if self.home is not None and self.home_exclusion_radius_m > 0:
+            home_dist = math.hypot(track["x"] - self.home["x"], track["y"] - self.home["y"])
+            if home_dist <= self.home_exclusion_radius_m:
+                return True
+        bbox = track.get("bbox")
+        if bbox is not None and self.image_size is not None:
+            img_w, img_h = self.image_size
+            if img_w > 0 and img_h > 0:
+                area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
+                if area / (img_w * img_h) >= MAX_TARGET_BBOX_AREA_RATIO:
+                    return True
+        return False
+
     def _select_target(self, point: Waypoint) -> MapTrack | None:
         """Select the CLOSEST stable 3D floor track within reach and detour budget."""
         inputs = self.inputs
@@ -1111,6 +1145,7 @@ class JubjubManager:
                 or track["material"] not in VALID_MATERIALS
                 or not 0.5 <= track["confidence"] <= 1.0
                 or not all(math.isfinite(track[k]) for k in ("x", "y", "z"))
+                or self._is_excluded_target(track)
             ):
                 continue
             distance = self._distance_to(track)
@@ -1152,6 +1187,40 @@ class JubjubManager:
             oldest_tid = min(self.pending_tracks, key=lambda k: self.pending_tracks[k][1])
             self.pending_tracks.pop(oldest_tid, None)
 
+    def _cache_visible_neighbors(self, active: MapTrack) -> None:
+        """Cache other stable floor tracks visible during Stage 2/3 approach & confirmation."""
+        inputs = self.inputs
+        if inputs is None or not inputs.ready() or inputs.position is None:
+            return
+        neighbors: list[MapTrack] = []
+        for track in self.latest_tracks:
+            tid = track["track_id"]
+            if (
+                tid == active["track_id"]
+                or not track["observed"]
+                or not inputs.is_track_fresh(track["last_seen"])
+                or tid in self.handled_tracks
+                or self._is_in_cooldown(tid)
+                or not self._observed_again(track)
+                or track["material"] not in VALID_MATERIALS
+                or not 0.5 <= track["confidence"] <= 1.0
+                or not all(math.isfinite(track[k]) for k in ("x", "y", "z"))
+                or self._is_excluded_target(track)
+            ):
+                continue
+            if self._track_shift(track, active) <= CONFIRM_MATCH_TOLERANCE_M:
+                continue
+            dist = self._distance_to(track)
+            if dist is not None and dist <= PENDING_TRACK_MAX_DISTANCE_M:
+                neighbors.append(track)
+        if neighbors:
+            self._remember_pending_tracks(neighbors)
+            logger.info(
+                "pending_neighbors_cached active_track=%s cached=%s",
+                active["track_id"],
+                [t["track_id"] for t in neighbors],
+            )
+
     def _pop_pending_target(self, point: Waypoint) -> MapTrack | None:
         """Pop the closest valid remembered track within TTL, distance, and detour budget."""
         inputs = self.inputs
@@ -1172,7 +1241,7 @@ class JubjubManager:
             if tid in self.handled_tracks or now - saved_at > PENDING_TRACK_TTL_S:
                 self.pending_tracks.pop(tid, None)
                 continue
-            if self._is_in_cooldown(tid):
+            if self._is_in_cooldown(tid) or self._is_excluded_target(track):
                 continue
             dist = self._distance_to(track)
             if dist is None or dist > PENDING_TRACK_MAX_DISTANCE_M:
@@ -1388,12 +1457,14 @@ class JubjubManager:
 
             if self.stop_requested:
                 return
+            self._cache_visible_neighbors(current)
 
             # Stage 3: Tilt camera 12 deg down, confirm in odom frame (+ 1 short re-approach if > 30 cm)
             confirmed = await self._confirm_for_pick(current, point["seq"])
             if confirmed is None or self.stop_requested:
                 self._mark_cooldown(current["track_id"])
                 return
+            self._cache_visible_neighbors(confirmed)
 
             # Stage 4: Pick, verify visual absence, deposit (or 1 diagonal side retry)
             await self.handle_detection(confirmed)

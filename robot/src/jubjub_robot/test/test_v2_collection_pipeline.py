@@ -716,6 +716,26 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(confirmed2)
         self.assertEqual(confirmed2["material"], "can")
 
+    def test_stage2_stage3_caches_visible_neighbor_tracks_like_id8(self):
+        """Patrol #295 0:21/0:31 regression: neighbor ID 8 seen alongside active track 4 is cached."""
+        inputs = FakeInputs()
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), inputs)
+        manager.image_size = (640, 360)
+        active_t4 = make_track(4, stamp=2, x=0.25, y=0.0, material="general", confidence=0.93)
+        dup_t5 = make_track(5, stamp=2, x=0.26, y=0.02, material="general", confidence=0.80)
+        neighbor_t8 = make_track(8, stamp=2, x=0.30, y=-0.26, material="plastic", confidence=0.82)
+
+        for stamp in (1, 2):
+            t4 = make_track(4, stamp=stamp, x=0.25, y=0.0, material="general", confidence=0.93)
+            t5 = make_track(5, stamp=stamp, x=0.26, y=0.02, material="general", confidence=0.80)
+            t8 = make_track(8, stamp=stamp, x=0.30, y=-0.26, material="plastic", confidence=0.82)
+            manager.update_tracks([t4, t5, t8])
+
+        manager._cache_visible_neighbors(active_t4)
+        self.assertIn(8, manager.pending_tracks)
+        self.assertNotIn(4, manager.pending_tracks)
+        self.assertNotIn(5, manager.pending_tracks)  # within 15 cm of active_t4 -> duplicate ignored
+
 
 if __name__ == "__main__":
     unittest.main()

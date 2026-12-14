@@ -15,5 +15,5 @@ DEPOSIT_LIFT_OUT_Z_M = 0.04
 def compute_grasp_heights(target_z: float) -> tuple[float, float]:
     """Compute (hover_z, grasp_z) from measured target surface height (base_footprint m)."""
     grasp_z = min(0.065, max(0.025, float(target_z) - 0.015))
-    hover_z = max(0.085, grasp_z + 0.055)
+    hover_z = max(0.135, grasp_z + 0.105)
     return hover_z, grasp_z

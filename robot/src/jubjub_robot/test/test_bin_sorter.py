@@ -135,18 +135,21 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         async def ok_move(point, **kwargs):
             return NavigationResult.SUCCEEDED, None
 
-        # 1) Completed return with recorded items -> runs sorter
+        # 1) Completed return with recorded items -> aligns to -X (pi) and runs sorter
         adapter = FakeAdapter()
+        nav = FakeNavigator()
         sorter = SpyBinSorter(node=None, dry_run=True)
         sorter.record("plastic")
         sorter.record("general")
-        manager = JubjubManager(adapter, FakeNavigator(), FakePickExecutor(), FakeInputs(), bin_sorter=sorter)
+        manager = JubjubManager(adapter, nav, FakePickExecutor(), FakeInputs(), bin_sorter=sorter)
         manager.patrol_id = 164
         manager.home = {"x": 0.0, "y": 0.0}
         manager._move_until_target = ok_move
         await manager.return_home("completed")
         self.assertEqual(calls, [{"left": ["plastic"], "right": ["general"]}])
         self.assertEqual(phases_seen, ["sorting_bins"])
+        self.assertEqual(len(nav.goals), 1)
+        self.assertAlmostEqual(nav.goals[0][2], math.pi, places=4)
         self.assertFalse(sorter.has_items())
         self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 164, "result": "completed"}))
 
@@ -173,6 +176,39 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         await manager.return_home("aborted")
         self.assertEqual(calls, [])
         self.assertTrue(sorter.has_items())
+
+    async def test_home_exclusion_and_oversized_bbox_skip_aruco_mat(self):
+        """Patrol #295 05:45/06:05 regression: ignore ArUco mat inside 0.9m of home or >=50% bbox."""
+        from test_v2_collection_pipeline import FakeAdapter, FakeInputs, FakeNavigator, FakePickExecutor, make_track
+
+        inputs = FakeInputs()
+        inputs.position = {"x": 0.6, "y": 0.0, "yaw": math.pi}
+        inputs.odom_position = {"x": 0.6, "y": 0.0, "yaw": math.pi}
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), inputs)
+        manager.home = {"x": 0.0, "y": 0.0}
+        manager.image_size = (640, 360)
+
+        aruco_card = make_track(88, 1, x=0.10, y=0.35, material="general", confidence=0.79, odom_x=0.10, odom_y=0.35)
+        aruco_mat = make_track(81, 1, x=1.40, y=0.0, material="plastic", confidence=0.80, odom_x=1.40, odom_y=0.0)
+        aruco_mat["bbox"] = [10, 10, 620, 350]
+        far_trash = make_track(99, 1, x=1.30, y=0.0, material="plastic", confidence=0.85, odom_x=1.30, odom_y=0.0)
+        far_trash["bbox"] = [280, 180, 360, 260]
+
+        # Observe twice for stability
+        for stamp_sec in (1, 2):
+            for t in (aruco_card, aruco_mat, far_trash):
+                t["last_seen"] = {"sec": stamp_sec, "nanosec": 0}
+            manager.update_tracks([dict(aruco_card), dict(aruco_mat)])
+        self.assertIsNone(manager._select_target({"seq": -1, "x": 0.0, "y": 0.0}))
+
+        # Valid trash outside home zone (> 0.9m) and normal bbox is still selected
+        for stamp_sec in (3, 4):
+            t_ok = dict(far_trash)
+            t_ok["last_seen"] = {"sec": stamp_sec, "nanosec": 0}
+            manager.update_tracks([dict(aruco_card), dict(aruco_mat), t_ok])
+        chosen = manager._select_target({"seq": -1, "x": 0.0, "y": 0.0})
+        self.assertIsNotNone(chosen)
+        self.assertEqual(chosen["track_id"], 99)
 
 
 if __name__ == "__main__":

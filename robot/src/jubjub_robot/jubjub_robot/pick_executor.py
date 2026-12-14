@@ -375,10 +375,11 @@ class PickExecutor:
                     raise RuntimeError("motion_not_ready")
                 if not pub.get_subscription_count():
                     raise RuntimeError("servo_controller_unavailable")
-                duration = (2.5 if xyz == hover else 3.0) if lifting else (1.0 if xyz == grasp else 1.5)
+                # 10% faster than original (down: 1.5/1.0 -> 1.35/0.9, lift: 2.5/3.0 -> 2.25/2.7)
+                duration = (2.25 if xyz == hover else 2.7) if lifting else (0.9 if xyz == grasp else 1.35)
                 pub.publish(ServosPosition(duration=duration, position_unit="pulse", position=[
                     ServoPosition(id=i, position=float(v)) for i, v in zip(arm_ids, goals)]))
-                await asyncio.sleep(duration + 0.5)
+                await asyncio.sleep(duration + 0.4)
                 measured = await self.read_servo_positions(arm_ids)
                 if measured is None or any(abs(measured[i] - v) > 20 for i, v in zip(arm_ids, goals)):
                     raise RuntimeError("arm_position_unconfirmed")
@@ -478,6 +479,7 @@ class PickExecutor:
             drop_x = front_wheel_x + (rear_wheel_x - front_wheel_x) / 3
             drop = (drop_x, side_y, start[2])
             lift_out = (drop_x, side_y, start[2] + DEPOSIT_LIFT_OUT_Z_M)
+            beside_high = (beside[0], side_y, start[2] + DEPOSIT_LIFT_OUT_Z_M)
             plan = []
             for xyz in (beside, drop):
                 request = SetRobotPose.Request(
@@ -489,20 +491,28 @@ class PickExecutor:
                         or any(not 2 <= pulse <= 998 for pulse in result.pulse)):
                     return False, "deposit_unreachable"
                 plan.append((xyz, tuple(result.pulse)))
-            lift_step = None
-            lift_request = SetRobotPose.Request(
-                position=[v - d for v, d in zip(lift_out, offset)],
-                pitch=60.0, pitch_range=[45.0, 65.0], resolution=2.0,
-            )
-            lift_result = await asyncio.wait_for(await_ros_future(self.ik_client.call_async(lift_request)), 3.0)
-            if (lift_result is not None and lift_result.success and len(lift_result.pulse) == len(arm_ids)
-                    and all(2 <= pulse <= 998 for pulse in lift_result.pulse)):
-                lift_step = (lift_out, tuple(lift_result.pulse))
-            else:
+
+            async def plan_optional_high(xyz):
+                req = SetRobotPose.Request(
+                    position=[v - d for v, d in zip(xyz, offset)],
+                    pitch=60.0, pitch_range=[45.0, 65.0], resolution=2.0,
+                )
+                res = await asyncio.wait_for(await_ros_future(self.ik_client.call_async(req)), 3.0)
+                if (res is not None and res.success and len(res.pulse) == len(arm_ids)
+                        and all(2 <= pulse <= 998 for pulse in res.pulse)):
+                    return (xyz, tuple(res.pulse))
+                return None
+
+            lift_step = await plan_optional_high(lift_out)
+            beside_return_step = await plan_optional_high(beside_high) if lift_step is not None else None
+            if lift_step is None:
                 logger.warning("deposit lift_out IK unavailable at %s; returning via beside directly", lift_out)
-            logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s lift_out=%s pulses=%s",
+            elif beside_return_step is None:
+                logger.warning("deposit beside_high IK unavailable at %s; falling back to beside", beside_high)
+            logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s lift_out=%s beside_high=%s pulses=%s",
                         material, "left" if side > 0 else "right", start, beside, drop,
                         lift_out if lift_step is not None else None,
+                        beside_high if beside_return_step is not None else None,
                         [goals for _, goals in plan])
 
             pub = self.node.create_publisher(ServosPosition, "/servo_controller", 10)
@@ -531,9 +541,11 @@ class PickExecutor:
                 if not pub.get_subscription_count():
                     raise RuntimeError("servo_controller_unavailable")
                 check_base(require_ready=False)
-                pub.publish(ServosPosition(duration=2.5, position_unit="pulse", position=[
+                # Carrying trash: 10% faster (2.5 -> 2.25s); empty-arm return: 60% faster (2.5 -> 1.0s)
+                duration = 1.0 if returning else 2.25
+                pub.publish(ServosPosition(duration=duration, position_unit="pulse", position=[
                     ServoPosition(id=i, position=float(v)) for i, v in zip(arm_ids, goals)]))
-                await asyncio.sleep(3.0)
+                await asyncio.sleep(duration + (0.3 if returning else 0.4))
                 if returning:
                     await wait_return_ready()
                 measured = await self.read_servo_positions(arm_ids)
@@ -548,7 +560,7 @@ class PickExecutor:
                 return False, "deposit_gripper_not_open"
             if lift_step is not None:
                 await move(*lift_step, returning=True)
-            await move(*plan[0], returning=True)
+            await move(*(beside_return_step or plan[0]), returning=True)
             await move(start, start_goals, returning=True)
             return True, None
         except TransformException:
