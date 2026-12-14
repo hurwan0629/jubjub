@@ -264,7 +264,8 @@ export function KeepoutReview({ robot, onBack }: { robot: api.AdminRobot; onBack
                     <div className="ko-actions">
                       <button
                         className="rq-button rq-primary"
-                        disabled={busy}
+                        disabled={busy || running}
+                        title={running ? '에이전트 검토가 끝난 뒤 적용할 수 있어요' : undefined}
                         onClick={() => {
                           setActionError('');
                           setConfirm({ action: 'apply', keepout: k });
@@ -369,7 +370,12 @@ function ConfirmDialog({
               : '무시해도 지금 적용 중인 금지구역은 그대로예요.'}
           </p>
         </header>
-        {running && keepout.source === 'auto' ? (
+        {running && action === 'apply' ? (
+          <div className="rq-info">
+            <strong>검토 에이전트가 지도를 보고 있어요</strong>
+            <p>검토가 끝난 뒤 적용할 수 있어요.</p>
+          </div>
+        ) : running && keepout.source === 'auto' ? (
           <div className="rq-info">
             <strong>검토 에이전트가 이 후보를 보고 있어요</strong>
             <p>지금 처리하면 에이전트 제안은 저장되지 않아요.</p>
@@ -387,7 +393,7 @@ function ConfirmDialog({
           <button
             type="button"
             className={`rq-button rq-tall ${action === 'apply' ? 'rq-primary' : 'rq-danger'}`}
-            disabled={busy}
+            disabled={busy || (running && action === 'apply')}
             onClick={onConfirm}
           >
             {busy ? '처리 중…' : action === 'apply' ? '적용하기' : '무시하기'}
