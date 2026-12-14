@@ -4,11 +4,13 @@
 검토 에이전트(실제 LLM)가 뒤에서 검토해요. 웹(W-05)에서 그 과정을 그대로 보여 줄 수 있어요.
 시연 자료는 server/.keepout-demo/ 에만 만들어요 (git에 올라가지 않아요).
 
-순서 (PowerShell, server 폴더에서):
-    1. 시연 DB 만들기       .venv\\Scripts\\python.exe scripts\\keepout_demo.py setup
-    2. 서버 켜기 (새 창)    $env:DATABASE_URL="sqlite:///./.keepout-demo/demo.db"; .venv\\Scripts\\python.exe -m uvicorn app.main:app --port 8000
-    3. 웹 켜기 (새 창)      cd ..\\web; npm.cmd run dev   → http://localhost:5173 에서 setup이 알려 준 계정으로 로그인
-    4. 로봇 목록 > Jubi-1 > 지도   ("아직 올린 지도가 없어요"가 보여요)
+순서 (server 폴더에서, 명령 프롬프트(cmd) 기준):
+    1. 시연 DB 만들기       .venv\\Scripts\\python scripts\\keepout_demo.py setup --password 비밀번호
+    2. 서버 켜기 (새 창)    set DATABASE_URL=sqlite:///./.keepout-demo/demo.db
+                            .venv\\Scripts\\python -m uvicorn app.main:app --port 8000
+       (PowerShell이면 첫 줄 대신 $env:DATABASE_URL="sqlite:///./.keepout-demo/demo.db")
+    3. 웹 켜기 (새 창)      cd ..\\web 다음 npm run dev → http://localhost:5173 에서 jubjub33으로 로그인
+    4. 로봇 목록 > 줍봇 > 지도   ("아직 올린 지도가 없어요"가 보여요)
     5. 로봇 대신 지도 올리기  .venv\\Scripts\\python.exe scripts\\keepout_demo.py upload
        → 열어 둔 지도 화면에 바로 자동 후보 8개 + "검토 중" 안내 → 15초쯤 뒤 에이전트 제안과 설명이 생겨요
          (웹을 새로 고치면 로그아웃돼요. 새로 고치지 말고 기다려요)
@@ -35,11 +37,11 @@ DB_URL = "sqlite:///./.keepout-demo/demo.db"  # server 폴더 기준 (경로에 
 ROBOT_FILE = DEMO / "robot.json"
 LOGIN_FILE = DEMO / "login.txt"
 ROOM = SERVER / "tests" / "data" / "room_04"
-ADMIN_LOGIN = "kdemo1"
+ADMIN_LOGIN = "jubjub33"  # 실제 시연 계정과 같은 아이디
 
 
 def setup(password: str | None) -> None:
-    """시연 DB를 새로 만들어요: 총관리자, 승인된 공원·관리자, 로봇 Jubi-1(토큰 있음)·Jubi-2."""
+    """시연 DB를 새로 만들어요: 총관리자 박줍줍, 승인된 공원·관리자, 로봇 줍봇(토큰 있음)."""
     os.chdir(SERVER)
     os.environ["DATABASE_URL"] = DB_URL
     sys.path.insert(0, str(SERVER))
@@ -51,7 +53,12 @@ def setup(password: str | None) -> None:
     DEMO.mkdir(exist_ok=True)
     db_file = DEMO / "demo.db"
     if db_file.exists():
-        db_file.unlink()
+        try:
+            db_file.unlink()
+        except PermissionError:
+            raise SystemExit(
+                "시연 DB를 서버가 쓰고 있어요. 서버 창에서 Ctrl+C로 서버를 끈 뒤 다시 setup 해 주세요."
+            ) from None
     Base.metadata.create_all(engine)
 
     password = password or f"Demo{secrets.token_hex(5)}7"
@@ -80,7 +87,7 @@ def setup(password: str | None) -> None:
         admin = User(
             login_id=ADMIN_LOGIN,
             password_hash=hash_password(password),
-            name="총관리자",
+            name="박줍줍",
             phone="",
             email=f"{ADMIN_LOGIN}@admin.invalid",
             role="super_admin",
@@ -99,14 +106,14 @@ def setup(password: str | None) -> None:
         db.add(park)
         db.flush()
         robot = Robot(
-            name="Jubi-1",
+            name="줍봇",
             serial_no="JR-0001",
             park_id=park.id,
             assigned_at=now,
             auth_token_hash=hashlib.sha256(token.encode()).hexdigest(),
             token_issued_at=now,
         )
-        db.add_all([robot, Robot(name="Jubi-2", serial_no="JR-0002", park_id=park.id, assigned_at=now)])
+        db.add(robot)
         db.commit()
         robot_id = robot.id
 
