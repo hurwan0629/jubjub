@@ -277,11 +277,14 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
 
                 with patch("jubjub_robot.pick_executor.asyncio.sleep", new=sleep):
                     self.assertEqual(await executor.deposit(material), (True, None))
-                self.assertEqual(len(requests), 2)
+                self.assertEqual(len(requests), 3)
                 self.assertAlmostEqual(requests[1].position[0], .0325043333)
                 self.assertAlmostEqual(requests[1].position[1], expected_y)
                 self.assertAlmostEqual(requests[1].position[2], .265)
-                self.assertEqual(pub.publish.call_count, 4)
+                self.assertAlmostEqual(requests[2].position[0], .0325043333)
+                self.assertAlmostEqual(requests[2].position[1], expected_y)
+                self.assertAlmostEqual(requests[2].position[2], .305)
+                self.assertEqual(pub.publish.call_count, 5)
                 executor.move_gripper.assert_awaited_once_with(130)
                 if material == "general":
                     self.assertEqual(health["waits"], 3)

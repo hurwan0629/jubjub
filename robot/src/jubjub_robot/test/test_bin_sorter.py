@@ -97,6 +97,27 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(MARKER_FOR_SIDE["left"], 0)
         self.assertEqual(MARKER_FOR_SIDE["right"], 3)
 
+    async def test_geometry_separates_higher_travel_view_from_aruco_scan_view(self):
+        from jubjub_robot.collection_geometry import DEPOSIT_LIFT_OUT_Z_M, SCAN_PULSES, TRAVEL_PULSES
+
+        self.assertNotEqual(TRAVEL_PULSES, SCAN_PULSES)
+        self.assertAlmostEqual(DEPOSIT_LIFT_OUT_Z_M, 0.04)
+
+        moved = []
+
+        class RecordSorter(BinSorter):
+            async def _move_steps(self, *steps):
+                moved.extend(target for target, _ in steps)
+                return True
+
+        sorter = RecordSorter(node=None, dry_run=True)
+        sorter.record("plastic")
+        ok, err = await sorter.empty_at_home()
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        self.assertEqual(moved[0], SCAN_PULSES)
+        self.assertEqual(moved[-1], TRAVEL_PULSES)
+
     async def test_return_home_runs_bin_sorter_on_completed_and_user_return_only(self):
         """Completed and user-return trigger BinSorter.empty_at_home(); low_battery aborts skip."""
         from test_v2_collection_pipeline import FakeAdapter, FakeInputs, FakeNavigator, FakePickExecutor

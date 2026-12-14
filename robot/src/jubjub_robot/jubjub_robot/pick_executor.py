@@ -15,7 +15,12 @@ from tf2_ros import TransformException
 
 from .navigator import await_ros_future
 from .robot_types import MapTrack
-from .collection_geometry import TRAVEL_PULSES, OBSERVE_PULSES, compute_grasp_heights
+from .collection_geometry import (
+    DEPOSIT_LIFT_OUT_Z_M,
+    OBSERVE_PULSES,
+    TRAVEL_PULSES,
+    compute_grasp_heights,
+)
 from std_msgs.msg import Bool
 
 
@@ -472,6 +477,7 @@ class PickExecutor:
             front_wheel_x, rear_wheel_x = 0.097513, -0.097513
             drop_x = front_wheel_x + (rear_wheel_x - front_wheel_x) / 3
             drop = (drop_x, side_y, start[2])
+            lift_out = (drop_x, side_y, start[2] + DEPOSIT_LIFT_OUT_Z_M)
             plan = []
             for xyz in (beside, drop):
                 request = SetRobotPose.Request(
@@ -483,8 +489,20 @@ class PickExecutor:
                         or any(not 2 <= pulse <= 998 for pulse in result.pulse)):
                     return False, "deposit_unreachable"
                 plan.append((xyz, tuple(result.pulse)))
-            logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s pulses=%s",
+            lift_step = None
+            lift_request = SetRobotPose.Request(
+                position=[v - d for v, d in zip(lift_out, offset)],
+                pitch=60.0, pitch_range=[45.0, 65.0], resolution=2.0,
+            )
+            lift_result = await asyncio.wait_for(await_ros_future(self.ik_client.call_async(lift_request)), 3.0)
+            if (lift_result is not None and lift_result.success and len(lift_result.pulse) == len(arm_ids)
+                    and all(2 <= pulse <= 998 for pulse in lift_result.pulse)):
+                lift_step = (lift_out, tuple(lift_result.pulse))
+            else:
+                logger.warning("deposit lift_out IK unavailable at %s; returning via beside directly", lift_out)
+            logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s lift_out=%s pulses=%s",
                         material, "left" if side > 0 else "right", start, beside, drop,
+                        lift_out if lift_step is not None else None,
                         [goals for _, goals in plan])
 
             pub = self.node.create_publisher(ServosPosition, "/servo_controller", 10)
@@ -528,6 +546,8 @@ class PickExecutor:
                 await move(*step)
             if not 105 <= await self.move_gripper(130) <= 155:
                 return False, "deposit_gripper_not_open"
+            if lift_step is not None:
+                await move(*lift_step, returning=True)
             await move(*plan[0], returning=True)
             await move(start, start_goals, returning=True)
             return True, None

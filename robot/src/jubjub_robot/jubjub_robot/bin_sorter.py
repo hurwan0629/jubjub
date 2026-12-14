@@ -19,7 +19,7 @@ from typing import Iterable
 
 import numpy as np
 
-from .collection_geometry import TRAVEL_PULSES
+from .collection_geometry import SCAN_PULSES, TRAVEL_PULSES
 
 logger = logging.getLogger(__name__)
 
@@ -335,9 +335,9 @@ class BinSorter:
             return True, None
         logger.info("bin_sorter_started sides=%s counts=%s", targets, {s: len(self.bins[s]) for s in targets})
         try:
-            if not await self._move_steps((TRAVEL_PULSES, 1.5)):
+            if not await self._move_steps((SCAN_PULSES, 1.5)):
                 return False, "servo_unavailable"
-            await self._calibrate_fk_offset(TRAVEL_PULSES)
+            await self._calibrate_fk_offset(SCAN_PULSES)
             if not self.dry_run:
                 await self.scan_markers(timeout_s=3.0)
 
@@ -387,7 +387,7 @@ async def _cli_main() -> None:
     spin_task = asyncio.create_task(spin())
     try:
         if "--scan-only" in args:
-            await sorter._move_steps((TRAVEL_PULSES, 1.5))
+            await sorter._move_steps((SCAN_PULSES, 1.5))
             pts = await sorter.scan_markers(timeout_s=4.0)
             print("스캔 결과 (base_footprint m):", pts)
         else:

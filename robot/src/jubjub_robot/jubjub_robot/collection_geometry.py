@@ -1,10 +1,15 @@
 """Retained camera arm presets; travel orientation and downward observation view."""
-# Shifted +3.0 cm forward in X vs previous (0.0846 m) so side collection bins clear the camera FOV.
-# FK: x=0.11416, z=0.23657, pitch=47.04deg. (Previous: (500, 795, 22, 112, 500) at x=0.08462)
-TRAVEL_PULSES = (500, 747, 13, 167, 500)
-# Same tip location, pitch 59.04deg: 12deg farther down, not vertical.
-# FK: x=0.11389, z=0.23668, pitch=59.04deg. (Previous: (500, 725, 62, 92, 500) at x=0.08451)
+# Higher, wider patrol view: ~6.3 cm higher tip and ~10 deg shallower pitch than 47 deg scan view.
+# FK: x=0.1402, z_tip=0.3004, z_wrist=0.3723, pitch=37.92 deg.
+TRAVEL_PULSES = (500, 688, 112, 167, 500)
+# Proven 47 deg floor-scan view kept for home ArUco marker scanning (ID 0 / ID 3 near robot front).
+# FK: x=0.11416, z=0.23657, pitch=47.04 deg.
+SCAN_PULSES = (500, 747, 13, 167, 500)
+# Same tip location as SCAN_PULSES, pitch 59.04 deg: 12 deg farther down, not vertical.
+# FK: x=0.11389, z=0.23668, pitch=59.04 deg.
 OBSERVE_PULSES = (500, 677, 66, 134, 500)
+# Vertical clearance lift after releasing an item into the side bin before moving back to front.
+DEPOSIT_LIFT_OUT_Z_M = 0.04
 
 
 def compute_grasp_heights(target_z: float) -> tuple[float, float]:
