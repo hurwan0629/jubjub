@@ -210,6 +210,53 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(chosen)
         self.assertEqual(chosen["track_id"], 99)
 
+    def test_detect_bin_sweep_order_biases_toward_foreground_blob(self):
+        from jubjub_robot.bin_sorter import detect_bin_sweep_order
+
+        # Blue basket background (BGR: high B, low R)
+        img_right_blob = np.full((360, 640, 3), (200, 120, 40), dtype=np.uint8)
+        cv2.rectangle(img_right_blob, (400, 140), (490, 260), (240, 240, 240), -1)
+        self.assertEqual(detect_bin_sweep_order(img_right_blob, "left"), ["front", "center", "rear"])
+        self.assertEqual(detect_bin_sweep_order(img_right_blob, "right"), ["rear", "center", "front"])
+
+        img_left_blob = np.full((360, 640, 3), (200, 120, 40), dtype=np.uint8)
+        cv2.rectangle(img_left_blob, (150, 140), (235, 260), (240, 240, 240), -1)
+        self.assertEqual(detect_bin_sweep_order(img_left_blob, "left"), ["rear", "center", "front"])
+
+    async def test_empty_at_home_sweeps_on_empty_gripper_and_exits_early(self):
+        from jubjub_robot.bin_sorter import BIN_PICK_SWEEP_PULSES
+
+        pulses_seq = iter([655, 510, 655, 655, 655])
+        picked_poses = []
+        drops = []
+
+        class SweepSorter(BinSorter):
+            async def _move_steps(self, *steps):
+                for target, _ in steps:
+                    if target in BIN_PICK_SWEEP_PULSES["left"].values():
+                        picked_poses.append(target)
+                return True
+
+            async def _read_gripper_pulse(self):
+                return next(pulses_seq)
+
+            async def _drop_to_side(self, side):
+                drops.append(side)
+                return True, None
+
+        sorter = SweepSorter(node=None, dry_run=True)
+        sorter.record("plastic")
+        sorter.record("can")
+        ok, err = await sorter.empty_at_home()
+        self.assertTrue(ok)
+        self.assertIsNone(err)
+        # Item 1: center empty (655) -> front held (510) -> 1 drop.
+        # Item 2: center/front/rear all empty (655) -> stops early with no 2nd drop.
+        self.assertEqual(drops, ["left"])
+        self.assertEqual(len(picked_poses), 5)
+        self.assertEqual(picked_poses[0], BIN_PICK_SWEEP_PULSES["left"]["center"])
+        self.assertEqual(picked_poses[1], BIN_PICK_SWEEP_PULSES["left"]["front"])
+
 
 if __name__ == "__main__":
     unittest.main()

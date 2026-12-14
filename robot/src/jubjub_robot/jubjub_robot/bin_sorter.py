@@ -33,6 +33,8 @@ MAX_ITEMS_PER_BIN = 5
 
 GRIPPER_OPEN_PULSE = 130
 GRIPPER_CLOSE_PULSE = 665
+# 665 요청 시 실측 펄스가 이 값 이하이면 집게 사이에 물체가 물린 것으로 판정 (빈손이면 보통 645~665)
+GRIPPER_HELD_MAX_PULSE = 625
 
 # 2종 마커 매핑: 좌측 바구니(plastic/can) -> ID 0, 우측 바구니(general/glass) -> ID 3
 BIN_OF: dict[str, str] = {
@@ -46,10 +48,24 @@ MARKER_FOR_SIDE: dict[str, int] = {
     "right": 3,  # ID 3: 일반 쓰레기
 }
 
-# 바구니별 팔 자세 2단계: (바구니 턱 위 안전높이 hover z≈18.7cm, 안쪽 집기 pick z≈12.0cm)
+# 바구니별 팔 자세 2단계: (바구니 턱 위 안전높이 hover z≈18.7cm, 안쪽 중앙 집기 pick z≈12.0cm)
 BIN_ARM_PULSES: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "left":  ((808, 553, 80, 138, 500), (808, 465, 36, 228, 500)),
     "right": ((192, 553, 80, 138, 500), (192, 465, 36, 228, 500)),
+}
+
+# 바구니 내부 3지점 스윕 (중앙 x=3.2cm / 앞쪽 x=6.2cm / 뒤쪽 x=0.2cm, 모두 y=±11.2cm, z=12.0cm)
+BIN_PICK_SWEEP_PULSES: dict[str, dict[str, tuple[int, ...]]] = {
+    "left": {
+        "center": (808, 465, 36, 228, 500),
+        "front":  (754, 446, 58, 225, 500),
+        "rear":   (871, 474, 26, 229, 500),
+    },
+    "right": {
+        "center": (192, 465, 36, 228, 500),
+        "front":  (246, 446, 58, 225, 500),
+        "rear":   (129, 474, 26, 229, 500),
+    },
 }
 
 # 마커 미탐지 또는 IK 실패 시 사용할 안전 고정 투하 자세
@@ -130,6 +146,58 @@ def detect_markers_drop_points_cam(
     return results
 
 
+def detect_bin_sweep_order(bgr_image: np.ndarray | None, side: str) -> list[str]:
+    """Inspect bin-hover ROI and order ('center', 'front', 'rear') toward the largest foreground blob.
+
+    In left-bin view, image-right corresponds to robot-front (+X); in right-bin view, image-left is +X.
+    Falls back to ['center', 'front', 'rear'] if no clear foreground contour is found.
+    """
+    default_order = ["center", "front", "rear"]
+    if bgr_image is None or bgr_image.size == 0:
+        return default_order
+    try:
+        import cv2
+
+        h, w = bgr_image.shape[:2]
+        # Focus on the central basket opening (avoid edges/floor outside the bin)
+        x0, x1 = int(w * 0.20), int(w * 0.80)
+        y0, y1 = int(h * 0.25), int(h * 0.85)
+        roi = bgr_image[y0:y1, x0:x1]
+        if roi.size == 0:
+            return default_order
+
+        hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+        # Mask out the blue plastic basket walls (H ~ 95..135, S > 45) and very dark slots (V < 55)
+        blue_mask = cv2.inRange(hsv, np.array([92, 42, 40]), np.array([138, 255, 255]))
+        dark_mask = cv2.inRange(hsv, np.array([0, 0, 0]), np.array([180, 255, 55]))
+        # Foreground = bright/high-contrast non-blue regions inside the basket
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 45, 130)
+        bright = cv2.inRange(gray, 165, 255)
+        fg = cv2.bitwise_or(cv2.dilate(edges, np.ones((5, 5), np.uint8), iterations=1), bright)
+        fg = cv2.bitwise_and(fg, cv2.bitwise_not(cv2.bitwise_or(blue_mask, dark_mask)))
+
+        contours, _ = cv2.findContours(fg, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        min_area = roi.shape[0] * roi.shape[1] * 0.025
+        valid = [c for c in contours if cv2.contourArea(c) >= min_area]
+        if not valid:
+            return default_order
+        largest = max(valid, key=cv2.contourArea)
+        m = cv2.moments(largest)
+        if m["m00"] <= 1e-6:
+            return default_order
+        cx_norm = (m["m10"] / m["m00"]) / float(roi.shape[1])  # 0.0 (left) .. 1.0 (right)
+        # Left bin camera faces +Y -> right side of image is robot +X (front); right bin is opposite
+        front_bias = (cx_norm - 0.5) if side == "left" else (0.5 - cx_norm)
+        if front_bias > 0.14:
+            return ["front", "center", "rear"]
+        if front_bias < -0.14:
+            return ["rear", "center", "front"]
+        return default_order
+    except Exception:
+        return default_order
+
+
 class BinSorter:
     """Empty left (plastic/can) and right (general/glass) side bins at home using ArUco."""
 
@@ -143,6 +211,7 @@ class BinSorter:
         self._cam_info = None
         self._subs_ready = False
         self._servo_pub = None
+        self._servo_state_client = None
         self._ik_client = None
         self._fk_client = None
 
@@ -165,6 +234,7 @@ class BinSorter:
             return
         from kinematics_msgs.srv import SetJointValue, SetRobotPose
         from rclpy.qos import qos_profile_sensor_data
+        from ros_robot_controller_msgs.srv import GetBusServoState
         from sensor_msgs.msg import CameraInfo, Image
         from servo_controller_msgs.msg import ServosPosition
 
@@ -181,9 +251,45 @@ class BinSorter:
             qos_profile_sensor_data,
         )
         self._servo_pub = self.node.create_publisher(ServosPosition, "/servo_controller", 10)
+        self._servo_state_client = self.node.create_client(
+            GetBusServoState, "/ros_robot_controller/bus_servo/get_state"
+        )
         self._ik_client = self.node.create_client(SetRobotPose, "/kinematics/set_pose_target")
         self._fk_client = self.node.create_client(SetJointValue, "/kinematics/set_joint_value_target")
         self._subs_ready = True
+
+    async def _read_gripper_pulse(self) -> int | None:
+        """Read actual servo #10 (gripper) pulse to verify whether an item was gripped."""
+        if self.dry_run or self.node is None:
+            return None
+        try:
+            from ros_robot_controller_msgs.msg import GetBusServoCmd
+            from ros_robot_controller_msgs.srv import GetBusServoState
+
+            from .navigator import await_ros_future
+
+            self._ensure_ros_io()
+            if not self._servo_state_client.service_is_ready():
+                return None
+            req = GetBusServoState.Request(cmd=[GetBusServoCmd(id=10, get_position=1)])
+            res = await asyncio.wait_for(
+                await_ros_future(self._servo_state_client.call_async(req)), timeout=1.5
+            )
+            if res is not None and res.success and res.state and res.state[0].position:
+                return int(res.state[0].position[0])
+        except Exception as exc:
+            logger.debug("bin_sorter_gripper_read_skipped: %s", exc)
+        return None
+
+    def _current_bgr_frame(self) -> np.ndarray | None:
+        if self.dry_run or self._rgb_msg is None:
+            return None
+        try:
+            from cv_bridge import CvBridge
+
+            return CvBridge().imgmsg_to_cv2(self._rgb_msg, desired_encoding="bgr8")
+        except Exception:
+            return None
 
     async def _move_steps(self, *steps: tuple[int | tuple[int, ...], float]) -> bool:
         from servo_controller_msgs.msg import ServoPosition, ServosPosition
@@ -322,20 +428,20 @@ class BinSorter:
 
         hover, _ = BIN_ARM_PULSES[side]
         ok = await self._move_steps(
-            (drop_pulses, 1.8),
-            (GRIPPER_OPEN_PULSE, 0.8),
-            (hover, 1.5),
+            (drop_pulses, 1.5),
+            (GRIPPER_OPEN_PULSE, 0.6),
+            (hover, 1.1),
         )
         return (True, None) if ok else (False, "servo_unavailable")
 
     async def empty_at_home(self, sides: list[str] | None = None) -> tuple[bool, str | None]:
-        """Scan ID 0 / ID 3 markers from TRAVEL view and empty recorded items from side bins."""
+        """Scan ID 0 / ID 3 markers from SCAN view and empty recorded items with vision-guided sweep."""
         targets = sides if sides is not None else [s for s in ("left", "right") if self.bins[s]]
         if not targets:
             return True, None
         logger.info("bin_sorter_started sides=%s counts=%s", targets, {s: len(self.bins[s]) for s in targets})
         try:
-            if not await self._move_steps((SCAN_PULSES, 1.5)):
+            if not await self._move_steps((SCAN_PULSES, 1.3)):
                 return False, "servo_unavailable"
             await self._calibrate_fk_offset(SCAN_PULSES)
             if not self.dry_run:
@@ -343,18 +449,45 @@ class BinSorter:
 
             for side in targets:
                 count = min(MAX_ITEMS_PER_BIN, max(1, len(self.bins[side])) if sides is not None else len(self.bins[side]))
-                hover, pick = BIN_ARM_PULSES[side]
+                hover, _ = BIN_ARM_PULSES[side]
+                sweep_map = BIN_PICK_SWEEP_PULSES[side]
                 for idx in range(count):
                     logger.info("bin_sorter_item side=%s index=%s/%s marker=%s", side, idx + 1, count, MARKER_FOR_SIDE[side])
                     ok = await self._move_steps(
-                        (GRIPPER_OPEN_PULSE, 0.8),
-                        (hover, 1.5),
-                        (pick, 1.2),
-                        (GRIPPER_CLOSE_PULSE, 0.9),
-                        (hover, 1.6),
+                        (GRIPPER_OPEN_PULSE, 0.6),
+                        (hover, 1.3),
                     )
                     if not ok:
                         return False, "servo_unavailable"
+                    order = detect_bin_sweep_order(self._current_bgr_frame(), side)
+                    gripped = False
+                    for slot_name in order:
+                        pick_pose = sweep_map[slot_name]
+                        ok = await self._move_steps(
+                            (pick_pose, 1.0),
+                            (GRIPPER_CLOSE_PULSE, 0.7),
+                            (hover, 1.2),
+                        )
+                        if not ok:
+                            return False, "servo_unavailable"
+                        actual_grip = await self._read_gripper_pulse()
+                        logger.info(
+                            "bin_sorter_grasp_check side=%s slot=%s actual_pulse=%s threshold=%s",
+                            side,
+                            slot_name,
+                            actual_grip,
+                            GRIPPER_HELD_MAX_PULSE,
+                        )
+                        if actual_grip is None or actual_grip <= GRIPPER_HELD_MAX_PULSE:
+                            gripped = True
+                            break
+                        # Empty jaw: release and try the next position inside the bin
+                        logger.info("bin_sorter_empty_grasp side=%s slot=%s retrying_next_slot", side, slot_name)
+                        if not await self._move_steps((GRIPPER_OPEN_PULSE, 0.5)):
+                            return False, "servo_unavailable"
+                    if not gripped:
+                        logger.info("bin_sorter_bin_empty_early side=%s item=%s/%s", side, idx + 1, count)
+                        break
                     ok, err = await self._drop_to_side(side)
                     if not ok:
                         return False, err
@@ -362,7 +495,7 @@ class BinSorter:
             logger.info("bin_sorter_finished ok=True")
             return True, None
         finally:
-            await self._move_steps((TRAVEL_PULSES, 1.5))
+            await self._move_steps((TRAVEL_PULSES, 1.3))
 
 
 async def _cli_main() -> None:
