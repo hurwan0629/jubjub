@@ -11,6 +11,7 @@ source "$HOME/.config/jubjub/robot.env"
 JUBJUB_WS="${JUBJUB_WS:-$HOME/jubjub_client_v2}"
 JUBJUB_MODEL_PATH="${JUBJUB_MODEL_PATH:-$HOME/hurwan_ws/models/compose_v1_yolo11s_best.engine}"
 JUBJUB_DETECTOR_HZ="${JUBJUB_DETECTOR_HZ:-4.0}"
+JUBJUB_SERVER_DEBUG="${JUBJUB_SERVER_DEBUG:-true}"
 
 source /opt/ros/humble/setup.bash
 source "$HOME/ros2_ws/install/setup.bash"
@@ -21,4 +22,6 @@ exec ros2 launch jubjub_robot jubjub_robot.launch.py \
   max_hz:="$JUBJUB_DETECTOR_HZ" \
   start_client:=true \
   debug:=true \
+  server_debug:="$JUBJUB_SERVER_DEBUG" \
+  log_file:="$JUBJUB_WS/logs/jubjub.log" \
   log_level:=DEBUG

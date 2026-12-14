@@ -7,6 +7,7 @@ import type { ManagedPark } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, Text } from '@/components';
 import { classroomDemo } from '@/config/classroomDemo';
 import { useClassroomRobots, useClassroomRoute } from '@/hooks/useClassroomDemo';
+import { useDebugFrame } from '@/hooks/useDebugFrame';
 import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { icons } from '@/icons';
@@ -21,6 +22,7 @@ import { PastMapViewport } from './PastMapViewport';
 import type { PastMapViewportHandle } from './PastMapViewport';
 import { errorText, geoOf, pathCoords, patrolHeadline } from './pastPatrol';
 import { PastPatrolPanel } from './PastPatrolPanel';
+import { RobotCameraPanel } from './RobotCameraPanel';
 import { usePastPatrol } from './usePastPatrol';
 
 type Props = { park: ManagedPark; onBack: () => void; onEditRoute: () => void };
@@ -30,10 +32,12 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const robot = robots.find((item) => item.id === selectedId) ?? robots[0];
   const { route, error: routeError } = useClassroomRoute(park, robot?.id);
   const markers = route ? referenceTargets(route) : [];
-  const [layer, setLayer] = useState<'live' | 'past'>('live');
+  const [layer, setLayer] = useState<'live' | 'past' | 'camera'>('live');
   const [bodyHeight, setBodyHeight] = useState(600);
   const viewport = useRef<PastMapViewportHandle>(null);
   const pastOn = layer === 'past';
+  const cameraOn = layer === 'camera';
+  const { frame: debugFrame, connected: debugConnected } = useDebugFrame(robot?.id, cameraOn);
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
   // 전체 순찰 경로와 현재 Nav2 예정 경로를 함께 보여줘요.
@@ -67,89 +71,113 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title={park.name} onBack={onBack} />
       <FilterBar>
-        <FilterChip label="실시간" selected={!pastOn} onPress={() => setLayer('live')} minWidth={104} />
-        <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={104} />
+        <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={92} />
+        <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={92} />
+        <FilterChip label="모니터링" selected={cameraOn} onPress={() => setLayer('camera')} minWidth={92} />
       </FilterBar>
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        <View style={s.canvas}>
-          <PastMapViewport key={layer} ref={viewport} enabled={pastOn}>
-            <MapCanvas
-              key={classroomDemo.mapId}
-              bounds={park.bounds}
-              robots={pastOn ? [] : robots}
-              selectedRobotId={robot?.id}
-              markers={markers}
-              detections={[]}
-              now={now}
-              patrolRoute={pastOn ? undefined : fullRoute}
-              planned={pastOn ? undefined : liveRoute}
-              walked={pastOn ? pathCoords(pastPath) : undefined}
-              stops={pastOn ? stops : undefined}
-            />
-          </PastMapViewport>
-          <View style={s.liveBadge}>
-            <Icon source={icons.radio} size={16} />
-            <Text variant="12-semibold" color={robot?.status === 'error' && !pastOn ? 'error' : 'brandText'}>
-              {pastOn
-                ? patrolHeadline(past.selected, pastPath, past.patrols)
-                : robot?.status === 'error'
-                  ? '로봇 오류 · 멈춰 있어요'
-                  : robot && !isRobotFresh(robot, now)
-                    ? '연결 지연 · 마지막 위치'
-                    : `실시간 · ${robot?.lastSeenAt ? formatTime(new Date(robot.lastSeenAt)) : '--:--'} 갱신`}
-            </Text>
+        {cameraOn ? (
+          <RobotCameraPanel
+            robotName={robot?.name}
+            robotStatus={robot?.status}
+            batteryFallback={robot?.batteryVoltage}
+            frame={debugFrame}
+            connected={debugConnected}
+            miniMap={
+              <ClassroomCanvas
+                key={`mini-${classroomDemo.mapId}`}
+                bounds={park.bounds}
+                robots={robots}
+                selectedRobotId={robot?.id}
+                markers={markers}
+                detections={[]}
+                now={now}
+                patrolRoute={fullRoute}
+                planned={liveRoute}
+              />
+            }
+          />
+        ) : (
+          <View style={s.canvas}>
+            <PastMapViewport key={layer} ref={viewport} enabled={pastOn}>
+              <MapCanvas
+                key={classroomDemo.mapId}
+                bounds={park.bounds}
+                robots={pastOn ? [] : robots}
+                selectedRobotId={robot?.id}
+                markers={markers}
+                detections={[]}
+                now={now}
+                patrolRoute={pastOn ? undefined : fullRoute}
+                planned={pastOn ? undefined : liveRoute}
+                walked={pastOn ? pathCoords(pastPath) : undefined}
+                stops={pastOn ? stops : undefined}
+              />
+            </PastMapViewport>
+            <View style={s.liveBadge}>
+              <Icon source={icons.radio} size={16} />
+              <Text variant="12-semibold" color={robot?.status === 'error' && !pastOn ? 'error' : 'brandText'}>
+                {pastOn
+                  ? patrolHeadline(past.selected, pastPath, past.patrols)
+                  : robot?.status === 'error'
+                    ? '로봇 오류 · 멈춰 있어요'
+                    : robot && !isRobotFresh(robot, now)
+                      ? '연결 지연 · 마지막 위치'
+                      : `실시간 · ${robot?.lastSeenAt ? formatTime(new Date(robot.lastSeenAt)) : '--:--'} 갱신`}
+              </Text>
+            </View>
+            {pastOn ? (
+              <View style={s.pastControls}>
+                <Pressable
+                  style={s.controlButton}
+                  onPress={() => viewport.current?.reset()}
+                  accessibilityRole="button"
+                  accessibilityLabel="지도 가운데로"
+                >
+                  <Icon source={icons.locateFixed} size={20} />
+                </Pressable>
+                <Pressable
+                  style={s.controlButton}
+                  onPress={() => viewport.current?.zoomIn()}
+                  accessibilityRole="button"
+                  accessibilityLabel="확대"
+                >
+                  <Icon source={icons.plus} size={20} />
+                </Pressable>
+                <Pressable
+                  style={s.controlButton}
+                  onPress={() => viewport.current?.zoomOut()}
+                  accessibilityRole="button"
+                  accessibilityLabel="축소"
+                >
+                  <Icon source={icons.minus} size={20} />
+                </Pressable>
+              </View>
+            ) : null}
+            {!pastOn ? (
+              <View style={s.bottomInfo}>
+                {robots.length > 1 ? (
+                  <ScrollView horizontal contentContainerStyle={s.row} showsHorizontalScrollIndicator={false}>
+                    {robots.map((item) => (
+                      <FilterChip
+                        key={item.id}
+                        label={item.name}
+                        selected={robot?.id === item.id}
+                        onPress={() => setSelectedId(item.id)}
+                      />
+                    ))}
+                  </ScrollView>
+                ) : null}
+                {error || routeError || outside || robotOutside ? (
+                  <Text variant="12-regular" color="error">
+                    {routeError?.message || error?.message || '지도 밖 좌표가 있어요. 공원 기준점을 확인해 주세요.'}
+                  </Text>
+                ) : null}
+                <Button label="경로 편집" onPress={onEditRoute} />
+              </View>
+            ) : null}
           </View>
-          {pastOn ? (
-            <View style={s.pastControls}>
-              <Pressable
-                style={s.controlButton}
-                onPress={() => viewport.current?.reset()}
-                accessibilityRole="button"
-                accessibilityLabel="지도 가운데로"
-              >
-                <Icon source={icons.locateFixed} size={20} />
-              </Pressable>
-              <Pressable
-                style={s.controlButton}
-                onPress={() => viewport.current?.zoomIn()}
-                accessibilityRole="button"
-                accessibilityLabel="확대"
-              >
-                <Icon source={icons.plus} size={20} />
-              </Pressable>
-              <Pressable
-                style={s.controlButton}
-                onPress={() => viewport.current?.zoomOut()}
-                accessibilityRole="button"
-                accessibilityLabel="축소"
-              >
-                <Icon source={icons.minus} size={20} />
-              </Pressable>
-            </View>
-          ) : null}
-          {!pastOn ? (
-            <View style={s.bottomInfo}>
-              {robots.length > 1 ? (
-                <ScrollView horizontal contentContainerStyle={s.row} showsHorizontalScrollIndicator={false}>
-                  {robots.map((item) => (
-                    <FilterChip
-                      key={item.id}
-                      label={item.name}
-                      selected={robot?.id === item.id}
-                      onPress={() => setSelectedId(item.id)}
-                    />
-                  ))}
-                </ScrollView>
-              ) : null}
-              {error || routeError || outside || robotOutside ? (
-                <Text variant="12-regular" color="error">
-                  {routeError?.message || error?.message || '지도 밖 좌표가 있어요. 공원 기준점을 확인해 주세요.'}
-                </Text>
-              ) : null}
-              <Button label="경로 편집" onPress={onEditRoute} />
-            </View>
-          ) : null}
-        </View>
+        )}
         {pastOn ? (
           <PastPatrolPanel
             availableHeight={bodyHeight}

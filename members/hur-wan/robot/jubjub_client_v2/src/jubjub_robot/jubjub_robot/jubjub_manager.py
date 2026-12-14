@@ -22,6 +22,7 @@ from uuid import uuid4
 from .patrol_policy import PatrolPolicy
 from .robot_ports import InputsPort, NavigatorPort, PickPort
 from .robot_types import (
+    LIDAR_FAULTS,
     PAUSABLE_MOTION_FAULTS,
     EndResult,
     ImageCandidate,
@@ -160,6 +161,8 @@ class JubjubManager:
         self.confirm_timeout_s = CONFIRM_TIMEOUT_S
         self.cooldown_s = FAILED_TRACK_COOLDOWN_S
         self.detour_used_m = 0.0
+        self.phase = "idle"
+        self.phase_detail = "대기 중"
 
     # =========================================================================
     # Coordinate helpers (prefer odom to eliminate AMCL map-jump regressions)
@@ -396,6 +399,49 @@ class JubjubManager:
             data["servo_ready"] = bool(self.pick_executor and self.pick_executor.ready())
         return data
 
+    def set_phase(self, phase: str, detail: str = "") -> None:
+        self.phase = phase
+        self.phase_detail = detail
+
+    def debug_status(self) -> JsonObject:
+        phase = self.phase
+        detail = self.phase_detail
+        if self.pause_event.is_set():
+            if self.pause_reason in LIDAR_FAULTS:
+                phase = "lidar_recovering"
+                detail = f"라이다 복구 대기 중 ({self.pause_reason})"
+            else:
+                phase = "paused"
+                detail = f"안전 일시정지 ({self.pause_reason or 'waiting'})"
+        elif self.user_pause_event.is_set() or self.state == RobotState.PAUSED:
+            phase = "paused"
+            detail = "사용자 일시정지 중"
+        elif self.state == RobotState.ERROR:
+            phase = "error"
+            detail = detail or "로봇 오류 정지"
+
+        inputs = self.inputs
+        battery = getattr(inputs, "battery_voltage", None)
+        block_reason = inputs.motion_block_reason() if inputs is not None else None
+        lidar_healthy = (
+            None
+            if inputs is None
+            else bool(getattr(inputs, "lidar_healthy", True))
+            and block_reason not in LIDAR_FAULTS
+        )
+        servo_ready = None if self.pick_executor is None else bool(self.pick_executor.ready())
+        return {
+            "robot_state": to_server_state(self.state),
+            "phase": phase,
+            "phase_detail": detail[:200],
+            "telemetry": {
+                "battery_voltage": round(float(battery), 3) if battery is not None else None,
+                "lidar_healthy": lidar_healthy,
+                "servo_ready": servo_ready,
+                "motion_block_reason": block_reason,
+            },
+        }
+
     def reconcile_finished_patrol(self) -> bool:
         if (
             self.state != RobotState.ERROR
@@ -409,6 +455,7 @@ class JubjubManager:
 
     def _clear_patrol(self, state: RobotState) -> None:
         self.state = state
+        self.set_phase("error" if state == RobotState.ERROR else "idle", "오류 정지" if state == RobotState.ERROR else "대기 중")
         self.patrol_id = None
         self.home = None
         self.points = []
@@ -594,6 +641,7 @@ class JubjubManager:
         if block is not None and block != "low_battery":
             return False, "map_pose_lidar_or_battery_not_ready"
         self.state = RobotState.RETURNING
+        self.set_phase("returning", "사용자 복귀 명령")
         self.paused_from = None
         self.pause_action = "return"
         self.stop_reason = "patrol_stop"
@@ -707,6 +755,7 @@ class JubjubManager:
                     point["x"],
                     point["y"],
                 )
+                self.set_phase("patrolling", f"경유점 #{point['seq']} 이동 중")
                 result = await self._visit_point(point)
                 if self.shutdown_requested or self.pause_action == "reset":
                     return
@@ -756,6 +805,7 @@ class JubjubManager:
             return
         if self.state != RobotState.PAUSED:
             self.state = RobotState.RETURNING
+        self.set_phase("returning", "홈 복귀 중" if end_result == "completed" else f"복귀 중 ({end_result})")
         allow_return_collection = end_result == "completed" and not self.stop_requested
         logger.info(
             "return_started patrol_id=%s result=%s collection_allowed=%s",
@@ -1348,6 +1398,7 @@ class JubjubManager:
             goal["x"],
             goal["y"],
         )
+        self.set_phase("approaching", f"쓰레기 접근 중 (track={target['track_id']})")
         result, _ = await self._move_until_target(goal, allow_collection=False, tracked=target)
         if result == NavigationResult.CANCELED and not self.stop_requested:
             raise RuntimeError("Approach unexpectedly canceled")
@@ -1358,6 +1409,7 @@ class JubjubManager:
 
     async def _confirm_for_pick(self, target: MapTrack, seq: int) -> MapTrack | None:
         """Tilt camera down, confirm target in odom frame, allow 1 short re-approach if > 30 cm."""
+        self.set_phase("confirming", f"정지 재확인 중 (track={target['track_id']})")
         await self._prepare_view(True)
         observed = await self._observe_target(
             target,
@@ -1593,6 +1645,7 @@ class JubjubManager:
         if goal is None or self.detour_used_m + math.dist(goal, (pose["x"], pose["y"])) > self.max_detour_m:
             return None
         yaw = math.atan2(target["y"] - goal[1], target["x"] - goal[0])
+        self.set_phase("side_retry", f"대각선 재시도 중 (track={target['track_id']})")
         logger.info("pick_side_retry_goal track_id=%s goal=(%.3f,%.3f) yaw=%.3f", target["track_id"], *goal, yaw)
         await self._prepare_view(False)
         result, _ = await self._move_until_target(
@@ -1782,6 +1835,7 @@ class JubjubManager:
         previous_state = self.state
         if previous_state != RobotState.RETURNING:
             self.state = RobotState.PICKING
+        self.set_phase("picking", f"수거 진행 중 ({detection['material']}, track={detection['track_id']})")
         try:
             current: MapTrack | None = detection
             if self.enable_depth_refinement and current is not None:

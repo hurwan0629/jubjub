@@ -93,3 +93,45 @@ export const returnPatrol = (id: string) => live<RobotCommandResult>(`${robotPat
 export const resetPose = (id: string) => live<RobotCommandResult>(`${robotPath(id)}/pose/reset`, 'POST');
 export const getDetectionPhoto = (id: string) =>
   live<{ url: string; expiresIn: number }>(`/detections/${encodeURIComponent(id)}/photo`);
+
+export type DebugTrack = {
+  track_id: number;
+  class_id: number;
+  class_name: string;
+  confidence: number;
+  bbox: [number, number, number, number];
+  depth_m: number;
+  depth_sample_ratio: number;
+  observed: boolean;
+  position: { x: number; y: number; z: number };
+};
+
+export type DebugTelemetry = {
+  battery_voltage?: number | null;
+  lidar_healthy?: boolean | null;
+  servo_ready?: boolean | null;
+  motion_block_reason?: string | null;
+};
+
+export type DebugFrame = {
+  occurred_at?: string;
+  stamp: { sec: number; nanosec: number };
+  frame_id: string;
+  image_frame_id: string;
+  image_width?: number | null;
+  image_height?: number | null;
+  jpeg: string;
+  active_track_id?: number | null;
+  tracks: DebugTrack[];
+  robot_state?: string | null;
+  phase?: string | null;
+  phase_detail?: string | null;
+  telemetry?: DebugTelemetry | null;
+};
+
+export type DebugFrameSnapshot = {
+  robot_id: number;
+  frame: DebugFrame | null;
+};
+
+export const getDebugFrame = (id: string) => live<DebugFrameSnapshot>(`${robotPath(id)}/debug-frame`);

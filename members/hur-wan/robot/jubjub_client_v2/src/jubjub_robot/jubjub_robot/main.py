@@ -109,12 +109,20 @@ async def send_latest_debug_frame(
     if stamp == last_stamp:
         return last_stamp
 
+    extra: dict | None = None
+    if hasattr(manager, "debug_status"):
+        extra = manager.debug_status()
+    image_size = getattr(manager, "image_size", None)
+    if image_size is not None:
+        frame = {**frame, "image_width": int(image_size[0]), "image_height": int(image_size[1])}
+
     try:
         await adapter.send_debug_frame(
             frame,
             active_track_id=getattr(
                 manager, "active_track_id", None
             ),
+            extra=extra,
         )
 
     except Exception:

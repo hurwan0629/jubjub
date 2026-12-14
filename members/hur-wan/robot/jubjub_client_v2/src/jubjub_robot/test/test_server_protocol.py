@@ -233,6 +233,47 @@ class TestTeamServerProtocol(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(adapter.acks[-1], (cmd_id, False, "localization_failed"))
 
+    async def test_debug_frame_includes_phase_and_device_telemetry(self):
+        import json
+        from jubjub_robot.main import send_latest_debug_frame
+        from jubjub_robot.server_adapter import ServerAdapter
+
+        sent = []
+
+        class FakeSocket:
+            async def send(self, payload):
+                sent.append(json.loads(payload))
+
+        adapter = ServerAdapter("ws://example", 1, "tok")
+        adapter.ready = True
+        adapter.websocket = FakeSocket()
+        inputs = FakeInputs()
+        inputs.lidar_healthy = False
+        inputs.motion_block_reason = lambda: "lidar_unhealthy"
+        inputs.get_debug_frame = lambda: {
+            "stamp": {"sec": 100, "nanosec": 5},
+            "frame_id": "map",
+            "image_frame_id": "depth_cam_color_optical_frame",
+            "jpeg": b"\xff\xd8test\xff\xd9",
+            "tracks": [],
+        }
+        manager = JubjubManager(adapter, None, None, inputs)
+        manager.image_size = (640, 360)
+        manager.active_track_id = 19
+        manager.request_pause("lidar_unhealthy")
+
+        stamp = await send_latest_debug_frame(adapter, manager, inputs, None)
+        self.assertEqual(stamp, (100, 5))
+        self.assertEqual(len(sent), 1)
+        data = sent[0]["data"]
+        self.assertEqual(sent[0]["type"], "debug_frame")
+        self.assertEqual((data["image_width"], data["image_height"]), (640, 360))
+        self.assertEqual(data["active_track_id"], 19)
+        self.assertEqual(data["phase"], "lidar_recovering")
+        self.assertIn("라이다", data["phase_detail"])
+        self.assertEqual(data["telemetry"]["lidar_healthy"], False)
+        self.assertAlmostEqual(data["telemetry"]["battery_voltage"], 11.8)
+
 
 if __name__ == "__main__":
     unittest.main()

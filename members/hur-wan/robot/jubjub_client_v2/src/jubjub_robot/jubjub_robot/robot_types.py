@@ -75,7 +75,12 @@ class DebugTrack(TrackMetadata):
     position: XYZ
 
 
-class DebugFrame(TypedDict):
+class _DebugFrameOptional(TypedDict, total=False):
+    image_width: int
+    image_height: int
+
+
+class DebugFrame(_DebugFrameOptional):
     stamp: Stamp
     frame_id: str
     image_frame_id: str

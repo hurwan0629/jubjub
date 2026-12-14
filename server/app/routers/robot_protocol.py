@@ -18,7 +18,7 @@ from app.core.errors import AppError, error_body
 from app.models import Park
 from app.routers.patrol import DB, Admin
 from app.schemas.robot_protocol import Finite, Input, RobotMessage
-from app.services import robot_api, robot_commands, robot_live_paths, robot_protocol
+from app.services import robot_api, robot_commands, robot_debug_frames, robot_live_paths, robot_protocol
 from app.services.live_path_stream import snapshot
 
 logger = logging.getLogger(__name__)
@@ -55,6 +55,12 @@ def state(robot_id: RobotID, db: DB, user: Admin):
 @router.get("/robots/{robot_id}/live-path", summary="진행 중인 순찰의 지나갈 경로와 지나간 경로")
 def live_path(robot_id: RobotID, db: DB, user: Admin):
     return robot_api.live_path(db, user, robot_id)
+
+
+@router.get("/robots/{robot_id}/debug-frame", summary="로봇 실시간 카메라·탐지·상태 최신 1장")
+def debug_frame(robot_id: RobotID, db: DB, user: Admin):
+    robot_api.owned_robot(db, user, robot_id)
+    return {"robot_id": robot_id, "frame": robot_debug_frames.current(robot_id)}
 
 
 @router.get("/robots/{robot_id}/tasks")
@@ -165,6 +171,12 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
                     socket.app.state.live_path_stream.publish(robot_id)
                     connection.last_seen = time.monotonic()
                     continue
+                if message.type == "debug_frame":
+                    # 실시간 카메라·탐지·상태 프레임: 메모리에 최신 1장만 보관하고 구독 앱에 알려요.
+                    robot_debug_frames.receive(robot_id, message)
+                    socket.app.state.debug_frame_stream.publish(robot_id)
+                    connection.last_seen = time.monotonic()
+                    continue
                 response = robot_protocol.process_message(db, robot_id, message)
                 if message.type in {"hello", "patrol_end", "error"}:
                     socket.app.state.live_path_stream.publish(robot_id)
@@ -192,6 +204,8 @@ async def robot_socket(socket: WebSocket, db: Annotated[Session, Depends(get_db)
             except Exception:
                 db.rollback()
                 logger.warning("로봇 연결 종료 상태를 저장하지 못했어요: %s", robot_id)
+            robot_debug_frames.clear(robot_id)
+            socket.app.state.debug_frame_stream.publish(robot_id)
             # 상태 저장 뒤에 양보해야 새 연결의 hello를 offline으로 덮어쓰지 않아요.
             await connections._close(connection, 4000)
 
@@ -212,6 +226,45 @@ async def live_path_socket(socket: WebSocket, robot_id: RobotID, db: Annotated[S
                 body = await run_in_threadpool(snapshot, db, credentials, robot_id)
                 await socket.send_json(body)
                 # 경로 변경과 연결 종료를 함께 기다려 구독자를 정리해요.
+                update = asyncio.create_task(changed.wait())
+                disconnected = asyncio.create_task(socket.receive())
+                try:
+                    done, _ = await asyncio.wait(
+                        {update, disconnected}, timeout=30, return_when=asyncio.FIRST_COMPLETED
+                    )
+                    if disconnected in done:
+                        if disconnected.result()["type"] != "websocket.disconnect":
+                            await socket.close(code=4400)
+                        break
+                finally:
+                    update.cancel()
+                    disconnected.cancel()
+                    await asyncio.gather(update, disconnected, return_exceptions=True)
+    except AppError as exc:
+        await socket.close(code=4401 if exc.status == 401 else 4403)
+    except (TimeoutError, ValueError):
+        await socket.close(code=4401)
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        db.rollback()
+
+
+@socket_router.websocket("/ws/robots/{robot_id}/debug-frame")
+async def debug_frame_socket(socket: WebSocket, robot_id: RobotID, db: Annotated[Session, Depends(get_db)]):
+    await socket.accept()
+    try:
+        auth = await asyncio.wait_for(socket.receive_json(), 10)
+        token = auth.get("token") if isinstance(auth, dict) else None
+        if not isinstance(token, str) or not token:
+            await socket.close(code=4401)
+            return
+        credentials = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+        with socket.app.state.debug_frame_stream.subscribe(robot_id) as changed:
+            while True:
+                changed.clear()
+                body = await run_in_threadpool(robot_debug_frames.snapshot, db, credentials, robot_id)
+                await socket.send_json(body)
                 update = asyncio.create_task(changed.wait())
                 disconnected = asyncio.create_task(socket.receive())
                 try:

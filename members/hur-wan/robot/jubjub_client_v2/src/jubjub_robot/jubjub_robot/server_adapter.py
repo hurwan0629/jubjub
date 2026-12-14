@@ -255,7 +255,11 @@ class ServerAdapter:
             self.unacknowledged_events.discard(message_id)
 
     async def send_debug_frame(
-        self, frame: DebugFrame, active_track_id: int | None = None
+        self,
+        frame: DebugFrame,
+        active_track_id: int | None = None,
+        *,
+        extra: JsonObject | None = None,
     ) -> None:
         """Best-effort debug telemetry. Only enable against a compatible server."""
         if not self.ready or self.websocket is None:
@@ -267,6 +271,8 @@ class ServerAdapter:
             "jpeg": base64.b64encode(frame["jpeg"]).decode("ascii"),
             "active_track_id": active_track_id,
         }
+        if extra:
+            data.update(extra)
         await self.websocket.send(json.dumps({
             "type": "debug_frame",
             "message_id": str(uuid4()),
