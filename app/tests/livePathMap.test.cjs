@@ -22,7 +22,7 @@ const saved = {
   robotName: 'Jubbot',
   position: point(1, 1),
 };
-function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
+function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full, camera = false) {
   const jsx = (type, props) => ({ type, props });
   const components = Object.fromEntries(
     ['Button', 'FilterBar', 'FilterChip', 'Header', 'Icon', 'ParkMap', 'Text'].map((name) => [name, name]),
@@ -30,7 +30,10 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
   const dependencies = {
     'react/jsx-runtime': { jsx, jsxs: jsx },
     react: {
-      useState: (v) => [past && v === 'live' ? 'past' : v === 1 ? zoom : v, () => {}],
+      useState: (v) => [
+        camera && v === 'live' ? 'camera' : past && v === 'live' ? 'past' : v === 1 ? zoom : v,
+        () => {},
+      ],
       useMemo: (fn) => fn(),
       useRef: () => ({}),
       useCallback: (fn) => fn,
@@ -88,12 +91,21 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
         if (name === './Classroom3dCanvas') return { Classroom3dCanvas: 'Classroom3dCanvas' };
         if (name === './PastMapViewport') return { PastMapViewport: 'PastMapViewport' };
         if (name === './ClassroomCanvas') return { ClassroomCanvas: 'ClassroomCanvas' };
+        if (name.endsWith('/RobotCameraPanel')) return { RobotCameraPanel: 'RobotCameraPanel' };
         return { MapRefreshArea: 'MapRefreshArea' };
       },
     },
   );
   let tree = indoor ? output.ClassroomMapScreen({ park: {} }) : output.MapScreen({ navigation: {} });
   if (!indoor) tree = tree.type(tree.props);
+  const chips = [];
+  function collect(node) {
+    if (!node || typeof node !== 'object') return;
+    if (node.type === 'FilterChip') chips.push(node.props.label);
+    for (const child of [node.props?.children].flat(Infinity)) collect(child);
+  }
+  collect(tree);
+  assert.deepEqual(chips.slice(0, 3), ['지도', '카메라', '지난 순찰']);
   function find(node) {
     if (!node || typeof node !== 'object') return;
     if (indoor && !past && node.type?.name === 'LiveMapArea') assert.equal(node.type(node.props).props.style.flex, 1);
@@ -102,6 +114,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
       if (transform) assert.equal(transform[0].scale, 1);
     }
     if (node.type === (indoor ? (past ? 'ClassroomCanvas' : 'Classroom3dCanvas') : 'ParkMap')) return node.props;
+    if (camera && node.type === 'RobotCameraPanel') return node.props;
     for (const child of [node.props?.children].flat(Infinity)) {
       const found = find(child);
       if (found) return found;
@@ -110,6 +123,11 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full) {
   return find(tree);
 }
 for (const indoor of [true, false]) {
+  test((indoor ? 'indoor' : 'outdoor') + ' camera tab receives assigned robots', () => {
+    const panel = renderMap(indoor, ahead, false, 1, full, true);
+    assert.equal(panel.robots[0].id, '7');
+    if (indoor) assert.equal(panel.selectedId, '7');
+  });
   test(
     (indoor ? 'indoor' : 'outdoor') + ' live map shows both routes and an unnamed robot position, without trail',
     () => {

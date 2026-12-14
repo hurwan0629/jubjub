@@ -27,6 +27,7 @@ import { MapSheet } from './map/MapSheet';
 import type { MapSelection } from './map/MapSheet';
 import { errorText, geoOf, pathCoords, patrolHeadline } from './map/pastPatrol';
 import { PastPatrolPanel } from './map/PastPatrolPanel';
+import { RobotCameraPanel } from './map/RobotCameraPanel';
 import { usePastPatrol } from './map/usePastPatrol';
 
 /** 탐지 위치와 가장 가까운 순찰 지점 이름 (상세 카드 제목) */
@@ -139,7 +140,7 @@ export function MapScreen(props: Props) {
 }
 
 function OutdoorMapScreen({ navigation }: Props) {
-  const [layer, setLayer] = useState<'live' | 'past'>('live');
+  const [layer, setLayer] = useState<'live' | 'camera' | 'past'>('live');
   const { data, error, reload, refresh: refreshMapOverview } = useSavedRouteMap();
   const map = useRef<ParkMapHandle>(null);
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
@@ -225,9 +226,18 @@ function OutdoorMapScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
-      <Header title={data?.parkName ?? '지도'} onBack={() => navigation.navigate('Home')} />
+      <Header title={data?.parkName ?? '실시간'} onBack={() => navigation.navigate('Home')} />
       <FilterBar>
-        <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={104} />
+        <FilterChip label="지도" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={84} />
+        <FilterChip
+          label="카메라"
+          selected={layer === 'camera'}
+          onPress={() => {
+            setLayer('camera');
+            setSelection(null);
+          }}
+          minWidth={84}
+        />
         <FilterChip
           label="지난 순찰"
           selected={layer === 'past'}
@@ -235,104 +245,112 @@ function OutdoorMapScreen({ navigation }: Props) {
             setLayer('past');
             setSelection(null);
           }}
-          minWidth={104}
+          minWidth={84}
         />
       </FilterBar>
 
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        <MapRefreshArea onRefresh={refreshMap} enabled={!pastOn}>
-          {data ? (
-            <ParkMap
-              ref={map}
-              style={s.map}
-              bounds={data.bounds}
-              area={data.area}
-              routes={layer === 'past' ? pastRoutes : routes}
-              focus={layer === 'past' ? pastFocus : undefined}
-              markers={markers}
-              onMarkerPress={openMarker}
-            />
-          ) : (
-            <View style={s.map} />
-          )}
+        {layer === 'camera' ? (
+          <RobotCameraPanel
+            robots={(data?.routes ?? []).flatMap((route) =>
+              route.robotId ? [{ id: route.robotId, name: route.robotName }] : [],
+            )}
+          />
+        ) : (
+          <MapRefreshArea onRefresh={refreshMap} enabled={!pastOn}>
+            {data ? (
+              <ParkMap
+                ref={map}
+                style={s.map}
+                bounds={data.bounds}
+                area={data.area}
+                routes={layer === 'past' ? pastRoutes : routes}
+                focus={layer === 'past' ? pastFocus : undefined}
+                markers={markers}
+                onMarkerPress={openMarker}
+              />
+            ) : (
+              <View style={s.map} />
+            )}
 
-          {/* 실시간 상태 */}
-          <View style={[s.liveBadge, pastOn ? s.pastBadge : null]}>
-            <Icon source={icons.radio} size={16} />
-            <Text variant="12-semibold" color={stopped && layer === 'live' ? 'error' : 'brandText'}>
-              {layer === 'past'
-                ? patrolHeadline(past.selected, pastPath, past.patrols)
-                : stopped
-                  ? `로봇 오류 · ${stopped.errorSince ? `${formatTime(new Date(stopped.errorSince))}부터 ` : ''}멈춰 있어요`
-                  : `실시간 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`}
-            </Text>
-          </View>
-
-          {/* 불러오기 실패 · 아직 경로 없음 */}
-          {error && !data ? (
-            <View style={s.notice}>
-              <Text variant="13-regular" color="error">
-                {error.message}
+            {/* 실시간 상태 */}
+            <View style={[s.liveBadge, pastOn ? s.pastBadge : null]}>
+              <Icon source={icons.radio} size={16} />
+              <Text variant="12-semibold" color={stopped && layer === 'live' ? 'error' : 'brandText'}>
+                {layer === 'past'
+                  ? patrolHeadline(past.selected, pastPath, past.patrols)
+                  : stopped
+                    ? `로봇 오류 · ${stopped.errorSince ? `${formatTime(new Date(stopped.errorSince))}부터 ` : ''}멈춰 있어요`
+                    : `실시간 · ${data ? formatTime(new Date(data.updatedAt)) : '--:--'} 갱신`}
               </Text>
-              <Button label="다시 불러오기" variant="soft" onPress={reload} />
             </View>
-          ) : data && !hasRoute && layer === 'live' ? (
-            <View style={s.notice}>
-              <Text variant="15-bold">아직 저장된 순찰 경로가 없어요</Text>
-              <Text variant="13-regular" color="textSub">
-                경로를 정하면 분리수거장과 순찰 지점을 잇는 경로가 지도에 보여요.
-              </Text>
-              <Button label="경로 정하기" onPress={() => navigation.navigate('RouteSetup')} />
-            </View>
-          ) : null}
 
-          {/* 지도 조작 */}
-          <View style={pastOn ? s.pastControls : s.controls}>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => map.current?.recenter()}
-              accessibilityRole="button"
-              accessibilityLabel="공원 가운데로"
-            >
-              <Icon source={icons.locateFixed} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => map.current?.zoomIn()}
-              accessibilityRole="button"
-              accessibilityLabel="확대"
-            >
-              <Icon source={icons.plus} size={20} />
-            </Pressable>
-            <Pressable
-              style={s.controlButton}
-              onPress={() => map.current?.zoomOut()}
-              accessibilityRole="button"
-              accessibilityLabel="축소"
-            >
-              <Icon source={icons.minus} size={20} />
-            </Pressable>
-          </View>
+            {/* 불러오기 실패 · 아직 경로 없음 */}
+            {error && !data ? (
+              <View style={s.notice}>
+                <Text variant="13-regular" color="error">
+                  {error.message}
+                </Text>
+                <Button label="다시 불러오기" variant="soft" onPress={reload} />
+              </View>
+            ) : data && !hasRoute && layer === 'live' ? (
+              <View style={s.notice}>
+                <Text variant="15-bold">아직 저장된 순찰 경로가 없어요</Text>
+                <Text variant="13-regular" color="textSub">
+                  경로를 정하면 분리수거장과 순찰 지점을 잇는 경로가 지도에 보여요.
+                </Text>
+                <Button label="경로 정하기" onPress={() => navigation.navigate('RouteSetup')} />
+              </View>
+            ) : null}
 
-          {/* 지도 하단 정보 */}
-          {selection ? (
-            <MapSheet
-              selection={selection}
-              onClose={() => setSelection(null)}
-              onAlerts={() => navigation.navigate('Alerts')}
-              onRobotHome={(robotId) => {
-                selectRobot(robotId);
-                navigation.navigate('Home');
-              }}
-              onEditRoute={() => navigation.navigate('RouteEdit')}
-              onStations={() => navigation.navigate('Stations')}
-            />
-          ) : layer === 'past' ? null : (
-            <View style={s.bottomInfo}>
-              {hasRoute ? <Button label="경로 편집" onPress={() => navigation.navigate('RouteEdit')} /> : null}
+            {/* 지도 조작 */}
+            <View style={pastOn ? s.pastControls : s.controls}>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => map.current?.recenter()}
+                accessibilityRole="button"
+                accessibilityLabel="공원 가운데로"
+              >
+                <Icon source={icons.locateFixed} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => map.current?.zoomIn()}
+                accessibilityRole="button"
+                accessibilityLabel="확대"
+              >
+                <Icon source={icons.plus} size={20} />
+              </Pressable>
+              <Pressable
+                style={s.controlButton}
+                onPress={() => map.current?.zoomOut()}
+                accessibilityRole="button"
+                accessibilityLabel="축소"
+              >
+                <Icon source={icons.minus} size={20} />
+              </Pressable>
             </View>
-          )}
-        </MapRefreshArea>
+
+            {/* 지도 하단 정보 */}
+            {selection ? (
+              <MapSheet
+                selection={selection}
+                onClose={() => setSelection(null)}
+                onAlerts={() => navigation.navigate('Alerts')}
+                onRobotHome={(robotId) => {
+                  selectRobot(robotId);
+                  navigation.navigate('Home');
+                }}
+                onEditRoute={() => navigation.navigate('RouteEdit')}
+                onStations={() => navigation.navigate('Stations')}
+              />
+            ) : layer === 'past' ? null : (
+              <View style={s.bottomInfo}>
+                {hasRoute ? <Button label="경로 편집" onPress={() => navigation.navigate('RouteEdit')} /> : null}
+              </View>
+            )}
+          </MapRefreshArea>
+        )}
         {pastOn ? (
           <PastPatrolPanel
             availableHeight={bodyHeight}
