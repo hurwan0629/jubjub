@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 # 앱 화면에서 쓰는 판단 종류예요. agent_runs.kind를 이 이름으로 바꿔서 돌려줘요.
-DecisionType = Literal["report", "reorder", "proposal"]
+DecisionType = Literal["report", "reorder", "proposal", "keepout"]
 
 
 class LogSchema(BaseModel):

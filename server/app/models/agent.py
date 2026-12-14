@@ -25,8 +25,8 @@ class AgentRun(Base):
     __tablename__ = "agent_runs"
     __table_args__ = (
         Index("ix_agent_runs_park_started", "park_id", "started_at"),
-        CheckConstraint("kind IN ('daily_report','reorder','advisor')", name="agent_run_kind"),
-        CheckConstraint("trigger IN ('schedule','patrol_start','manual')", name="agent_run_trigger"),
+        CheckConstraint("kind IN ('daily_report','reorder','advisor','keepout')", name="agent_run_kind"),
+        CheckConstraint("trigger IN ('schedule','patrol_start','manual','map_upload')", name="agent_run_trigger"),
         CheckConstraint("status IN ('running','done','failed')", name="agent_run_status"),
     )
 

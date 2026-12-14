@@ -11,7 +11,7 @@ from app.models import AgentRun, AgentStep, User
 from app.services.patrol import _park
 
 # agent_runs.kind → 앱 판단 종류
-TYPE_BY_KIND = {"daily_report": "report", "reorder": "reorder", "advisor": "proposal"}
+TYPE_BY_KIND = {"daily_report": "report", "reorder": "reorder", "advisor": "proposal", "keepout": "keepout"}
 KIND_BY_TYPE = {value: key for key, value in TYPE_BY_KIND.items()}
 
 # 실행 중이라 요약(summary)이 아직 없을 때 보여 줄 제목
@@ -19,6 +19,7 @@ RUNNING_TITLE = {
     "daily_report": "일일 보고를 만드는 중이에요",
     "reorder": "순찰 순서를 정하는 중이에요",
     "advisor": "운영 개선 제안을 만드는 중이에요",
+    "keepout": "지도 금지구역을 검토하는 중이에요",
 }
 
 

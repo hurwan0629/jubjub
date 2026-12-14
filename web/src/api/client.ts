@@ -17,6 +17,14 @@ export class ApiError extends Error {
   }
 }
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await send(path, init);
+  return response.status === 204 ? (undefined as T) : response.json();
+}
+/** 그림처럼 JSON이 아닌 응답이에요. 인증 헤더가 필요해서 <img src>로 바로 받지 않고 Blob으로 받아요. */
+export async function requestBlob(path: string, init: RequestInit = {}): Promise<Blob> {
+  return (await send(path, init)).blob();
+}
+async function send(path: string, init: RequestInit): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`${apiBase}${path}`, {
@@ -36,5 +44,5 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
     if (response.status === 401) setAuthToken(null);
     throw new ApiError(response.status, body?.message ?? `요청을 처리하지 못했어요 (${response.status})`, body?.code);
   }
-  return response.status === 204 ? (undefined as T) : response.json();
+  return response;
 }
