@@ -151,6 +151,55 @@ class FakeNavigator:
 
 
 class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
+    def test_patrol306_rejects_large_tracks_before_approach(self):
+        owner = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), FakeInputs())
+        owner.image_size = (640, 360)
+        owner.camera_focal_px = (358.476, 358.476)
+        point = {"seq": 0, "x": 1., "y": 0.}
+        # Reconstruct #306 projected spans in metres at a common camera depth.
+        for tid, w, h, z, expected in (
+            (9, .222, .139, .118, False), (11, .180, .171, .139, False),
+            (13, .293, .192, .131, False), (15, .288, .165, .134, False),
+            (18, .273, .160, .049, False), (3, .173, .106, .066, True),
+            (5, .150, .127, .028, True), (24, .265, .077, .060, True),
+        ):
+            with self.subTest(track=tid):
+                for stamp in (1, 2):
+                    track = make_track(tid, stamp, x=.50, z=z)
+                    scale = 358.476 / track["depth_m"]
+                    track["bbox"] = [100, 80, 100 + round(w * scale), 80 + round(h * scale)]
+                    owner.update_tracks([track])
+                self.assertEqual(owner._select_target(point) is not None, expected)
+
+    def test_one_small_box_after_excluded_shoe_is_not_stable(self):
+        owner = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), FakeInputs())
+        owner.image_size = (640, 360)
+        owner.camera_focal_px = (358.476, 358.476)
+        owner.update_tracks([{**make_track(11, 1, x=.50, z=.13), "bbox": [120, 80, 249, 203]}])
+        owner.update_tracks([make_track(11, 2, x=.50, z=.13)])
+        self.assertIsNone(owner._select_target({"seq": 0, "x": 1., "y": 0.}))
+
+    async def test_patrol306_conflicting_material_requires_grasp_surface(self):
+        inputs = FakeInputs()
+        picker = FakePickExecutor()
+        adapter = FakeAdapter()
+        owner = JubjubManager(adapter, FakeNavigator(), picker, inputs)
+        owner._pick_visual_status = AsyncMock(return_value="held")
+        # No camera calibration here. The close-up check must work independently.
+        reference = make_track(15, 1, material="glass", confidence=.64)
+        owner.update_tracks([{**make_track(18, 2, material="can", confidence=.49), "class_id": 2}])
+        target = await owner._observe_target(
+            reference, min_confidence=.4, required_count=1, allow_material_change=True, timeout=.2,
+        )
+        self.assertEqual(target["material"], "glass")
+        self.assertTrue(target["material_changed"])
+        await owner.handle_detection(target)
+        self.assertFalse(picker.picked)
+        self.assertEqual(adapter.events[-1][1]["reason"], "material_change_no_grasp_surface")
+        inputs.grasp_point = AsyncMock(return_value=({"x": .25, "y": 0., "z": .04}, 0., .055))
+        await owner.handle_detection({**target, "track_id": 19})
+        self.assertEqual(len(picker.picked), 1)
+
     async def test_patrol305_failed_route_does_not_spend_full_detour(self):
         nav = FakeNavigator()
         owner = JubjubManager(FakeAdapter(), nav, FakePickExecutor(), FakeInputs())
@@ -763,6 +812,7 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
         await feeder
         self.assertIsNotNone(confirmed2)
         self.assertEqual(confirmed2["material"], "can")
+        self.assertTrue(confirmed2["material_changed"])
 
     def test_stage2_stage3_caches_visible_neighbor_tracks_like_id8(self):
         """Patrol #295 0:21/0:31 regression: neighbor ID 8 seen alongside active track 4 is cached."""

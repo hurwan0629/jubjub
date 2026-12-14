@@ -173,6 +173,10 @@ class RobotInputs(Node):
     def on_camera_info(self, message: CameraInfo) -> None:
         if message.width > 0 and message.height > 0:
             self.manager.image_size = (message.width, message.height)
+            fx, fy = float(message.k[0]), float(message.k[4])
+            self.manager.camera_focal_px = (
+                (fx, fy) if all(math.isfinite(v) and v > 0 for v in (fx, fy)) else None
+            )
 
     def on_image(self, message: CompressedImage) -> None:
         if self.is_jpeg(message):

@@ -64,6 +64,11 @@ POSE_RESET_WAIT_S = 3.0
 POSE_RESET_DIST_M = 0.5
 HOME_EXCLUSION_RADIUS_M = 0.90
 MAX_TARGET_BBOX_AREA_RATIO = 0.50
+# Camera-plane estimates, not physical dimensions. Broad floor objects and
+# elevated, wide objects included shoes in patrols 305/306. Allow slim bottles.
+MAX_PROJECTED_AREA_M2 = 0.028
+ELEVATED_TARGET_Z_M = 0.105
+ELEVATED_SHORT_EDGE_M = 0.11
 HOME_SORT_YAW_RAD = math.pi  # map -X (origin left) facing ArUco sorting mat
 
 
@@ -149,6 +154,7 @@ class JubjubManager:
         self.latest_tracks: list[MapTrack] = []
         self.previous_track_frames: deque[list[MapTrack]] = deque(maxlen=8)
         self.image_size: tuple[int, int] | None = None
+        self.camera_focal_px: tuple[float, float] | None = None
         self.latest_candidates: list[ImageCandidate] = []
         self.stable_candidates: list[ImageCandidate] = []
         self.last_image_attempt: ImageCandidate | None = None
@@ -346,6 +352,7 @@ class JubjubManager:
             and 0 < now - self._stamp_ns(prior["last_seen"]) <= 2_000_000_000
             and self._box_in_view(prior["bbox"])
             and self._track_shift(prior, track) <= TRACK_STABLE_TOLERANCE_M
+            and not self._is_excluded_target(prior)
             for frame in reversed(self.previous_track_frames)
             for prior in frame
         )
@@ -1123,7 +1130,7 @@ class JubjubManager:
                     track_id, cost, self.detour_used_m, self.max_detour_m)
 
     def _is_excluded_target(self, track: MapTrack) -> bool:
-        """Reject non-floor targets, the home sorting zone and oversized mat boxes."""
+        """Check each sighting before selection, revisit and close confirmation."""
         if not 0.0 <= self._track_z(track) <= FLOOR_MAX_Z_M:
             return True
         if self.home is not None and self.home_exclusion_radius_m > 0:
@@ -1134,9 +1141,19 @@ class JubjubManager:
         if bbox is not None and self.image_size is not None:
             img_w, img_h = self.image_size
             if img_w > 0 and img_h > 0:
-                area = max(0.0, float(bbox[2]) - float(bbox[0])) * max(0.0, float(bbox[3]) - float(bbox[1]))
-                if area / (img_w * img_h) >= MAX_TARGET_BBOX_AREA_RATIO:
+                w = max(0, bbox[2] - bbox[0])
+                h = max(0, bbox[3] - bbox[1])
+                if w * h / (img_w * img_h) >= MAX_TARGET_BBOX_AREA_RATIO:
                     return True
+                depth = track.get("depth_m", 0.0)
+                if self.camera_focal_px and math.isfinite(depth) and depth > 0:
+                    fx, fy = self.camera_focal_px
+                    width_m, height_m = w * depth / fx, h * depth / fy
+                    if width_m * height_m >= MAX_PROJECTED_AREA_M2 or (
+                        self._track_z(track) >= ELEVATED_TARGET_Z_M
+                        and min(width_m, height_m) >= ELEVATED_SHORT_EDGE_M
+                    ):
+                        return True
         return False
 
     def _select_target(self, point: Waypoint) -> MapTrack | None:
@@ -1711,8 +1728,9 @@ class JubjubManager:
                                 chosen["confidence"],
                                 kept,
                             )
-                            if kept != chosen["material"]:
-                                chosen = {**chosen, "material": kept}
+                            chosen = {**chosen, "material": kept, "material_changed": True}
+                        elif reference.get("material_changed"):
+                            chosen = {**chosen, "material_changed": True}
                         return chosen
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -1770,6 +1788,9 @@ class JubjubManager:
                 pose["y"] + 0.04 * forward[1] + side * 0.14 * left[1],
             )
             if 0.20 <= math.dist(candidate, (target["x"], target["y"])) <= self.pick_distance_m:
+                waypoint: Waypoint = {"seq": -1, "x": candidate[0], "y": candidate[1]}
+                if not self._approach_allowed(waypoint, target["track_id"]):
+                    continue
                 goal = candidate
                 break
         if goal is None or self.detour_used_m + math.dist(goal, (pose["x"], pose["y"])) > self.max_detour_m:
@@ -1851,6 +1872,7 @@ class JubjubManager:
         absent = 0
         present_frames = 0
         held_frames = 0
+        recent_floor: deque[bool] = deque(maxlen=5)
         refine_used = False
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline and not self.stop_requested:
@@ -1902,6 +1924,12 @@ class JubjubManager:
                         if self._box_near(candidate["bbox"], target["bbox"]):
                             present = True
 
+                # Require a full window free of gripper evidence for the fallback.
+                if held:
+                    recent_floor.clear()
+                else:
+                    recent_floor.append(present)
+
                 if held and not present:
                     held_frames += 1
                     absent = 0
@@ -1933,7 +1961,13 @@ class JubjubManager:
             return "unknown"
         if held_frames >= 1 and present_frames == 0:
             return "held"
-        return "present" if present_frames >= 2 else "unknown"
+        if present_frames >= 2:
+            return "present"
+        # A single confidence dip just before timeout can break a long streak.
+        if present_frames == 1 and len(recent_floor) == 5 and sum(recent_floor) >= 4:
+            logger.info("pick_visual_floor_consensus track_id=%s present=4/5", target["track_id"])
+            return "present"
+        return "unknown"
 
     async def handle_detection(
         self,
@@ -1991,6 +2025,10 @@ class JubjubManager:
                 success, reason = False, "pick_failed"
                 attempted_ids = {detection["track_id"], current["track_id"]}
                 for attempt in range(2):
+                    if self._is_excluded_target(current):
+                        logger.info("pick_skip reason=excluded_target track_id=%s", current["track_id"])
+                        success, reason = False, "target_not_ready"
+                        break
                     grasp = await self.inputs.grasp_point(current)
                     pick_target = current
                     axis_angle = None
@@ -2006,6 +2044,13 @@ class JubjubManager:
                             width,
                             math.degrees(axis_angle) % 180,
                         )
+                    elif current.get("material_changed"):
+                        # #306: glass -> can on a slipper. Never blind-pick the box
+                        # centre when both classification and grasp geometry disagree.
+                        logger.info("pick_skip reason=material_change_no_grasp_surface track_id=%s",
+                                    current["track_id"])
+                        success, reason = False, "material_change_no_grasp_surface"
+                        break
                     else:
                         logger.info("grasp_surface_fallback track_id=%s target=track_center", current["track_id"])
 

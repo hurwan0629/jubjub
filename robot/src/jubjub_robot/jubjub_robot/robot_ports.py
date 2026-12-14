@@ -7,6 +7,7 @@ from .robot_types import ImageCandidate, MapTrack, NavigationResult, Pose, Stamp
 class TrackReceiver(Protocol):
     patrol_id: int | None
     image_size: tuple[int, int] | None
+    camera_focal_px: tuple[float, float] | None
     def update_tracks(self, tracks: list[MapTrack]) -> None: ...
     def update_candidates(self, candidates: list[ImageCandidate]) -> None: ...
 

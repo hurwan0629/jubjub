@@ -67,7 +67,11 @@ class OdomXYZ(TypedDict, total=False):
     odom_z: float
 
 
-class MapTrack(TrackMetadata, XYZ, OdomXYZ):
+class _TrackConfirmation(TypedDict, total=False):
+    material_changed: bool
+
+
+class MapTrack(TrackMetadata, XYZ, OdomXYZ, _TrackConfirmation):
     material: str
 
 

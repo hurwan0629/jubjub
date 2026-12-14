@@ -292,6 +292,47 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(found["track_id"], -3)
         inputs.refine_candidate.assert_awaited_once()
 
+    async def _visual_status(self, confidences, *, held_at=(), stop=False):
+        manager = JubjubManager(object(), inputs=Inputs())
+        target = {**track(3), "class_id": 1, "class_name": "plastic", "material": "plastic"}
+        frames = iter(enumerate(confidences))
+
+        async def publish(_delay):
+            frame = next(frames, None)
+            if frame is None:
+                if stop:
+                    manager.request_stop()
+                clock.monotonic.return_value = 3.0
+                return
+            index, confidence = frame
+            manager.update_candidates([{
+                **target, "track_id": 5, "stamp": {"sec": index, "nanosec": 0},
+                "confidence": confidence, "has_depth": True,
+                "depth_m": .15 if index in held_at else .25,
+            }])
+
+        with patch("jubjub_robot.jubjub_manager.time") as clock, \
+                patch("jubjub_robot.jubjub_manager.asyncio.sleep", new=publish):
+            clock.monotonic.return_value = 0.0
+            return await manager._pick_visual_status(target)
+
+    async def test_patrol306_cup_allows_retry_after_one_confidence_dip(self):
+        scores = [.76, .83, .66, .78, .61, .73, .83, .69, .49, .82]
+        self.assertEqual(await self._visual_status(scores), "present")
+        self.assertEqual(await self._visual_status(scores, stop=True), "unknown")
+
+    async def test_visual_retry_needs_recent_floor_evidence(self):
+        for scores in ([.8, .8, .8, .8, .49], [.8, .8, .49, .8],
+                       [.8, .8, .8, .49, .8, .49, .8]):
+            with self.subTest(scores=scores):
+                self.assertEqual(await self._visual_status(scores), "unknown")
+        self.assertEqual(await self._visual_status([.8] * 5, held_at=(3,)), "unknown")
+
+    async def test_visual_retry_keeps_consecutive_frame_rules(self):
+        self.assertEqual(await self._visual_status([.8, .8]), "present")
+        self.assertEqual(await self._visual_status([.8] * 4 + [.49, .49]), "absent")
+        self.assertEqual(await self._visual_status([.8] * 6, held_at=(4, 5)), "held")
+
     @unittest.skipUnless(hasattr(JubjubManager, "_side_retry_target"), "local retry variant")
     async def test_side_goal_faces_target_and_requires_actual_movement(self):
         inputs = Inputs()
@@ -307,23 +348,28 @@ class PickRetryTest(unittest.IsolatedAsyncioTestCase):
                     inputs.position = {"x": x, "y": y, "yaw": yaw}
                 return NavigationResult.SUCCEEDED
 
-        for move in (True, False):
-            with self.subTest(move=move):
+        for move, blocked in ((True, False), (False, False), (True, True)):
+            with self.subTest(move=move, blocked=blocked):
                 inputs.position = {"x": 0.0, "y": 0.0, "yaw": 0.0}
                 navigator = Navigator(move)
+                navigator.approach_allowed = lambda x, y: not blocked
                 picker = type("Picker", (), {"ready": lambda self: True})()
                 picker.verify_servos = AsyncMock(return_value=True)
                 manager = JubjubManager(object(), navigator=navigator,
                                         pick_executor=picker, inputs=inputs)
-                manager._confirm_nearby_track = AsyncMock(return_value=track(2, 2))
-                manager.refine_target = AsyncMock(return_value=track(2, 2))
+                manager._observe_target = AsyncMock(return_value=track(2, 2))
                 result = await manager._side_retry_target(track())
+                if blocked:
+                    self.assertIsNone(navigator.goal)
+                    self.assertIsNone(result)
+                    manager._observe_target.assert_not_awaited()
+                    continue
                 x, y, yaw = navigator.goal
                 self.assertAlmostEqual(x, .04)
                 self.assertAlmostEqual(y, -.14)
                 self.assertAlmostEqual(yaw, math.atan2(.14, .21))
                 self.assertEqual(result is not None, move)
-                self.assertEqual(manager._confirm_nearby_track.await_count, int(move))
+                self.assertEqual(manager._observe_target.await_count, int(move))
 
     @unittest.skipUnless(hasattr(JubjubManager, "_side_retry_target"), "local retry variant")
     async def test_visible_target_gets_one_retry_before_deposit(self):
