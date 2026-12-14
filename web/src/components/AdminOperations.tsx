@@ -5,6 +5,7 @@ import { Pagination } from './Pagination';
 import { paginate } from './pageData';
 import { ParkChangeRejectDialog } from './ParkChangeRejectDialog';
 import { IssueConfirmDialog, RegisterDialog, TokenDialog } from './RobotDialogs';
+import { KeepoutReview } from './KeepoutReview';
 import { RobotRequests } from './RobotRequests';
 import { SelectMenu } from './SelectMenu';
 import { RobotTokenButton } from './RobotTokenButton';
@@ -271,6 +272,8 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
   const [registerOpen, setRegisterOpen] = useState(false);
   const [issuedToken, setIssuedToken] = useState<{ title: string; subtitle: string; token: string }>();
   const [issueTarget, setIssueTarget] = useState<api.AdminRobot>();
+  // W-05 지도 금지구역을 보는 로봇. 고르면 목록 대신 그 화면을 보여요.
+  const [mapRobot, setMapRobot] = useState<api.AdminRobot>();
   const list = paginate(
     (robots.data ?? []).filter((r) =>
       `${r.name} ${r.serialNo} ${r.parkName ?? ''} ${r.managerName ?? ''}`
@@ -355,8 +358,10 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
   const runningCount = (id: string) => all.filter((r) => r.parkId === id).length;
   const chosen = parks.data?.find((p) => p.id === parkId);
   const stamp = robots.loadedAt ? clock(robots.loadedAt) : '';
+  if (mapRobot) return <KeepoutReview robot={mapRobot} onBack={() => setMapRobot(undefined)} />;
   return (
     <>
+      <h1>로봇 목록</h1>
       <div className="banner banner-yellow">
         <span>
           <img src="/icons/banner-bot-yellow.svg" width="28.08" height="28.08" alt="" />
@@ -468,19 +473,24 @@ export function RobotList({ onRequestsChanged }: { onRequestsChanged?: () => voi
                     </td>
                     <td className="muted">{lastSeen(r.lastSeenAt)}</td>
                     <td className="rl-manage">
-                      <button
-                        className={`rl-assign ${r.parkId ? '' : 'primary'}`}
-                        disabled={busy || !!robots.error || !changeable}
-                        title={changeable ? undefined : '대기 · 오프라인일 때 바꿀 수 있어요'}
-                        onClick={() => {
-                          setTarget(r);
-                          setParkId(r.parkId ?? '');
-                          setSearch('');
-                          setError('');
-                        }}
-                      >
-                        {r.parkId ? '배정 변경' : '배정하기'}
-                      </button>
+                      <span className="rl-manage-row">
+                        <button
+                          className={`rl-assign ${r.parkId ? '' : 'primary'}`}
+                          disabled={busy || !!robots.error || !changeable}
+                          title={changeable ? undefined : '대기 · 오프라인일 때 바꿀 수 있어요'}
+                          onClick={() => {
+                            setTarget(r);
+                            setParkId(r.parkId ?? '');
+                            setSearch('');
+                            setError('');
+                          }}
+                        >
+                          {r.parkId ? '배정 변경' : '배정하기'}
+                        </button>
+                        <button className="rl-assign" disabled={busy} onClick={() => setMapRobot(r)}>
+                          지도
+                        </button>
+                      </span>
                       <RobotTokenButton
                         tokenIssuedAt={r.tokenIssuedAt}
                         disabled={busy}
