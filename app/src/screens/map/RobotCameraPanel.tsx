@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { DebugFrame } from '@/api/robotProtocol';
@@ -38,6 +38,59 @@ type Props = {
   miniMap: ReactNode;
 };
 
+type BufferState = {
+  front: 0 | 1;
+  slots: [string | null, string | null];
+  latest: string | null;
+};
+
+/** 4Hz Base64 프레임 교체 시 Android fade/디코딩 깜빡임을 막는 더블버퍼 이미지 뷰. */
+function LiveCameraImage({ uri }: { uri: string }) {
+  const [buf, setBuf] = useState<BufferState>(() => ({
+    front: 0,
+    slots: [uri, null],
+    latest: uri,
+  }));
+
+  let state = buf;
+  if (uri !== buf.latest) {
+    const back: 0 | 1 = buf.front === 0 ? 1 : 0;
+    const nextSlots: [string | null, string | null] = back === 0 ? [uri, buf.slots[1]] : [buf.slots[0], uri];
+    state = { front: buf.front, slots: nextSlots, latest: uri };
+    setBuf(state);
+  }
+
+  const handleLoad = (slotIndex: 0 | 1) => {
+    setBuf((prev) => {
+      if (prev.front === slotIndex || prev.slots[slotIndex] !== prev.latest) return prev;
+      return { ...prev, front: slotIndex };
+    });
+  };
+
+  return (
+    <>
+      {state.slots[0] ? (
+        <Image
+          source={{ uri: state.slots[0] }}
+          style={[StyleSheet.absoluteFill, s.camImage, { zIndex: state.front === 0 ? 2 : 1 }]}
+          resizeMode="stretch"
+          fadeDuration={0}
+          onLoad={() => handleLoad(0)}
+        />
+      ) : null}
+      {state.slots[1] ? (
+        <Image
+          source={{ uri: state.slots[1] }}
+          style={[StyleSheet.absoluteFill, s.camImage, { zIndex: state.front === 1 ? 2 : 1 }]}
+          resizeMode="stretch"
+          fadeDuration={0}
+          onLoad={() => handleLoad(1)}
+        />
+      ) : null}
+    </>
+  );
+}
+
 export function RobotCameraPanel({ robotName, robotStatus, batteryFallback, frame, connected, miniMap }: Props) {
   const phaseKey = frame?.phase ?? (robotStatus === 'error' ? 'error' : 'idle');
   const meta = PHASE_META[phaseKey] ?? PHASE_META.idle;
@@ -69,7 +122,7 @@ export function RobotCameraPanel({ robotName, robotStatus, batteryFallback, fram
       <View style={s.card}>
         <View style={s.camWrap}>
           {frame?.jpeg ? (
-            <Image source={{ uri: `data:image/jpeg;base64,${frame.jpeg}` }} style={s.camImage} resizeMode="stretch" />
+            <LiveCameraImage uri={`data:image/jpeg;base64,${frame.jpeg}`} />
           ) : (
             <View style={s.camEmpty}>
               <Icon source={icons.radio} size={24} />
@@ -234,6 +287,7 @@ const s = StyleSheet.create({
   },
   camTopBar: {
     position: 'absolute',
+    zIndex: 10,
     top: space[8],
     left: space[8],
     right: space[8],
@@ -253,6 +307,7 @@ const s = StyleSheet.create({
   dot: { width: 7, height: 7, borderRadius: radius.pill },
   bbox: {
     position: 'absolute',
+    zIndex: 8,
     borderWidth: 2,
     borderRadius: 6,
   },
