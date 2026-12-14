@@ -253,7 +253,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 node.lookup_transform = lambda *_: tip
                 executor.verify_servos = AsyncMock(return_value=True)
                 executor.last_servo_positions = {i: 500 for i in executor.SERVO_IDS}
-                executor.read_servo_positions = AsyncMock(return_value={i: 500 for i in executor.SERVO_IDS[:-1]})
+                executor.read_servo_positions = AsyncMock(return_value={i: 500 for i in executor.SERVO_IDS})
                 async def open_gripper(_pulse):
                     if material == "general":
                         health["fault"] = True
@@ -265,7 +265,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 def solve(request):
                     requests.append(request)
                     future = asyncio.get_running_loop().create_future()
-                    future.set_result(SetRobotPose.Response(success=True, pulse=[500] * 5))
+                    future.set_result(SetRobotPose.Response(success=True, pulse=[500 + len(requests)] * 5))
                     return future
 
                 executor.ik_client.call_async = solve
@@ -287,10 +287,21 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 self.assertAlmostEqual(requests[3].position[0], .104)
                 self.assertAlmostEqual(requests[3].position[1], expected_y)
                 self.assertAlmostEqual(requests[3].position[2], .305)
-                self.assertEqual(pub.publish.call_count, 5)
+                self.assertEqual([args.args[0].position[0].position for args in pub.publish.call_args_list],
+                                 [504, 503, 502, 503, 504, 500])
+                self.assertIn(((10,),), [args.args for args in executor.read_servo_positions.await_args_list])
                 executor.move_gripper.assert_awaited_once_with(130)
                 if material == "general":
                     self.assertEqual(health["waits"], 3)
+                if material == "plastic":
+                    with patch("jubjub_robot.pick_executor.asyncio.sleep", new=sleep):
+                        for pulse, failure in [(657, "deposit_grip_lost"), (None, "deposit_grip_unconfirmed")]:
+                            requests.clear()
+                            pub.reset_mock()
+                            executor.read_servo_positions.return_value = {
+                                **{i: 500 for i in executor.SERVO_IDS[:-1]}, 10: pulse}
+                            self.assertEqual(await executor.deposit(material), (False, failure))
+                            self.assertEqual(pub.publish.call_count, 6)
 
 
 if __name__ == "__main__":

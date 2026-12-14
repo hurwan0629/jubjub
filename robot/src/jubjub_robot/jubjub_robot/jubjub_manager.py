@@ -869,8 +869,13 @@ class JubjubManager:
                                 self.home_sort_yaw,
                                 align_res.value,
                             )
-                            if self.inputs is not None:
-                                await self.inputs.wait_stopped()
+                            if align_res != NavigationResult.SUCCEEDED:
+                                raise RuntimeError("home_alignment_failed")
+                        if self.inputs is None or not await self.inputs.wait_stopped():
+                            raise RuntimeError("home_stop_unconfirmed")
+                        if (self.shutdown_requested or self.stop_reason == "low_battery"
+                                or self.pause_action is not None or not self.inputs.motion_ready()):
+                            raise RuntimeError("home_sort_interrupted")
                         sort_ok, sort_reason = await self.bin_sorter.empty_at_home()
                         logger.info(
                             "home_bin_sort_finished patrol_id=%s ok=%s reason=%s",
@@ -1096,14 +1101,31 @@ class JubjubManager:
     # STAGE 1: Discover (_select_target)
     # =========================================================================
 
-    def _collection_cost(self, target: MapTrack, point: Waypoint, pose: Pose) -> float:
+    def _collection_cost(self, target: MapTrack, point: Waypoint, pose: Pose, *, revisit: bool = False) -> float:
+        """Charge only the detour to the base's standoff, never the arm's reach."""
+        distance = self._distance_to(target)
+        if not revisit and distance is not None and distance <= self.pick_distance_m:
+            return 0.0
         here = (pose["x"], pose["y"])
-        trash = (target["x"], target["y"])
+        approach = self._approach_point(point["seq"], pose, target)
+        via = (approach["x"], approach["y"])
         goal = (point["x"], point["y"])
-        return max(0.0, math.dist(here, trash) + math.dist(trash, goal) - math.dist(here, goal))
+        return max(0.0, math.dist(here, via) + math.dist(via, goal) - math.dist(here, goal))
+
+    def _charge_approach(self, track_id: int, cost: float, before: Pose, succeeded: bool) -> None:
+        # A rejected plan may have failed without moving. Cap failed attempts by
+        # the out-and-back displacement, retaining the estimate if pose is lost.
+        after = self.inputs.position if self.inputs is not None else None
+        if not succeeded and after is not None:
+            cost = min(cost, 2 * math.hypot(after["x"] - before["x"], after["y"] - before["y"]))
+        self.detour_used_m += cost
+        logger.info("approach_budget track_id=%s charged=%.3f used=%.3f limit=%.3f",
+                    track_id, cost, self.detour_used_m, self.max_detour_m)
 
     def _is_excluded_target(self, track: MapTrack) -> bool:
-        """Skip targets inside the home/ArUco sorting zone or oversized floor-mat bboxes."""
+        """Reject non-floor targets, the home sorting zone and oversized mat boxes."""
+        if not 0.0 <= self._track_z(track) <= FLOOR_MAX_Z_M:
+            return True
         if self.home is not None and self.home_exclusion_radius_m > 0:
             home_dist = math.hypot(track["x"] - self.home["x"], track["y"] - self.home["y"])
             if home_dist <= self.home_exclusion_radius_m:
@@ -1246,7 +1268,7 @@ class JubjubManager:
             dist = self._distance_to(track)
             if dist is None or dist > PENDING_TRACK_MAX_DISTANCE_M:
                 continue
-            cost = self._collection_cost(track, point, pose)
+            cost = self._collection_cost(track, point, pose, revisit=True)
             if self.detour_used_m + cost <= self.max_detour_m:
                 valid.append((dist, cost, tid, track))
         if not valid:
@@ -1266,10 +1288,16 @@ class JubjubManager:
 
     async def _collect_pending_targets(self, point: Waypoint) -> None:
         """Revisit recently remembered tracks that fell out of FOV while picking another target."""
-        while not self.stop_requested and not self.user_pause_event.is_set() and self.pause_action != "reset":
-            # If a live target is already visible now, let the main loop pick it directly.
-            if self._select_target(point) is not None:
+        for _ in range(PENDING_TRACK_MAX_ITEMS):
+            if self.stop_requested or self.user_pause_event.is_set() or self.pause_action is not None:
                 return
+            # Recheck before resuming Nav2. A neighbor can exit the view as soon as we turn.
+            live = self._select_target(point)
+            if live is not None:
+                await self._approach_and_pick(live, point)
+                if live["track_id"] not in self.handled_tracks:
+                    self._mark_cooldown(live["track_id"])
+                continue
             cached = self._pop_pending_target(point)
             if cached is None:
                 return
@@ -1287,14 +1315,16 @@ class JubjubManager:
             or inputs.position is None
         ):
             return
-        pose = inputs.position
-        cost = self._collection_cost(cached, point, pose)
+        pose = inputs.position.copy()
+        cost = self._collection_cost(cached, point, pose, revisit=True)
         if self.detour_used_m + cost > self.max_detour_m:
             return
-        self.detour_used_m += cost
         self.active_track_id = cached["track_id"]
         try:
             goal = self._approach_point(point["seq"], pose, cached)
+            if not self._approach_allowed(goal, cached["track_id"]):
+                self._mark_cooldown(cached["track_id"])
+                return
             yaw = math.atan2(cached["y"] - goal["y"], cached["x"] - goal["x"])
             dist = self._distance_to(cached) or 0.0
             logger.info(
@@ -1309,6 +1339,7 @@ class JubjubManager:
             result, _ = await self._move_until_target(
                 goal, allow_collection=False, yaw=yaw, tracked=cached
             )
+            self._charge_approach(cached["track_id"], cost, pose, result == NavigationResult.SUCCEEDED)
             if result == NavigationResult.CANCELED and not self.stop_requested and self.pause_action != "reset":
                 raise RuntimeError("Pending approach unexpectedly canceled")
             if result != NavigationResult.SUCCEEDED or self.stop_requested or self.pause_action == "reset":
@@ -1408,7 +1439,8 @@ class JubjubManager:
         else:
             current = next((t for t in self.latest_tracks if t["track_id"] == target["track_id"]), None)
             if (
-                (current is None or not current["observed"] or not inputs.is_track_fresh(current["last_seen"]))
+                (current is None or not current["observed"] or not inputs.is_track_fresh(current["last_seen"])
+                 or self._track_shift(current, target) > CONFIRM_MATCH_TOLERANCE_M)
                 and inputs.motion_ready()
                 and not self.stop_requested
             ):
@@ -1416,6 +1448,7 @@ class JubjubManager:
                 current = await self._observe_target(target, timeout=REOBSERVE_CANCEL_TIMEOUT_S, required_count=1)
             if current is None:
                 logger.info("stage2_skip reason=target_lost_after_stop track_id=%s", target["track_id"])
+                self._cache_visible_neighbors(target)
                 self._mark_cooldown(target["track_id"])
                 return
 
@@ -1425,6 +1458,8 @@ class JubjubManager:
             or current["material"] not in VALID_MATERIALS
             or not 0.5 <= current["confidence"] <= 1.0
             or not all(math.isfinite(current[k]) for k in ("x", "y", "z"))
+            or self._is_excluded_target(current)
+            or ("stamp" not in target and self._track_shift(current, target) > CONFIRM_MATCH_TOLERANCE_M)
         ):
             logger.info("stage2_skip reason=invalid_track track_id=%s", current["track_id"])
             self._mark_cooldown(current["track_id"])
@@ -1445,12 +1480,13 @@ class JubjubManager:
             self._mark_cooldown(current["track_id"])
             return
 
-        self.detour_used_m += cost
+        before = pose.copy()
         self.active_track_id = current["track_id"]
         try:
             # Stage 2: Approach to 22 cm standoff if farther than 30 cm
             if distance > self.pick_distance_m:
                 ok = await self._approach_target(current, point["seq"], label="approach")
+                self._charge_approach(current["track_id"], cost, before, ok)
                 if not ok:
                     self._mark_cooldown(current["track_id"])
                     return
@@ -1473,12 +1509,22 @@ class JubjubManager:
             if not self.stop_requested:
                 await self._prepare_view(False)
 
+    def _approach_allowed(self, goal: Waypoint, track_id: int) -> bool:
+        check = getattr(self.navigator, "approach_allowed", None)
+        if check is not None and not check(goal["x"], goal["y"]):
+            logger.info("approach_skip reason=blocked_goal track_id=%s goal=(%.3f,%.3f)",
+                        track_id, goal["x"], goal["y"])
+            return False
+        return True
+
     async def _approach_target(self, target: MapTrack, seq: int, *, label: str) -> bool:
         inputs = self.inputs
         if inputs is None or inputs.position is None or not inputs.motion_ready():
             logger.info("%s_skip reason=motion_not_ready track_id=%s", label, target["track_id"])
             return False
         goal = self._approach_point(seq, inputs.position, target)
+        if not self._approach_allowed(goal, target["track_id"]):
+            return False
         dist = self._distance_to(target) or 0.0
         logger.info(
             "%s_started patrol_id=%s track_id=%s dist=%.3f goal=(%.3f,%.3f)",
@@ -1536,21 +1582,25 @@ class JubjubManager:
         travel = max(0.0, dist - self.approach_standoff_m)
         if self.detour_used_m + travel > self.max_detour_m:
             logger.info(
-                "target_confirmation_failed stage=3 reason=detour_budget_exhausted track_id=%s dist=%.3f",
+                "target_confirmation_failed stage=3 reason=detour_budget_exhausted track_id=%s dist=%.3f "
+                "needed=%.3f remaining=%.3f",
                 observed["track_id"],
                 dist,
+                travel,
+                self.max_detour_m - self.detour_used_m,
             )
             return None
 
-        self.detour_used_m += travel
         logger.info(
             "approach_correction_started stage=3 track_id=%s dist=%.3f standoff=%.2f",
             observed["track_id"],
             dist,
             self.approach_standoff_m,
         )
+        before = self.inputs.position.copy()
         await self._prepare_view(False)
         ok = await self._approach_target(observed, seq, label="approach_correction")
+        self._charge_approach(observed["track_id"], travel, before, ok)
         if not ok or self.stop_requested:
             return None
 
@@ -1626,27 +1676,16 @@ class JubjubManager:
                         continue
                     if not all(math.isfinite(track[k]) for k in ("x", "y", "z")):
                         continue
-                    z = self._track_z(track)
-                    if not 0.0 <= z <= FLOOR_MAX_Z_M:
+                    if self._is_excluded_target(track) or self._track_shift(track, reference) > CONFIRM_MATCH_TOLERANCE_M:
                         continue
                     if self._stamp_ns(track["last_seen"]) <= last_stamp:
                         continue
                     valid.append(track)
 
-                # 1) Same track_id (even if map jumped due to AMCL!)
+                # Same ID still needs a consistent odom position (shoe -> desk leg in patrol 305).
                 chosen = next((t for t in valid if t["track_id"] == reference["track_id"]), None)
-                # 2) Fallback: reassigned ID within odom 15 cm of reference
-                if chosen is None:
-                    nearby = [
-                        t
-                        for t in valid
-                        if self._track_shift(t, reference) <= CONFIRM_MATCH_TOLERANCE_M
-                    ]
-                    if len(nearby) == 1:
-                        chosen = nearby[0]
-                    elif len(nearby) > 1:
-                        # Ambiguous: pick closest to reference in odom
-                        chosen = min(nearby, key=lambda t: self._track_shift(t, reference))
+                if chosen is None and valid:
+                    chosen = min(valid, key=lambda t: self._track_shift(t, reference))
 
                 if chosen is not None:
                     stamp = self._stamp_ns(chosen["last_seen"])

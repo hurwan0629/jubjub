@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 from .corridor import STEP, TURN_FIRST, corridor_route, find_corridor
-from .patrol_goal import ARRIVAL_TOLERANCE, patrol_goal
+from .patrol_goal import ARRIVAL_TOLERANCE, approach_allowed, patrol_goal
 
 from rclpy.task import Future as RosFuture
 from rclpy.action.client import ClientGoalHandle
@@ -136,6 +136,16 @@ class Navigator:
 
     async def go_to(self, x: float, y: float, yaw: float | None = None) -> NavigationResult:
         return await self._drive(x, y, yaw, patrol=False)
+
+    def approach_allowed(self, x: float, y: float) -> bool:
+        cost = self.node.global_costmap
+        if cost is not None and not self.node.is_fresh(cost.header.stamp):
+            cost = None
+        try:
+            return approach_allowed(self.node.keepout_mask, cost, (x, y))
+        except ValueError as error:
+            logger.warning("approach_grid_invalid: %s", error)
+            return False
 
     async def _drive(self, x: float, y: float, yaw: float | None, *, patrol: bool) -> NavigationResult:
         client = self.through if patrol else self.client

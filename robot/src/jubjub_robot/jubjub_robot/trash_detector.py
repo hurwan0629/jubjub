@@ -169,6 +169,8 @@ class TrashDetector(Node):
         result = self.model.predict(
             source=rgb,
             conf=self.get_parameter("confidence").value,
+            # Keep only the strongest label for nearly identical boxes across materials.
+            agnostic_nms=True,
             verbose=False,
         )[0]
 

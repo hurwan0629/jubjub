@@ -509,6 +509,9 @@ class PickExecutor:
                 logger.warning("deposit lift_out IK unavailable at %s; returning via beside directly", lift_out)
             elif beside_return_step is None:
                 logger.warning("deposit beside_high IK unavailable at %s; falling back to beside", beside_high)
+            else:
+                # Traverse the raised return poses in reverse, then descend over the bin.
+                plan = [beside_return_step, lift_step, plan[1]]
             logger.info("deposit_plan material=%s side=%s start=%s beside=%s drop=%s lift_out=%s beside_high=%s pulses=%s",
                         material, "left" if side > 0 else "right", start, beside, drop,
                         lift_out if lift_step is not None else None,
@@ -556,12 +559,23 @@ class PickExecutor:
 
             for step in plan:
                 await move(*step)
-            if not 105 <= await self.move_gripper(130) <= 155:
+            # Thin plastic read 643–647 on floor pickup. The bin sweep has a different threshold.
+            feedback = await self.read_servo_positions((10,))
+            held = feedback.get(10) if feedback else None
+            check_base(require_ready=False)
+            logger.info("deposit_before_release side=%s actual_pulse=%s", side, held)
+            opened = await self.move_gripper(130)
+            logger.info("deposit_released side=%s actual_pulse=%s", side, opened)
+            if not 105 <= opened <= 155:
                 return False, "deposit_gripper_not_open"
             if lift_step is not None:
                 await move(*lift_step, returning=True)
             await move(*(beside_return_step or plan[0]), returning=True)
             await move(start, start_goals, returning=True)
+            if held is None:
+                return False, "deposit_grip_unconfirmed"
+            if held <= 155 or held >= 655:
+                return False, "deposit_grip_lost"
             return True, None
         except TransformException:
             return False, "arm_transform_unavailable"

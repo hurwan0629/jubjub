@@ -39,7 +39,7 @@ class TestEventRetry(unittest.IsolatedAsyncioTestCase):
 
     def test_navigation_recovery_waits_before_short_backup(self):
         config = Path(__file__).resolve().parents[1] / "config"
-        for filename in ("patrol_to_pose.xml", "pick_to_pose.xml"):
+        for filename in ("patrol_to_pose.xml", "patrol_through_poses.xml", "pick_to_pose.xml"):
             tree = ElementTree.parse(config / filename)
             root = tree.find("BehaviorTree/RecoveryNode")
             self.assertEqual(root.get("number_of_retries"), "2")

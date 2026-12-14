@@ -68,7 +68,7 @@ BIN_PICK_SWEEP_PULSES: dict[str, dict[str, tuple[int, ...]]] = {
     },
 }
 
-# 마커 미탐지 또는 IK 실패 시 사용할 안전 고정 투하 자세
+# 모의 실행 전용. 실제 배출은 마커 위치와 IK가 모두 확인된 경우만 허용한다.
 FALLBACK_DROP_PULSES: dict[str, tuple[int, ...]] = {
     "left":  (620, 352, 255, 206, 500),
     "right": (380, 352, 255, 206, 500),
@@ -113,8 +113,20 @@ def detect_markers_drop_points_cam(
         corners, ids, _ = detector.detectMarkers(bgr_image)
     else:
         corners, ids, _ = aruco.detectMarkers(bgr_image, dictionary)
-    if ids is None or len(ids) == 0:
-        return {}
+    found = {} if ids is None else {int(i): c for i, c in zip(ids.flatten(), corners)}
+    # The small, foreshortened labels near the edge often miss at 640x360.
+    if not allowed.issubset(found):
+        large = cv2.resize(bgr_image, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        params = aruco.DetectorParameters() if hasattr(aruco, "DetectorParameters") else aruco.DetectorParameters_create()
+        params.adaptiveThreshWinSizeStep = 4
+        params.adaptiveThreshConstant = 10
+        if hasattr(aruco, "ArucoDetector"):
+            corners, ids, _ = aruco.ArucoDetector(dictionary, params).detectMarkers(large)
+        else:
+            corners, ids, _ = aruco.detectMarkers(large, dictionary, parameters=params)
+        if ids is not None:
+            for mid, corner in zip(ids.flatten(), corners):
+                found.setdefault(int(mid), (corner + 0.5) / 2 - 0.5)
 
     half = marker_size_m / 2.0
     # OpenCV ArUco corner order: TL, TR, BR, BL (+X right, +Y up/far, +Z out of marker)
@@ -131,8 +143,7 @@ def detect_markers_drop_points_cam(
     pnp_flag = getattr(cv2, "SOLVEPNP_IPPE_SQUARE", cv2.SOLVEPNP_ITERATIVE)
 
     results: dict[int, tuple[float, float, float]] = {}
-    for corner, raw_id in zip(corners, ids.flatten()):
-        mid = int(raw_id)
+    for mid, corner in found.items():
         if mid not in allowed:
             continue
         img_pts = corner.reshape(4, 2).astype(np.float64)
@@ -146,6 +157,45 @@ def detect_markers_drop_points_cam(
     return results
 
 
+def stable_drop_point(samples):
+    """Require three separate readings within 2 cm of the median before clamping."""
+    if len(samples) < 3:
+        return None
+    center = tuple(statistics.median(axis) for axis in zip(*samples))
+    cluster = [p for p in samples if math.dist(p, center) <= 0.02]
+    if len(cluster) < 3:
+        return None
+    point = tuple(statistics.median(axis) for axis in zip(*cluster))
+    return clamp_to_arm_reach(point)
+
+
+def bin_foreground(image):
+    """Saturated non-blue material inside the hover view, excluding the blue basket."""
+    import cv2
+
+    h, w = image.shape[:2]
+    roi = image[int(h*.2):int(h*.9), int(w*.16):int(w*.84)]
+    hue, sat, val = cv2.split(cv2.cvtColor(roi, cv2.COLOR_BGR2HSV))
+    return (sat > 95) & (val > 85) & ((hue < 90) | (hue > 140))
+
+
+def bin_change_visible(before, after):
+    """Conservative same-hover comparison. No change is not a successful drop."""
+    import cv2
+
+    if before is None or after is None or before.shape != after.shape:
+        return False
+    color = bin_foreground(before).mean()
+    if color >= 0.08:
+        return bin_foreground(after).mean() < 0.6 * color
+    # Clear and white objects lack a reliable hue. Reject nearly identical views.
+    def gray(frame):
+        h, w = frame.shape[:2]
+        crop = frame[int(h*.25):int(h*.85), int(w*.2):int(w*.8)]
+        return cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (48, 32), interpolation=cv2.INTER_AREA)
+    return np.mean(cv2.absdiff(gray(before), gray(after)) > 30) >= 0.08
+
+
 def detect_bin_sweep_order(bgr_image: np.ndarray | None, side: str) -> list[str]:
     """Inspect bin-hover ROI and order ('center', 'front', 'rear') toward the largest foreground blob.
 
@@ -157,6 +207,15 @@ def detect_bin_sweep_order(bgr_image: np.ndarray | None, side: str) -> list[str]
         return default_order
     try:
         import cv2
+
+        # Prefer a colored object over the bright rim and perforations of the basket.
+        color = bin_foreground(bgr_image)
+        if color.mean() >= 0.08:
+            center = np.nonzero(color)[1].mean() / color.shape[1]
+            bias = (center - .5) if side == "left" else (.5 - center)
+            if abs(bias) <= .14:
+                return default_order
+            return ["front", "center", "rear"] if bias > 0 else ["rear", "center", "front"]
 
         h, w = bgr_image.shape[:2]
         # Focus on the central basket opening (avoid edges/floor outside the bin)
@@ -291,6 +350,17 @@ class BinSorter:
         except Exception:
             return None
 
+    async def _fresh_hover_frame(self):
+        if self.dry_run:
+            return None
+        prior = self._rgb_msg
+        deadline = time.monotonic() + 0.8
+        while time.monotonic() < deadline:
+            if self._rgb_msg is not None and (prior is None or self._rgb_msg.header.stamp != prior.header.stamp):
+                return self._current_bgr_frame()
+            await asyncio.sleep(0.04)
+        return None
+
     async def _move_steps(self, *steps: tuple[int | tuple[int, ...], float]) -> bool:
         from servo_controller_msgs.msg import ServoPosition, ServosPosition
 
@@ -346,7 +416,7 @@ class BinSorter:
         except (TransformException, asyncio.TimeoutError, Exception) as exc:
             logger.warning("bin_sorter FK offset skipped: %s", exc)
 
-    async def scan_markers(self, timeout_s: float = 3.0) -> dict[int, tuple[float, float, float]]:
+    async def scan_markers(self, timeout_s: float = 3.0, target_ids=None) -> dict[int, tuple[float, float, float]]:
         """Scan ArUco ID 0 and ID 3 over multiple frames and return median base_footprint drop points."""
         from cv_bridge import CvBridge
         from geometry_msgs.msg import PointStamped
@@ -357,17 +427,25 @@ class BinSorter:
         self._ensure_ros_io()
         bridge = CvBridge()
         samples: dict[int, list[tuple[float, float, float]]] = {}
+        wanted = set(MARKER_FOR_SIDE.values() if target_ids is None else target_ids)
+        seen = set()
+        prior = self._rgb_msg
         deadline = time.monotonic() + timeout_s
 
         while time.monotonic() < deadline:
             rgb = self._rgb_msg
             info = self._cam_info
-            if rgb is not None and info is not None:
+            if rgb is not None and rgb is not prior and info is not None:
+                stamp = (rgb.header.stamp.sec, rgb.header.stamp.nanosec)
+                if stamp in seen:
+                    await asyncio.sleep(0.04)
+                    continue
+                seen.add(stamp)
                 try:
                     bgr = bridge.imgmsg_to_cv2(rgb, desired_encoding="bgr8")
                     k = np.array(info.k, dtype=np.float64).reshape(3, 3)
                     d = np.array(info.d, dtype=np.float64) if len(info.d) else np.zeros(5, dtype=np.float64)
-                    cam_pts = detect_markers_drop_points_cam(bgr, k, d, target_ids=MARKER_FOR_SIDE.values())
+                    cam_pts = detect_markers_drop_points_cam(bgr, k, d, target_ids=wanted)
                     if cam_pts:
                         src_frame = rgb.header.frame_id or "depth_cam_color_optical_frame"
                         tf = self.node.tf_buffer.lookup_transform("base_footprint", src_frame, Time())
@@ -377,21 +455,21 @@ class BinSorter:
                             pt.point.x, pt.point.y, pt.point.z = cx, cy, cz
                             base_pt = do_transform_point(pt, tf).point
                             if all(math.isfinite(v) for v in (base_pt.x, base_pt.y, base_pt.z)):
-                                clamped = clamp_to_arm_reach((base_pt.x, base_pt.y, base_pt.z))
-                                samples.setdefault(mid, []).append(clamped)
+                                samples.setdefault(mid, []).append((base_pt.x, base_pt.y, base_pt.z))
                 except (TransformException, Exception) as exc:
                     logger.debug("bin_sorter_scan_frame_error: %s", exc)
-            if all(len(samples.get(mid, ())) >= 3 for mid in MARKER_FOR_SIDE.values()):
+            if all(stable_drop_point(samples.get(mid, ())) is not None for mid in wanted):
                 break
             await asyncio.sleep(0.15)
 
         resolved: dict[int, tuple[float, float, float]] = {}
-        for mid, pts in samples.items():
-            resolved[mid] = (
-                statistics.median(p[0] for p in pts),
-                statistics.median(p[1] for p in pts),
-                statistics.median(p[2] for p in pts),
-            )
+        for mid in wanted:
+            pts = samples.get(mid, [])
+            point = stable_drop_point(pts)
+            if point is None:
+                logger.warning("bin_sorter_marker_unconfirmed id=%s samples=%s", mid, len(pts))
+                continue
+            resolved[mid] = point
             logger.info("bin_sorter_marker_found id=%s samples=%s drop_base=(%.3f,%.3f,%.3f)", mid, len(pts), *resolved[mid])
         self.drop_points_base = resolved
         return resolved
@@ -423,6 +501,8 @@ class BinSorter:
                     logger.warning("bin_sorter_drop_ik_failed side=%s err=%s", side, exc)
 
         if drop_pulses is None:
+            if not self.dry_run:
+                return False, "drop_pose_unconfirmed"
             drop_pulses = FALLBACK_DROP_PULSES[side]
             logger.info("bin_sorter_drop_fallback side=%s marker=%s pulses=%s", side, marker_id, drop_pulses)
 
@@ -440,14 +520,28 @@ class BinSorter:
         if not targets:
             return True, None
         logger.info("bin_sorter_started sides=%s counts=%s", targets, {s: len(self.bins[s]) for s in targets})
+        incomplete = []
+        self.drop_points_base = {}
         try:
             if not await self._move_steps((SCAN_PULSES, 1.3)):
                 return False, "servo_unavailable"
             await self._calibrate_fk_offset(SCAN_PULSES)
             if not self.dry_run:
-                await self.scan_markers(timeout_s=3.0)
+                wanted = {MARKER_FOR_SIDE[side] for side in targets}
+                points = await self.scan_markers(timeout_s=3.0, target_ids=wanted)
+                self.drop_points_base = points
+                missing = wanted - points.keys()
+                if missing:
+                    # The left marker can be clipped in the lowered scan view.
+                    if not await self._move_steps((TRAVEL_PULSES, 1.3)):
+                        return False, "servo_unavailable"
+                    extra = await self.scan_markers(timeout_s=2.0, target_ids=missing)
+                    self.drop_points_base = {**points, **extra}
 
             for side in targets:
+                if not self.dry_run and MARKER_FOR_SIDE[side] not in self.drop_points_base:
+                    incomplete.append(side + ":marker_unconfirmed")
+                    continue
                 count = min(MAX_ITEMS_PER_BIN, max(1, len(self.bins[side])) if sides is not None else len(self.bins[side]))
                 hover, _ = BIN_ARM_PULSES[side]
                 sweep_map = BIN_PICK_SWEEP_PULSES[side]
@@ -459,7 +553,11 @@ class BinSorter:
                     )
                     if not ok:
                         return False, "servo_unavailable"
-                    order = detect_bin_sweep_order(self._current_bgr_frame(), side)
+                    before = await self._fresh_hover_frame()
+                    if before is None and not self.dry_run:
+                        incomplete.append(side + ":camera_unavailable")
+                        break
+                    order = detect_bin_sweep_order(before, side)
                     gripped = False
                     for slot_name in order:
                         pick_pose = sweep_map[slot_name]
@@ -478,7 +576,21 @@ class BinSorter:
                             actual_grip,
                             GRIPPER_HELD_MAX_PULSE,
                         )
-                        if actual_grip is None or actual_grip <= GRIPPER_HELD_MAX_PULSE:
+                        if actual_grip is None and not self.dry_run:
+                            await self._move_steps((GRIPPER_OPEN_PULSE, 0.6))
+                            return False, "gripper_feedback_unavailable"
+                        if actual_grip is None or 155 < actual_grip <= GRIPPER_HELD_MAX_PULSE:
+                            if not self.dry_run:
+                                lifted = await self._fresh_hover_frame()
+                                # A caught rim can hide the colored item instead of lifting it.
+                                color = bin_foreground(before).mean()
+                                if lifted is None or (color >= 0.08 and bin_foreground(lifted).mean() < .4 * color):
+                                    logger.warning("bin_sorter_grasp_occluded side=%s slot=%s", side, slot_name)
+                                    if not await self._move_steps((GRIPPER_OPEN_PULSE, 0.6)):
+                                        return False, "servo_unavailable"
+                                    if lifted is None:
+                                        return False, "camera_unavailable"
+                                    continue
                             gripped = True
                             break
                         # Empty jaw: release and try the next position inside the bin
@@ -487,13 +599,25 @@ class BinSorter:
                             return False, "servo_unavailable"
                     if not gripped:
                         logger.info("bin_sorter_bin_empty_early side=%s item=%s/%s", side, idx + 1, count)
+                        incomplete.append(side + ":grasp_unconfirmed")
                         break
                     ok, err = await self._drop_to_side(side)
                     if not ok:
+                        if err == "drop_pose_unconfirmed":
+                            await self._move_steps((GRIPPER_OPEN_PULSE, 0.6))
                         return False, err
-                self.bins[side].clear()
-            logger.info("bin_sorter_finished ok=True")
-            return True, None
+                    if not self.dry_run:
+                        after = await self._fresh_hover_frame()
+                        if not bin_change_visible(before, after):
+                            logger.warning("bin_sorter_drop_unconfirmed side=%s item=%s", side, idx+1)
+                            incomplete.append(side + ":drop_unconfirmed")
+                            break
+                    if self.bins[side]:
+                        self.bins[side].pop()
+                if self.bins[side] and not any(reason.startswith(side + ":") for reason in incomplete):
+                    incomplete.append(side + ":item_limit")
+            logger.info("bin_sorter_finished ok=%s incomplete=%s", not incomplete, incomplete)
+            return not incomplete, ",".join(incomplete) or None
         finally:
             await self._move_steps((TRAVEL_PULSES, 1.3))
 

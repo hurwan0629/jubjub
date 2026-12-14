@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from jubjub_robot.patrol_goal import patrol_goal
+from jubjub_robot.patrol_goal import approach_allowed, patrol_goal
 
 
 def grid(cells, yaw=0.0):
@@ -30,6 +30,14 @@ class PatrolGoalTests(unittest.TestCase):
 
     def test_unmasked_goals_keep_exact_coordinates(self):
         self.assertEqual(patrol_goal(grid(self.mask), None, self.start, self.start), self.start)
+
+    def test_blocked_pick_goal_is_not_projected_or_dispatched(self):
+        self.assertFalse(approach_allowed(grid(self.mask), grid(self.cost), self.goal))
+        for value in (-1, 99, 100):
+            self.cost[17, 7] = value
+            self.assertFalse(approach_allowed(grid(self.mask), grid(self.cost), self.start))
+        self.cost[17, 7] = 0
+        self.assertTrue(approach_allowed(grid(self.mask), grid(self.cost), self.start))
 
     def test_no_motion_when_start_blocked_or_maps_missing(self):
         self.cost[:, :15] = -1

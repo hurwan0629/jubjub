@@ -38,6 +38,14 @@ class Grid:
         return self.x + self.c*dx - self.s*dy, self.y + self.s*dx + self.c*dy
 
 
+def approach_allowed(mask_msg, cost_msg, goal):
+    """Reject a known blocked pickup pose without asking Nav2 to recover there."""
+    if mask_msg is not None and Grid(mask_msg).sample(*goal) != 0:
+        return False
+    # OccupancyGrid encodes inscribed/lethal as 99/100 (not raw cost 253/254).
+    return cost_msg is None or 0 <= Grid(cost_msg).sample(*goal) < 99
+
+
 def patrol_goal(mask_msg, cost_msg, start, goal):
     """Keep ordinary goals; project forbidden goals onto the connected known floor."""
     if mask_msg is None:

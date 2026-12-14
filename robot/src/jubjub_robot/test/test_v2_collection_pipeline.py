@@ -151,6 +151,54 @@ class FakeNavigator:
 
 
 class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
+    async def test_patrol305_failed_route_does_not_spend_full_detour(self):
+        nav = FakeNavigator()
+        owner = JubjubManager(FakeAdapter(), nav, FakePickExecutor(), FakeInputs())
+        target = make_track(313, x=-.70)
+        point = {"seq": 0, "x": 4., "y": 0.}
+        owner.update_tracks([target])
+        self.assertAlmostEqual(owner._collection_cost(target, point, owner.inputs.position), .96)
+        nav.approach_allowed = lambda x, y: False
+        await owner._approach_and_pick(target, point)
+        self.assertEqual(nav.goals, [])
+        self.assertEqual(owner.detour_used_m, 0)
+        self.assertEqual(owner._collection_cost(make_track(x=-.25), point, owner.inputs.position), 0)
+
+    async def test_patrol305_nearby_target_gets_one_budgeted_correction(self):
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), FakeInputs())
+        manager.detour_used_m = 2.89
+        manager._observe_target = AsyncMock(side_effect=[make_track(358, 2, x=.32), make_track(358, 4, x=.22)])
+        manager._approach_target = AsyncMock(return_value=True)
+        self.assertIsNotNone(await manager._confirm_for_pick(make_track(358, 1), 0))
+        manager._approach_target.assert_awaited_once()
+        self.assertAlmostEqual(manager.detour_used_m, 2.99)
+        manager._observe_target = AsyncMock(return_value=make_track(358, 5, x=.32))
+        self.assertIsNone(await manager._confirm_for_pick(make_track(358, 4), 0))
+        manager._approach_target.assert_awaited_once()
+
+    async def test_patrol305_observed_neighbor_precedes_resuming_motion(self):
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), FakeInputs())
+        manager.image_size = (640, 360)
+        lost = make_track(346, 1, x=.377)
+        for sec in (2, 3):
+            manager.update_tracks([make_track(344, sec, x=.80, material="can")])
+        manager._observe_target = AsyncMock(return_value=None)
+        point = {"seq": 1, "x": 1., "y": 0.}
+        await manager._approach_and_pick(lost, point)
+        self.assertIn(344, manager.pending_tracks)
+        manager._approach_and_pick = AsyncMock()
+        await manager._collect_pending_targets(point)
+        manager._approach_and_pick.assert_awaited_once()
+        self.assertEqual(manager._approach_and_pick.await_args.args[0]["track_id"], 344)
+
+    async def test_same_id_must_not_jump_to_a_desk_leg(self):
+        manager = JubjubManager(FakeAdapter(), FakeNavigator(), FakePickExecutor(), FakeInputs())
+        original = make_track(316, 1, x=.62)
+        task = asyncio.create_task(manager._observe_target(original, timeout=.12, required_count=1))
+        await asyncio.sleep(.01)
+        manager.update_tracks([make_track(316, 2, x=.22)])
+        self.assertIsNone(await task)
+
     async def test_patrol154_32_4cm_with_14cm_amcl_map_shift_reapproaches_and_picks(self):
         """Patrol 154 exact failure: 32.4 cm + 14.3 cm map shift (1.5 cm odom shift).
 

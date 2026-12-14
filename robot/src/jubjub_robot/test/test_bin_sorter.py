@@ -3,6 +3,8 @@
 import asyncio
 import math
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import cv2
 import numpy as np
@@ -18,6 +20,9 @@ from jubjub_robot.bin_sorter import (
     BinSorter,
     clamp_to_arm_reach,
     detect_markers_drop_points_cam,
+    bin_change_visible,
+    stable_drop_point,
+    detect_bin_sweep_order,
 )
 from jubjub_robot.jubjub_manager import JubjubManager
 from jubjub_robot.robot_types import NavigationResult
@@ -58,6 +63,97 @@ def render_synthetic_marker_image(
 
 
 class BinSorterTest(unittest.IsolatedAsyncioTestCase):
+    def test_marker_requires_consistent_raw_positions(self):
+        p = (.25, -.05, .14)
+        self.assertIsNone(stable_drop_point([p]))
+        self.assertIsNone(stable_drop_point([p, p, (.1, .05, .16)]))
+        self.assertEqual(stable_drop_point([p, p, p, (.1, .05, .16)]), p)
+        # Three unreachable depths would collapse to one on the reach boundary.
+        self.assertIsNone(stable_drop_point([(x, 0, .14) for x in (.3, .4, .5)]))
+
+    def test_color_beats_white_bin_rim_and_detects_residue(self):
+        blank = np.full((360, 640, 3), 95, np.uint8)
+        cv2.rectangle(blank, (120, 100), (195, 300), (235, 235, 235), -1)
+        item = blank.copy()
+        cv2.rectangle(item, (225, 110), (400, 315), (20, 150, 235), -1)
+        self.assertEqual(detect_bin_sweep_order(item, "right")[0], "center")
+        self.assertFalse(bin_change_visible(item, np.roll(item, -70, axis=1)))
+        self.assertFalse(bin_change_visible(item, None))
+        self.assertTrue(bin_change_visible(item, blank))
+
+    async def test_unconfirmed_bin_never_clears_inventory(self):
+        image = np.full((360, 640, 3), 95, np.uint8)
+        for pulses, reason in [(None, "gripper_feedback_unavailable"), (571, "right:drop_unconfirmed")]:
+            with self.subTest(pulses=pulses):
+                sorter = BinSorter(node=None)
+                sorter.record("general")
+                sorter._move_steps = AsyncMock(return_value=True)
+                sorter._calibrate_fk_offset = AsyncMock()
+                sorter.scan_markers = AsyncMock(side_effect=[{}, {3: (.24, -.05, .15)}])
+                sorter._fresh_hover_frame = AsyncMock(return_value=image)
+                sorter._read_gripper_pulse = AsyncMock(return_value=pulses)
+                sorter._drop_to_side = AsyncMock(return_value=(True, None))
+                self.assertEqual(await sorter.empty_at_home(), (False, reason))
+                self.assertEqual(sorter.bins["right"], ["general"])
+                self.assertEqual(sorter._drop_to_side.await_count, int(pulses is not None))
+
+    async def test_no_marker_never_closes_gripper(self):
+        sorter = BinSorter(node=None)
+        sorter.record("plastic")
+        sorter._move_steps = AsyncMock(return_value=True)
+        sorter._calibrate_fk_offset = AsyncMock()
+        sorter.scan_markers = AsyncMock(return_value={})
+        self.assertEqual(await sorter.empty_at_home(), (False, "left:marker_unconfirmed"))
+        self.assertEqual(sorter._move_steps.await_count, 3)
+        self.assertTrue(sorter.has_items())
+
+    async def test_occluded_item_releases_over_bin_then_retries(self):
+        blank = np.full((360, 640, 3), 100, np.uint8)
+        item = blank.copy()
+        cv2.rectangle(item, (225, 110), (400, 315), (20, 150, 235), -1)
+        sorter = BinSorter(node=None)
+        sorter.record("general")
+        sorter._move_steps = AsyncMock(return_value=True)
+        sorter._calibrate_fk_offset = AsyncMock()
+        sorter.scan_markers = AsyncMock(return_value={3: (.24, -.05, .15)})
+        sorter._fresh_hover_frame = AsyncMock(side_effect=[item, blank, item, blank])
+        sorter._read_gripper_pulse = AsyncMock(side_effect=[571, 603])
+        sorter._drop_to_side = AsyncMock(return_value=(True, None))
+        self.assertEqual(await sorter.empty_at_home(), (True, None))
+        self.assertEqual(sorter._read_gripper_pulse.await_count, 2)
+        sorter._drop_to_side.assert_awaited_once_with("right")
+        self.assertFalse(sorter.has_items())
+
+    async def test_hover_waits_for_a_new_sensor_timestamp(self):
+        sorter = BinSorter(node=None)
+        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=1))
+        sorter._current_bgr_frame = lambda: sorter._rgb_msg.header.stamp
+        task = asyncio.create_task(sorter._fresh_hover_frame())
+        await asyncio.sleep(.01)
+        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=1))
+        await asyncio.sleep(.06)
+        self.assertFalse(task.done())
+        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=2))
+        self.assertEqual(await task, 2)
+
+    async def test_failed_alignment_or_stop_never_starts_sorting(self):
+        from test_v2_collection_pipeline import FakeAdapter, FakeInputs, FakeNavigator, FakePickExecutor
+
+        for alignment, stopped in [(NavigationResult.FAILED, True), (NavigationResult.SUCCEEDED, False)]:
+            nav, inputs = FakeNavigator(), FakeInputs()
+            nav.go_to = AsyncMock(return_value=alignment)
+            inputs.wait_stopped = AsyncMock(return_value=stopped)
+            sorter = BinSorter(node=None)
+            sorter.record("general")
+            sorter.empty_at_home = AsyncMock()
+            manager = JubjubManager(FakeAdapter(), nav, FakePickExecutor(), inputs, bin_sorter=sorter)
+            manager.home = {"x": 0., "y": 0.}
+            manager._move_until_target = AsyncMock(return_value=(NavigationResult.SUCCEEDED, None))
+            with self.assertLogs("jubjub_robot.jubjub_manager", level="ERROR"):
+                await manager.return_home("completed")
+            sorter.empty_at_home.assert_not_awaited()
+            self.assertTrue(sorter.has_items())
+
     def test_detect_markers_drop_points_cam_recovers_id0_and_id3_3d_drop_centers(self):
         """Synthetic tilted 47-deg camera view of ID 0 & ID 3 recovers drop centers within 1 cm."""
         k = np.array([[560.0, 0.0, 320.0], [0.0, 560.0, 180.0], [0.0, 0.0, 1.0]], dtype=np.float64)
@@ -248,8 +344,9 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         sorter.record("plastic")
         sorter.record("can")
         ok, err = await sorter.empty_at_home()
-        self.assertTrue(ok)
-        self.assertIsNone(err)
+        self.assertFalse(ok)
+        self.assertEqual(err, "left:grasp_unconfirmed")
+        self.assertEqual(len(sorter.bins["left"]), 1)
         # Item 1: center empty (655) -> front held (510) -> 1 drop.
         # Item 2: center/front/rear all empty (655) -> stops early with no 2nd drop.
         self.assertEqual(drops, ["left"])
