@@ -4,7 +4,7 @@ import math
 import numpy as np
 
 STEP = 1.5          # 팀 주행은 3m 미만 직선에서 끝점만 전송
-TURN_FIRST = 60     # 60도 넘게 틀어져 있으면 제자리 회전 먼저
+TURN_FIRST = 120    # 120도 넘게 틀어져 있으면 제자리 회전 먼저
 WALL = 0.5          # 복도 찾기: 벽에서 안쪽으로 뺄 여유 (m)
 NOISE = 1           # 복도 찾기: 한 줄에 검은 점 1개 이하면 빈 줄 취급
 MIN_GAP = 0.25      # 복도 찾기: 최소 복도 폭 (m)

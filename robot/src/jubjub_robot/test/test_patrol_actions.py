@@ -46,10 +46,10 @@ class PatrolActionTest(unittest.IsolatedAsyncioTestCase):
             self.nav = Navigator(self.node)
 
     async def test_cancel_before_spin_acceptance_waits_for_terminal_status(self):
-        task = asyncio.create_task(self.nav.go_patrol(0., 1.))
+        task = asyncio.create_task(self.nav.go_patrol(-1., 1.))
         spin, accepted = await asyncio.wait_for(self.nav.spin.goals.get(), 1)
         self.assertIsInstance(spin, Spin.Goal)
-        self.assertAlmostEqual(spin.target_yaw, math.pi / 2, places=5)
+        self.assertAlmostEqual(spin.target_yaw, 3 * math.pi / 4, places=5)
         await self.nav.cancel()
         result, canceled = handle(accepted)
         await asyncio.wait_for(canceled, 1)
@@ -79,12 +79,12 @@ class PatrolActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await task, NavigationResult.SUCCEEDED)
 
     async def test_aborted_pre_turn_can_still_drive_a_short_leg(self):
-        task = asyncio.create_task(self.nav.go_patrol(0., 2.9))
+        task = asyncio.create_task(self.nav.go_patrol(-2.9, 0.))
         _, accepted = await asyncio.wait_for(self.nav.spin.goals.get(), 1)
         terminal, _ = handle(accepted)
         terminal.set_result(SimpleNamespace(status=GoalStatus.STATUS_ABORTED))
         line, accepted = await asyncio.wait_for(self.nav.through.goals.get(), 1)
-        self.assertEqual([p.pose.position.y for p in line.poses], [2.9])
+        self.assertEqual([p.pose.position.x for p in line.poses], [-2.9])
         terminal, _ = handle(accepted)
         terminal.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED))
         self.assertEqual(await task, NavigationResult.SUCCEEDED)
