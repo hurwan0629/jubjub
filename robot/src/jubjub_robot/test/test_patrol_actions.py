@@ -39,11 +39,12 @@ def handle(accepted):
 
 class PatrolActionTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.node = Mock(map_grid=None, position={"x": 0., "y": 0., "yaw": 0.})
+        self.node = Mock(map_grid=None, keepout_mask=None, global_costmap=None, position={"x": 0., "y": 0., "yaw": 0.})
         self.node.get_clock().now().to_msg.return_value = Time()
         self.node.motion_ready.return_value = True
         with patch("jubjub_robot.navigator.ActionClient", side_effect=lambda *_: Action()):
             self.nav = Navigator(self.node)
+        self.nav._resolve_patrol_goal = lambda _start, goal: goal
 
     async def test_cancel_before_spin_acceptance_waits_for_terminal_status(self):
         task = asyncio.create_task(self.nav.go_patrol(-1., 1.))

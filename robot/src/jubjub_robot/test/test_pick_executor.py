@@ -200,7 +200,7 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                 if case in ("held", "empty", "not_closed", "large_change"):
                     self.assertEqual([call.args[0] for call in executor.move_gripper.await_args_list], [130, 665])
                     self.assertEqual([call.args[0].duration for call in pub.publish.call_args_list],
-                                     [1.5, 1.0, 2.5, 3.0])
+                                     [1.35, 0.9, 2.25, 2.7])
                 if case in ("oriented", "oriented_flipped"):
                     expected = round(500 + math.degrees(math.remainder(
                         math.atan2(.01, .2) + math.pi / 2, math.pi)) * 1000 / 240)
