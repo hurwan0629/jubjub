@@ -144,6 +144,7 @@ async def debug_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Rob
 async def main(debug: bool = False, use_sim_time: bool = False) -> None:
     import rclpy
     from rclpy.parameter import Parameter
+    from .bin_sorter import BinSorter
     from .navigator import Navigator
     from .pick_executor import PickExecutor
     from .robot_inputs import RobotInputs
@@ -177,6 +178,8 @@ async def main(debug: bool = False, use_sim_time: bool = False) -> None:
         manager.inputs = inputs
         manager.navigator = navigator
         manager.pick_executor = pick_executor
+        if os.environ.get("JUBJUB_ENABLE_BIN_SORTER", "1") != "0":
+            manager.bin_sorter = BinSorter(inputs)
 
         tasks.append(
             asyncio.create_task(spin_ros(inputs), name="spin_ros")

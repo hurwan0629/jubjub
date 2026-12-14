@@ -20,7 +20,7 @@ from enum import Enum
 from uuid import uuid4
 
 from .patrol_policy import PatrolPolicy
-from .robot_ports import InputsPort, NavigatorPort, PickPort
+from .robot_ports import BinSorterPort, InputsPort, NavigatorPort, PickPort
 from .robot_types import (
     LIDAR_FAULTS,
     PAUSABLE_MOTION_FAULTS,
@@ -93,6 +93,7 @@ class JubjubManager:
         pick_executor: PickPort | None = None,
         inputs: InputsPort | None = None,
         *,
+        bin_sorter: BinSorterPort | None = None,
         policy: PatrolPolicy | None = None,
         enable_2d_candidate: bool | None = None,
         enable_depth_refinement: bool | None = None,
@@ -102,6 +103,7 @@ class JubjubManager:
         self.navigator = navigator
         self.pick_executor = pick_executor
         self.inputs = inputs
+        self.bin_sorter = bin_sorter
 
         # Optional legacy paths (default OFF to avoid 5s synchronous ONNX stalls).
         self.enable_2d_candidate = (
@@ -841,6 +843,24 @@ class JubjubManager:
             if result == NavigationResult.SUCCEEDED:
                 if self.stop_requested:
                     end_result = "aborted" if self.stop_reason == "low_battery" else "stopped"
+                if (
+                    end_result in ("completed", "stopped")
+                    and self.stop_reason != "low_battery"
+                    and not self.shutdown_requested
+                    and self.bin_sorter is not None
+                    and self.bin_sorter.has_items()
+                ):
+                    self.set_phase("sorting_bins", "홈 도착 · ArUco 분리배출 중")
+                    try:
+                        sort_ok, sort_reason = await self.bin_sorter.empty_at_home()
+                        logger.info(
+                            "home_bin_sort_finished patrol_id=%s ok=%s reason=%s",
+                            self.patrol_id,
+                            sort_ok,
+                            sort_reason,
+                        )
+                    except Exception:
+                        logger.exception("home_bin_sort_failed patrol_id=%s", self.patrol_id)
                 if self.event_tail is not None:
                     await self.event_tail
                 await self.adapter.send_event("patrol_end", {"patrol_id": self.patrol_id, "result": end_result})
@@ -1888,6 +1908,8 @@ class JubjubManager:
                         success, reason = await self.pick_executor.deposit(current["material"])
                         if success:
                             self.handled_tracks.update(attempted_ids)
+                            if self.bin_sorter is not None:
+                                self.bin_sorter.record(current["material"])
                         break
 
                     logger.info("pick_visual_failed track_id=%s status=%s", current["track_id"], visual_status)

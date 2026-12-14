@@ -1,0 +1,158 @@
+"""Unit tests for ArUco 2-bin sorting (ID 0: plastic/can, ID 3: general/glass)."""
+
+import asyncio
+import math
+import unittest
+
+import cv2
+import numpy as np
+
+from jubjub_robot.bin_sorter import (
+    BIN_OF,
+    DROP_HEIGHT_Z_M,
+    MARKER_FOR_SIDE,
+    MARKER_SIZE_M,
+    MARKER_TO_DROP_M,
+    MAX_ARM_REACH_M,
+    MIN_DROP_Z_M,
+    BinSorter,
+    clamp_to_arm_reach,
+    detect_markers_drop_points_cam,
+)
+from jubjub_robot.jubjub_manager import JubjubManager
+from jubjub_robot.robot_types import NavigationResult
+
+
+def render_synthetic_marker_image(
+    marker_poses: list[tuple[int, np.ndarray, np.ndarray]],
+    camera_matrix: np.ndarray,
+    width: int = 640,
+    height: int = 360,
+    marker_size_m: float = MARKER_SIZE_M,
+) -> np.ndarray:
+    """Render flat DICT_4X4_50 markers onto a 640x360 image using exact projective warp."""
+    canvas = np.full((height, width, 3), 235, dtype=np.uint8)
+    aruco = cv2.aruco
+    dic = aruco.getPredefinedDictionary(aruco.DICT_4X4_50)
+    half = marker_size_m / 2.0
+    obj_corners = np.array(
+        [[-half, half, 0.0], [half, half, 0.0], [half, -half, 0.0], [-half, -half, 0.0]],
+        dtype=np.float64,
+    )
+    src_corners = np.array([[0, 0], [199, 0], [199, 199], [0, 199]], dtype=np.float32)
+
+    for mid, rvec, tvec in marker_poses:
+        marker_gray = (
+            aruco.generateImageMarker(dic, mid, 200)
+            if hasattr(aruco, "generateImageMarker")
+            else aruco.drawMarker(dic, mid, 200)
+        )
+        marker_bgr = cv2.cvtColor(marker_gray, cv2.COLOR_GRAY2BGR)
+        proj, _ = cv2.projectPoints(obj_corners, rvec, tvec, camera_matrix, np.zeros(5))
+        dst_corners = proj.reshape(4, 2).astype(np.float32)
+        h_mat = cv2.getPerspectiveTransform(src_corners, dst_corners)
+        warped = cv2.warpPerspective(marker_bgr, h_mat, (width, height))
+        mask = cv2.warpPerspective(np.full((200, 200), 255, dtype=np.uint8), h_mat, (width, height))
+        canvas[mask > 128] = warped[mask > 128]
+    return canvas
+
+
+class BinSorterTest(unittest.IsolatedAsyncioTestCase):
+    def test_detect_markers_drop_points_cam_recovers_id0_and_id3_3d_drop_centers(self):
+        """Synthetic tilted 47-deg camera view of ID 0 & ID 3 recovers drop centers within 1 cm."""
+        k = np.array([[560.0, 0.0, 320.0], [0.0, 560.0, 180.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        d = np.zeros(5, dtype=np.float64)
+
+        # Marker lying flat viewed from ~47 deg above: rotate marker frame around X by -43 deg + 180 deg flip
+        rx = np.deg2rad(137.0)
+        rot = np.array(
+            [[1.0, 0.0, 0.0], [0.0, math.cos(rx), -math.sin(rx)], [0.0, math.sin(rx), math.cos(rx)]],
+            dtype=np.float64,
+        )
+        rvec, _ = cv2.Rodrigues(rot)
+        t0 = np.array([0.11, 0.02, 0.45], dtype=np.float64)
+        t3 = np.array([-0.11, 0.02, 0.45], dtype=np.float64)
+
+        img = render_synthetic_marker_image([(0, rvec, t0), (3, rvec, t3)], k)
+        pts = detect_markers_drop_points_cam(img, k, d)
+        self.assertEqual(set(pts.keys()), {0, 3})
+
+        local_drop = np.array([0.0, -MARKER_TO_DROP_M, DROP_HEIGHT_Z_M], dtype=np.float64)
+        for mid, t_true in ((0, t0), (3, t3)):
+            expected = rot @ local_drop + t_true
+            err = math.dist(pts[mid], tuple(expected))
+            self.assertLess(err, 0.012, f"marker {mid} drop 3D error too large: {err:.4f} m")
+
+    def test_clamp_to_arm_reach_preserves_bearing_and_min_z(self):
+        x, y, z = clamp_to_arm_reach((0.30, 0.30, 0.05))
+        self.assertAlmostEqual(math.hypot(x, y), MAX_ARM_REACH_M, places=4)
+        self.assertAlmostEqual(x, y, places=4)
+        self.assertEqual(z, MIN_DROP_Z_M)
+
+    def test_bin_mapping_matches_2bin_aruco_pdf(self):
+        self.assertEqual(BIN_OF["plastic"], "left")
+        self.assertEqual(BIN_OF["can"], "left")
+        self.assertEqual(BIN_OF["general"], "right")
+        self.assertEqual(BIN_OF["glass"], "right")
+        self.assertEqual(MARKER_FOR_SIDE["left"], 0)
+        self.assertEqual(MARKER_FOR_SIDE["right"], 3)
+
+    async def test_return_home_runs_bin_sorter_on_completed_and_user_return_only(self):
+        """Completed and user-return trigger BinSorter.empty_at_home(); low_battery aborts skip."""
+        from test_v2_collection_pipeline import FakeAdapter, FakeInputs, FakeNavigator, FakePickExecutor
+
+        calls = []
+        phases_seen = []
+
+        class SpyBinSorter(BinSorter):
+            async def empty_at_home(self, sides=None):
+                calls.append({s: list(v) for s, v in self.bins.items()})
+                phases_seen.append(manager.phase)
+                self.clear()
+                return True, None
+
+        async def ok_move(point, **kwargs):
+            return NavigationResult.SUCCEEDED, None
+
+        # 1) Completed return with recorded items -> runs sorter
+        adapter = FakeAdapter()
+        sorter = SpyBinSorter(node=None, dry_run=True)
+        sorter.record("plastic")
+        sorter.record("general")
+        manager = JubjubManager(adapter, FakeNavigator(), FakePickExecutor(), FakeInputs(), bin_sorter=sorter)
+        manager.patrol_id = 164
+        manager.home = {"x": 0.0, "y": 0.0}
+        manager._move_until_target = ok_move
+        await manager.return_home("completed")
+        self.assertEqual(calls, [{"left": ["plastic"], "right": ["general"]}])
+        self.assertEqual(phases_seen, ["sorting_bins"])
+        self.assertFalse(sorter.has_items())
+        self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 164, "result": "completed"}))
+
+        # 2) User-requested return (stopped, stop_reason=patrol_stop) -> runs sorter
+        calls.clear()
+        phases_seen.clear()
+        sorter.record("can")
+        manager.patrol_id = 165
+        manager.home = {"x": 0.0, "y": 0.0}
+        manager.request_stop("patrol_stop")
+        await manager.return_home("stopped")
+        self.assertEqual(calls, [{"left": ["can"], "right": []}])
+        self.assertEqual(phases_seen, ["sorting_bins"])
+        self.assertFalse(sorter.has_items())
+        self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 165, "result": "stopped"}))
+
+        # 3) Aborted (low_battery) return -> skips sorting
+        calls.clear()
+        sorter.record("plastic")
+        manager.patrol_id = 166
+        manager.home = {"x": 0.0, "y": 0.0}
+        manager.stop_event.clear()
+        manager.request_stop("low_battery")
+        await manager.return_home("aborted")
+        self.assertEqual(calls, [])
+        self.assertTrue(sorter.has_items())
+
+
+if __name__ == "__main__":
+    unittest.main()
