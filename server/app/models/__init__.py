@@ -15,6 +15,7 @@ from app.models.patrol_path import PatrolPath
 from app.models.robot import Robot, RobotState
 from app.models.robot_assignment import RobotAssignmentRequest, RobotAssignmentRequestRobot
 from app.models.robot_protocol import RobotError, RobotMessageReceipt, RobotTaskPoint
+from app.models.slam_map import KeepoutZone, SlamMap
 from app.models.station import RecyclingStation
 from app.models.telemetry import Detection, Notification, PushToken, RobotTask
 from app.models.user import User
@@ -47,4 +48,6 @@ __all__ = [
     "AgentProposal",
     "AgentRun",
     "AgentStep",
+    "SlamMap",
+    "KeepoutZone",
 ]

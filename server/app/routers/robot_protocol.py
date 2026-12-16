@@ -57,10 +57,22 @@ def live_path(robot_id: RobotID, db: DB, user: Admin):
     return robot_api.live_path(db, user, robot_id)
 
 
+<<<<<<< HEAD
 @router.get("/robots/{robot_id}/debug-frame", summary="로봇 실시간 카메라·탐지·상태 최신 1장")
 def debug_frame(robot_id: RobotID, db: DB, user: Admin):
     robot_api.owned_robot(db, user, robot_id)
     return {"robot_id": robot_id, "frame": robot_debug_frames.current(robot_id)}
+=======
+@router.get("/robots/{robot_id}/camera-url")
+def camera_url(robot_id: RobotID, db: DB, user: Admin, request: Request):
+    robot_api.owned_robot(db, user, robot_id)
+    conn = request.app.state.robot_connections.connections.get(robot_id)
+    if not (conn and conn.socket.client):
+        raise AppError(503, "로봇이 연결되어 있지 않아요", code="robot_disconnected")
+    return {
+        "url": f"http://{conn.socket.client.host}:8080/stream?topic=/depth_cam/rgb/image_raw&width=480&height=360&quality=55"
+    }
+>>>>>>> b7b81c2b56259eec7ee5751a87935e935b778024
 
 
 @router.get("/robots/{robot_id}/tasks")

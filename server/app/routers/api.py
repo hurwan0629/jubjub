@@ -17,6 +17,7 @@ from app.routers import (
     reports,
     robot_assignment,
     robot_protocol,
+    slam_maps,
     stations,
 )
 from app.schemas.auth import ProfileResponse
@@ -43,3 +44,4 @@ router.include_router(robot_protocol.router)
 router.include_router(reports.router)
 router.include_router(logs.router)
 router.include_router(proposals.router)
+router.include_router(slam_maps.router)

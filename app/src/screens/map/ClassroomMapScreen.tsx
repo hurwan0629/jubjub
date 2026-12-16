@@ -41,7 +41,7 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
   // 전체 순찰 경로와 현재 Nav2 예정 경로를 함께 보여줘요.
-  const livePaths = useLivePaths(!pastOn && robot ? [robot.id] : []);
+  const livePaths = useLivePaths(layer === 'live' && robot ? [robot.id] : []);
   const livePath = robot ? livePaths[robot.id] : undefined;
   const liveRoute = useMemo(() => livePathCoords(livePath?.plan), [livePath]);
   const fullRoute = useMemo(() => livePathCoords(livePath?.route), [livePath]);

@@ -22,6 +22,7 @@ DB `20261123_0015`(상태 `paused`는 `20261209_0020`)와 [로봇-서버 통신 
 | GET | `/robots/{robot_id}/errors` | 오류 코드·행동·좌표·설명·시각 |
 | GET | `/robots/{robot_id}/tasks/{task_id}/points` | 순찰 지점별 도착·건너뜀 기록 |
 | GET | `/robots/{robot_id}/live-path` | 진행 중인 순찰의 지나갈 경로(route)·지나간 경로(trail) |
+| GET | `/robots/{robot_id}/camera-url` | 연결된 로봇의 MJPEG 영상 주소 `{url}` |
 | POST | `/robots/{robot_id}/patrol/start` | 활성 경로로 순찰 시작 요청 |
 | POST | `/robots/{robot_id}/patrol/stop` | 진행 중 순찰 중지 (그 자리에 멈춤, paused) |
 | POST | `/robots/{robot_id}/patrol/resume` | 멈춘 순찰 재개 |
@@ -71,6 +72,18 @@ Authorization: Bearer <발급받은 로봇 토큰>
 - 유효한 메시지가 10초간 없으면 연결을 닫고 offline으로 저장해요. 잘못된 메시지만 보내서 연결을 유지할 수는 없어요.
 - 좌표 기준점이 없어도 hello/status의 SLAM 좌표는 저장해요. 위경도가 필수인 탐지·오류와 순찰 명령에는 기준점 설정이 필요해요.
 - 잘못된 메시지에는 `{status,message,code}` 오류를 보내며 원문 사진·토큰은 오류에 포함하지 않아요.
+
+### 앱 실시간 카메라
+
+하단 `실시간` 탭에는 `지도 · 카메라 · 지난 순찰`이 있어요. 카메라에서 선택한 로봇의
+`GET /robots/{robot_id}/camera-url`을 사용자 JWT로 호출하고, 반환된 URL의 MJPEG 영상을 표시해요.
+다른 탭으로 이동하거나 앱이 백그라운드로 가면 영상 연결을 해제해요. 연결 실패 시 다시 연결할 수 있어요.
+
+서버는 로봇 WebSocket 연결의 원격 IP로
+`http://<robot-ip>:8080/stream?topic=/depth_cam/rgb/image_raw&width=480&height=360&quality=55`
+주소를 만들어요. 로봇이 연결되지 않았으면 `503 robot_disconnected`를 반환해요.
+로봇에서 해당 토픽의 영상 서버가 실행 중이어야 하며, 휴대폰에서 로봇 IP의 8080 포트에
+직접 접근할 수 있어야 해요. 영상 자체를 API 서버가 중계하지는 않아요.
 
 ## 실행 설정
 

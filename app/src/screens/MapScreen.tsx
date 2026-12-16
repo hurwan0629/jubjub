@@ -230,7 +230,7 @@ function OutdoorMapScreen({ navigation }: Props) {
 
   return (
     <SafeAreaView style={s.screen} edges={['top']}>
-      <Header title={data?.parkName ?? '지도'} onBack={() => navigation.navigate('Home')} />
+      <Header title={data?.parkName ?? '실시간'} onBack={() => navigation.navigate('Home')} />
       <FilterBar>
         <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={92} />
         <FilterChip

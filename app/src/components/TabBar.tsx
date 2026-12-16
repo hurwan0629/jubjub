@@ -10,7 +10,7 @@ import { Text } from './Text';
 
 const TABS = {
   Home: { label: '홈', icon: icons.tab.home },
-  Map: { label: '지도', icon: icons.tab.map },
+  Map: { label: '실시간', icon: icons.tab.map },
   Alerts: { label: '알림', icon: icons.tab.alerts },
   Report: { label: '보고', icon: icons.tab.report },
 } as const;

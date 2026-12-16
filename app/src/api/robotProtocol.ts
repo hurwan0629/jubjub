@@ -47,6 +47,8 @@ export type LivePath = {
 };
 /** GET /robots/{id}/live-path: 로봇이 보낸 최신 경로 (서버 메모리) */
 export const getLivePath = (id: string) => live<LivePath>(`${robotPath(id)}/live-path`);
+/** 로봇의 MJPEG 영상 주소. API 인증은 request가 담당해요. */
+export const getCameraUrl = (id: string) => live<{ url: string }>(`${robotPath(id)}/camera-url`);
 /** 최근 순서로 limit개 (서버 최대 100) */
 export const getRobotTasks = (id: string, limit = 20, offset = 0) =>
   live<RobotTask[]>(`${robotPath(id)}/tasks?limit=${limit}&offset=${offset}`);
