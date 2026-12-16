@@ -9,6 +9,10 @@ const REASON_TEXT: Record<string, string> = {
   not_working: '진행 중인 순찰이 없어요',
   not_paused: '로봇이 멈춘 상태가 아니에요',
   localization_failed: '위치를 잡지 못했어요. 로봇을 분리수거장에 놓았는지 확인해 주세요',
+  arm_inspection_required: '팔 점검 오류가 남아 있어요. 집게와 주변을 확인한 뒤 로봇을 다시 시작해 주세요',
+  motion_stop_pending: '로봇의 정지를 확인하고 있어요. 잠시 후 다시 시도해 주세요',
+  previous_patrol_pending: '이전 순찰이 아직 종료되지 않았어요. 로봇의 정지 상태를 확인해 주세요',
+  pose_reset_unavailable: '로봇의 위치 초기화 기능에 연결하지 못했어요',
   shutting_down: '로봇 프로그램이 꺼지는 중이에요',
   no_active_patrol: '진행 중인 순찰이 없어요',
 };

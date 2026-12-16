@@ -11,6 +11,7 @@ import type { LatLng, MapDetection, PatrolPath, SavedRobotRoute, SavedRouteMap }
 import { Button, FilterBar, FilterChip, Header, Icon, ParkMap, Text } from '@/components';
 import type { ParkMapHandle, ParkMapMarker, ParkMapRoute } from '@/components';
 import { useClassroomDemoPark } from '@/hooks/useClassroomDemo';
+import { useDebugFrame } from '@/hooks/useDebugFrame';
 import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { useSavedRouteMap } from '@/hooks/useMap';
 import { usePatrolPath } from '@/hooks/usePatrols';
@@ -140,7 +141,7 @@ export function MapScreen(props: Props) {
 }
 
 function OutdoorMapScreen({ navigation }: Props) {
-  const [layer, setLayer] = useState<'live' | 'camera' | 'past'>('live');
+  const [layer, setLayer] = useState<'live' | 'past' | 'camera'>('live');
   const { data, error, reload, refresh: refreshMapOverview } = useSavedRouteMap();
   const map = useRef<ParkMapHandle>(null);
   // 경로 설정 · 편집을 마치고 돌아오면 바로 새 경로가 보이게 다시 불러와요.
@@ -148,7 +149,10 @@ function OutdoorMapScreen({ navigation }: Props) {
 
   // 로봇이 보낸 전체 경로는 초록, 현재 이동 경로는 진한 파란색 실선으로 표시해요.
   const robotIds = (data?.routes ?? []).flatMap((route) => (route.robotId ? [route.robotId] : []));
-  const livePaths = useLivePaths(layer === 'live' ? robotIds : []);
+  const cameraOn = layer === 'camera';
+  const primaryRoute = data?.routes.find((r) => r.robotId) ?? data?.routes[0];
+  const { frame: debugFrame, connected: debugConnected } = useDebugFrame(primaryRoute?.robotId ?? undefined, cameraOn);
+  const livePaths = useLivePaths(layer !== 'past' ? robotIds : []);
   const routes = useMemo<ParkMapRoute[]>(
     () =>
       data?.routes.flatMap((route, i) => {
@@ -228,16 +232,7 @@ function OutdoorMapScreen({ navigation }: Props) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title={data?.parkName ?? '실시간'} onBack={() => navigation.navigate('Home')} />
       <FilterBar>
-        <FilterChip label="지도" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={84} />
-        <FilterChip
-          label="카메라"
-          selected={layer === 'camera'}
-          onPress={() => {
-            setLayer('camera');
-            setSelection(null);
-          }}
-          minWidth={84}
-        />
+        <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={92} />
         <FilterChip
           label="지난 순찰"
           selected={layer === 'past'}
@@ -245,16 +240,34 @@ function OutdoorMapScreen({ navigation }: Props) {
             setLayer('past');
             setSelection(null);
           }}
-          minWidth={84}
+          minWidth={92}
+        />
+        <FilterChip
+          label="모니터링"
+          selected={cameraOn}
+          onPress={() => {
+            setLayer('camera');
+            setSelection(null);
+          }}
+          minWidth={92}
         />
       </FilterBar>
 
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        {layer === 'camera' ? (
+        {cameraOn ? (
           <RobotCameraPanel
-            robots={(data?.routes ?? []).flatMap((route) =>
-              route.robotId ? [{ id: route.robotId, name: route.robotName }] : [],
-            )}
+            robotName={primaryRoute?.robotName}
+            robotStatus={primaryRoute?.status}
+            batteryFallback={primaryRoute?.batteryVoltage}
+            frame={debugFrame}
+            connected={debugConnected}
+            miniMap={
+              data ? (
+                <ParkMap style={s.map} bounds={data.bounds} area={data.area} routes={routes} markers={markers} />
+              ) : (
+                <View style={s.map} />
+              )
+            }
           />
         ) : (
           <MapRefreshArea onRefresh={refreshMap} enabled={!pastOn}>

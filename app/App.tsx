@@ -18,6 +18,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { usePushNotifications } from '@/hooks/usePushNotifications';
 import { RootNavigator } from '@/navigation';
+import { DemoEntry } from '@/screens/demo/DemoEntry';
 import { colors } from '@/theme';
 
 const theme = { ...DefaultTheme, colors: { ...DefaultTheme.colors, background: colors.bg } };
@@ -40,7 +41,9 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <NavigationContainer theme={theme}>
-        <RootNavigator />
+        <DemoEntry>
+          <RootNavigator />
+        </DemoEntry>
       </NavigationContainer>
       <StatusBar style="dark" />
     </SafeAreaProvider>

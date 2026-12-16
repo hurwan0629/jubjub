@@ -1,37 +1,41 @@
-# 실험 목록
+# 쓰레기 탐지 모델 실험
 
-## 실험 기록
+[줍줍 홈](../README.md) · [문서 목록](../docs/README.md)
 
-> [W&B 실험 사이트 확인](https://forge.coreweave.com/wandb/hurwan0629-something/jupjup?nw=nwuserhurwan0629)
+한 장의 이미지에서 쓰레기 위치와 품목을 찾는 모델을 비교합니다. [데이터 분할](../data/compose/README.md)과 [기록 규격](WANDB.md)을 먼저 확인하세요.
 
-1. [YOLO11n TACO 초기 기준 실험](01_yolo_11n_baseline-s0/) | YOLO11n으로 TACO 학습 |
-2. [D-FINE-N TACO 임시 테스트](dfine-n__taco-v1__smoke__s0/), [smoke-b8-w2](dfine-n__taco-v1__smoke-b8-w2__s0/): 간단하게 설정을 바꿔가며 2번 테스트 했는데 yolo11n과 큰 차이가 없어 우선 yolo11n으로 고정하여 작업해보기로함.
-3. [YOLO11n AIHub 학습](yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/): 공식 YOLO11n 가중치 → AIHub 생활폐기물 데이터 학습
-4. [YOLO11n TACO 추가 학습](yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/): 3번의 `run/weights/best.pt` → TACO 학습 및 검증
-5. [YOLO11n TACO 단일 학습](yolo_11n__taco-v2_only__compare__s0/): 3-4 번과 비교를 위한 taco 데이터셋만을 이용한 실험
-6. **1차 모델 결정 [2026-11-12 10:31:56]**: 실험을 더 많이 하면 좋겠지만 로봇 개발 및 1회차 실전 테스트를 빠르게 실행하기 위해 mAP 0.225대비 조금 더 높은 0.245의 성능을 보여주는 [`aihub -> taco` 모델](https://forge.coreweave.com/wandb/hurwan0629-something/jubjub/runs/fmxhfn0z)을 사용. ([yolo11n 가중치](./yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/run/weights/best.pt)) 
-7. 데이터 추가 및 정제본 [데이터셋](../data/compose/)에서 사용한 테스트. AIHub데이터셋 없이 테스트. (참고로 이전 모델 )
+## YOLO11n 비교 결과
 
-위 번호는 실험 진행 순서이며 성능 순위가 아닙니다. 3번과 4번은 하나의 가중치 계보로 이어집니다.
+각 `run/results.csv`에서 **검증 mAP50–95가 가장 높았던 에포크**를 골랐습니다. 정밀도와 재현율도 그 행의 값이며 소수점 넷째 자리까지 표시했습니다.
 
-> 실험별 학습 코드와 결과 위치를 기록합니다. 기록 항목의 이름은 [W&B 기록 규격](WANDB.md)을 따릅니다.
+| 학습 순서 | 에포크 | 정밀도 | 재현율 | mAP50 | mAP50–95 |
+|---|---:|---:|---:|---:|---:|
+| [TACO 단독](yolo_11n__taco-v2_only__compare__s0/run/results.csv) | 27 | 0.3581 | 0.4187 | 0.3503 | 0.2488 |
+| [AIHub → TACO](yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/run/results.csv) | 8 | 0.4107 | 0.3911 | 0.3536 | 0.2550 |
 
-## 폴더 구조
+이 비교에서는 AIHub를 먼저 학습한 모델이 정밀도와 mAP에서 앞섰고 TACO 단독 모델의 재현율이 더 높았습니다. 현장 YOLO11s의 수거 성공률은 별도로 측정해야 합니다.
 
-실험 폴더만 표시했습니다. 각 폴더에 학습용 `train.py`와 그리드 이미지 생성용 `visualize.py`가 있습니다.
+## 실험별 진입점
 
-```text
-experiments/
-├─ 01_yolo_11n_baseline-s0/
-├─ dfine-n__taco-v1__smoke__s0/
-├─ dfine-n__taco-v1__smoke-b8-w2__s0/
-├─ yolo_11n__aihub_living-v1__trash_feature_training__s0/
-├─ yolo_11n__taco-v2__trash_feature_training__s1/
-├─ yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/
-└─ yolo_11n__taco-v2_only__compare__s0/
+| 목적 | 학습 코드 |
+|---|---|
+| 초기 기준 실험 | [YOLO11n TACO](01_yolo_11n_baseline-s0/train.py) |
+| 다른 탐지기 동작 확인 | [D-FINE-N](dfine-n__taco-v1__smoke__s0/train.py) · [배치 변경](dfine-n__taco-v1__smoke-b8-w2__s0/train.py) |
+| 데이터별 특징 학습 | [AIHub](yolo_11n__aihub_living-v1__trash_feature_training__s0/train.py) · [TACO](yolo_11n__taco-v2__trash_feature_training__s1/train.py) |
+| 학습 순서 비교 | [AIHub → TACO](yolo_11n__aihub_living-v1_to_taco-v2__compare__s0/train.py) · [TACO 단독](yolo_11n__taco-v2_only__compare__s0/train.py) |
+| 통합 데이터 비교 | [YOLO11n](yolo_11n__compose-v1__compose-baseline_s0/train.py) · [YOLO11s](yolo_11s__compose-v1__compose-baseline_s0/README.md) |
+
+## YOLO11s 재현
+
+[실험 설정](yolo_11s__compose-v1__compose-baseline_s0/train.py)은 입력 크기 640, 최대 100 epoch, batch 16, patience 20, seed 0을 사용합니다. [원본 이미지와 라벨](../data/README.md)을 준비한 뒤 저장소 루트에서 실행합니다.
+
+```bash
+python experiments/yolo_11s__compose-v1__compose-baseline_s0/train.py
 ```
 
-## 사용법
+모델 가중치와 `runs.zip`은 별도로 관리합니다. Jetson용 엔진은 [변환 스크립트](../robot/scripts/export_yolo11s_engine.sh)와 [클라이언트 설정](../robot/scripts/start_client.sh)을 확인하세요.
+
+## 기존 실험 실행과 시각화
 
 명령은 해당 실험 폴더에서 실행합니다. `train.py`는 학습을 실행하고, `visualize.py`는 시드로 고른 이미지의 정답과 예측을 PNG 그리드 한 장으로 저장합니다.
 
@@ -48,3 +52,5 @@ experiments/
 - D-FINE 실험: `python visualize.py --dataset taco --split val --seed 1`
 
 YOLO의 `--dataset`에는 `aihub`, `taco`, 또는 `data.yaml` 경로를 넣습니다. D-FINE에서 다른 COCO 데이터셋을 쓰려면 `--dataset annotations.json --images 이미지폴더`를 지정합니다. 같은 이름의 출력 파일은 덮어쓰지 않습니다.
+
+> [W&B 실험 사이트 확인](https://forge.coreweave.com/wandb/hurwan0629-something/jupjup?nw=nwuserhurwan0629)

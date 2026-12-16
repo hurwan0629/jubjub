@@ -338,6 +338,11 @@ def process_message(db: Session, robot_id: int, message: RobotMessage):
         raise AppError(422, "로봇 시계를 확인해 주세요", code="robot_event_time_invalid")
     try:
         robot = robot_record(db, robot_id, lock=True)
+        if message.type == "recovery_heartbeat":
+            message.payload()
+            robot.last_seen_at = received
+            db.commit()
+            return None
         key = {"robot_id": robot_id, "message_id": str(message.message_id)}
         seen = message.type != "status" and db.get(RobotMessageReceipt, key) is not None
         if seen and message.type != "hello":

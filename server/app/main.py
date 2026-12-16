@@ -16,6 +16,7 @@ from app.services.agent_scheduler import agent_loop
 from app.services.live_path_stream import LivePathStream
 from app.services.notification_worker import push_loop
 from app.services.robot_connections import RobotConnections
+from app.services.robot_debug_frames import DebugFrameStream
 from app.services.robot_scheduler import scheduler_loop
 
 # 모든 API 문서(/docs)에 공통 에러 형식을 보여줘요
@@ -58,6 +59,7 @@ def create_app() -> FastAPI:
     )
     app.state.robot_connections = RobotConnections()
     app.state.live_path_stream = LivePathStream()
+    app.state.debug_frame_stream = DebugFrameStream()
 
     app.add_middleware(
         CORSMiddleware,

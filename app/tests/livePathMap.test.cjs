@@ -53,6 +53,7 @@ function renderMap(indoor, route, past = false, zoom = 1, fullRoute = full, came
       useClassroomRoute: () => ({ route: saved }),
       useClassroomDetections: () => ({ detections: [failedDetection] }),
     },
+    '@/hooks/useDebugFrame': { useDebugFrame: () => ({ frame: null, connected: false }) },
     '@/hooks/useLivePaths': {
       useLivePaths: () => ({ 7: { route: fullRoute, plan: route, trail } }),
       livePathCoords: (p) => p ?? [],

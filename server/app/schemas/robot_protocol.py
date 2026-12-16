@@ -13,6 +13,11 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class RecoveryHeartbeat(Input):
+    """Connection liveness only. Carries no inferred pose or operating state."""
+    pass
+
+
 class Position(Input):
     x: Finite
     y: Finite
@@ -103,9 +108,64 @@ class AckInput(Input):
     reason: str | None = Field(default=None, max_length=1000)
 
 
+class StampInput(Input):
+    sec: int
+    nanosec: Annotated[int, Field(ge=0, lt=1_000_000_000, strict=True)]
+
+
+class XYZ(Position):
+    z: Finite
+
+
+class DebugTrackInput(Input):
+    track_id: Annotated[int, Field(ge=0, le=2**64 - 1, strict=True)]
+    class_id: int
+    class_name: str = Field(max_length=128)
+    confidence: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+    bbox: list[int] = Field(min_length=4, max_length=4)
+    depth_m: Finite
+    depth_sample_ratio: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+    observed: bool
+    last_seen: StampInput
+    position: XYZ
+
+
+class DebugTelemetryInput(Input):
+    battery_voltage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)] | None = None
+    lidar_healthy: bool | None = None
+    servo_ready: bool | None = None
+    motion_block_reason: str | None = Field(default=None, max_length=128)
+
+
+class DebugDetectionInput(Input):
+    class_id: int
+    class_name: str = Field(max_length=128)
+    confidence: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+    bbox: list[int] = Field(min_length=4, max_length=4)
+    has_depth: bool
+    depth_m: Finite
+
+
+class DebugFrameInput(Input):
+    detections: list[DebugDetectionInput] | None = Field(default=None, max_length=256)
+    stamp: StampInput
+    frame_id: str = Field(max_length=128)
+    image_frame_id: str = Field(max_length=128)
+    image_width: Annotated[int, Field(gt=0, le=8192, strict=True)] | None = None
+    image_height: Annotated[int, Field(gt=0, le=8192, strict=True)] | None = None
+    jpeg: str = Field(repr=False, min_length=4, max_length=1_400_000)
+    tracks: list[DebugTrackInput] = Field(max_length=256)
+    active_track_id: Annotated[int, Field(ge=0, le=2**64 - 1, strict=True)] | None = None
+    robot_state: str | None = Field(default=None, max_length=64)
+    phase: str | None = Field(default=None, max_length=64)
+    phase_detail: str | None = Field(default=None, max_length=200)
+    telemetry: DebugTelemetryInput | None = None
+
+
 DATA_TYPES = {
     "hello": Hello,
     "status": Status,
+    "recovery_heartbeat": RecoveryHeartbeat,
     "point_arrived": PointArrived,
     "patrol_end": PatrolEnd,
     "detection": DetectionInput,
@@ -115,6 +175,7 @@ DATA_TYPES = {
     "patrol_route": PatrolPathInput,
     "patrol_plan": PatrolPathInput,
     "patrol_trail": PatrolPathInput,
+    "debug_frame": DebugFrameInput,
 }
 
 
@@ -122,6 +183,7 @@ class RobotMessage(Input):
     type: Literal[
         "hello",
         "status",
+        "recovery_heartbeat",
         "point_arrived",
         "patrol_end",
         "detection",
@@ -131,6 +193,7 @@ class RobotMessage(Input):
         "patrol_route",
         "patrol_plan",
         "patrol_trail",
+        "debug_frame",
     ]
     message_id: UUID
     request_id: UUID | None = None

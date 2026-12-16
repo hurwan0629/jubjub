@@ -7,6 +7,7 @@ import type { ManagedPark } from '@/api/types';
 import { Button, FilterBar, FilterChip, Header, Icon, Text } from '@/components';
 import { classroomDemo } from '@/config/classroomDemo';
 import { useClassroomRobots, useClassroomRoute } from '@/hooks/useClassroomDemo';
+import { useDebugFrame } from '@/hooks/useDebugFrame';
 import { livePathCoords, useLivePaths } from '@/hooks/useLivePaths';
 import { usePatrolPath } from '@/hooks/usePatrols';
 import { icons } from '@/icons';
@@ -31,10 +32,12 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
   const robot = robots.find((item) => item.id === selectedId) ?? robots[0];
   const { route, error: routeError } = useClassroomRoute(park, robot?.id);
   const markers = route ? referenceTargets(route) : [];
-  const [layer, setLayer] = useState<'live' | 'camera' | 'past'>('live');
+  const [layer, setLayer] = useState<'live' | 'past' | 'camera'>('live');
   const [bodyHeight, setBodyHeight] = useState(600);
   const viewport = useRef<PastMapViewportHandle>(null);
   const pastOn = layer === 'past';
+  const cameraOn = layer === 'camera';
+  const { frame: debugFrame, connected: debugConnected } = useDebugFrame(robot?.id, cameraOn);
   const past = usePastPatrol(pastOn);
   const planned = useMemo(() => (route ? loopPath(route.points, route.station) : []), [route]);
   // 전체 순찰 경로와 현재 Nav2 예정 경로를 함께 보여줘요.
@@ -68,13 +71,32 @@ export function ClassroomMapScreen({ park, onBack, onEditRoute }: Props) {
     <SafeAreaView style={s.screen} edges={['top']}>
       <Header title={park.name} onBack={onBack} />
       <FilterBar>
-        <FilterChip label="지도" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={84} />
-        <FilterChip label="카메라" selected={layer === 'camera'} onPress={() => setLayer('camera')} minWidth={84} />
-        <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={84} />
+        <FilterChip label="실시간" selected={layer === 'live'} onPress={() => setLayer('live')} minWidth={92} />
+        <FilterChip label="지난 순찰" selected={pastOn} onPress={() => setLayer('past')} minWidth={92} />
+        <FilterChip label="모니터링" selected={cameraOn} onPress={() => setLayer('camera')} minWidth={92} />
       </FilterBar>
       <View style={s.body} onLayout={(event) => setBodyHeight(event.nativeEvent.layout.height)}>
-        {layer === 'camera' ? (
-          <RobotCameraPanel robots={robots} selectedId={robot?.id} onSelect={setSelectedId} />
+        {cameraOn ? (
+          <RobotCameraPanel
+            robotName={robot?.name}
+            robotStatus={robot?.status}
+            batteryFallback={robot?.batteryVoltage}
+            frame={debugFrame}
+            connected={debugConnected}
+            miniMap={
+              <ClassroomCanvas
+                key={`mini-${classroomDemo.mapId}`}
+                bounds={park.bounds}
+                robots={robots}
+                selectedRobotId={robot?.id}
+                markers={markers}
+                detections={[]}
+                now={now}
+                patrolRoute={fullRoute}
+                planned={liveRoute}
+              />
+            }
+          />
         ) : (
           <View style={s.canvas}>
             <PastMapViewport key={layer} ref={viewport} enabled={pastOn}>
