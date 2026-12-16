@@ -1,5 +1,5 @@
 # [이동 · Nav2] Nav2 실행·속도·종료, 복도 찾기, 회전·직선 주행
-# 이동 방식: 서버 점 사이를 ①복도 코너 계산 → ②60도 초과 시 제자리 회전 + 1.5m 직선 → ③Nav2+금지구역으로 장애물 회피
+# 이동 방식: 서버 점 사이를 ①복도 코너 계산 → ②120도 초과 시 제자리 회전 + 1.5m 직선 → ③Nav2+금지구역으로 장애물 회피
 
 import asyncio
 import math
@@ -29,7 +29,7 @@ GOAL_YAW = 3.15     # 도착 인정 각도 (rad, 3.15 = 방향 안 따짐 / 기�
 TURN_ANGLE = 1.2    # 주행 중 제자리 회전 시작 각도 (rad, 약 69도 / 기본 0.8)
 LOOKAHEAD = 0.5     # 주행 중 회전 판단 시 앞을 보는 거리 (m / 기본 0.3)
 STEP = 1.5          # 직선 위 중간 점 간격 (m, 3m 미만 직선은 끝점만 보냄)
-TURN_FIRST = 60     # 60도 넘게 틀어져 있으면 제자리 회전 먼저
+TURN_FIRST = 120    # 120도 넘게 틀어져 있으면 제자리 회전 먼저
 WALL = 0.5          # 복도 찾기: 벽에서 안쪽으로 뺄 여유 (m)
 NOISE = 1           # 복도 찾기: 한 줄에 검은 점 1개 이하면 빈 줄 취급
 MIN_GAP = 0.25      # 복도 찾기: 최소 복도 폭 (m)
@@ -239,7 +239,7 @@ class Navigator:
             self.goal = None
             self.idle.set()
 
-    async def line(self, x, y):   # 60도 넘게 틀어져 있으면 제자리 회전 후 직진
+    async def line(self, x, y):   # 120도 넘게 틀어져 있으면 제자리 회전 후 직진
         p = self.node.pose()
         if p is None or self.cancel_requested:
             return False
