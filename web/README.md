@@ -1,13 +1,21 @@
-# JUBJUB 총관리자 웹
+# 총관리자 웹
 
-`app/`의 모바일 화면과 독립된 React · TypeScript · Vite 프로젝트예요. 같은 `server/` API와 DB를 사용해요.
+[줍줍 홈](../README.md) · [문서 목록](../docs/README.md)
+
+공원 관리자의 가입 요청과 로봇 배정을 처리하는 React · TypeScript · Vite 프로젝트입니다. [공원 관리자 앱](../app/README.md)과 같은 API 서버를 사용합니다.
+
+## 계정 배정 확인 순서
+
+1. 앱에서 제출한 가입 신청의 담당 공원과 계정을 대조합니다.
+2. 총관리자로 승인한 뒤 [로봇 배정](../server/ROBOT_ASSIGNMENTS.md) 상태를 확인합니다.
+3. 승인된 관리자가 앱에서 다시 로그인해 같은 로봇을 볼 수 있는지 확인합니다.
 
 ## 실행
 
-Node.js 22.13 이상이 필요해요. PowerShell에서 실행하세요.
+Node.js 22.13 이상이 필요해요. 각 터미널은 저장소 루트에서 시작합니다. 먼저 [서버 환경](../server/README.md)을 준비하세요.
 
 ```powershell
-cd C:\wooki\jubjub\web
+cd web
 npm.cmd install
 npm.cmd run dev
 ```
@@ -17,7 +25,7 @@ npm.cmd run dev
 다른 터미널에서 공통 API 서버를 실행해야 해요.
 
 ```powershell
-cd C:\wooki\jubjub\server
+cd server
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 0.0.0.0
 ```
 
@@ -45,7 +53,7 @@ npm.cmd run build
 
 빌드 결과는 `web/dist/`에 생성돼요. 실제 배포에서는 HTTPS와 `/api` → 공통 서버의 리버스 프록시를 구성하거나 `VITE_API_URL`을 지정해야 해요. Vite 개발 프록시는 빌드 결과에 포함되지 않아요.
 
-앱·웹의 실제 API 모듈을 함께 사용하는 HTTP 통합 검증:
+앱과 웹의 API 모듈을 함께 검사하려면 `web/`에서 다음 명령을 실행합니다.
 
 ```powershell
 cd ..\server

@@ -16,6 +16,10 @@
       "autoIncrement": true,
       "android": { "buildType": "apk" }
     },
+    "preview-arm64": {
+      "extends": "preview",
+      "environment": "preview"
+    },
     "production": {
       "channel": "production",
       "autoIncrement": true

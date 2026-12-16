@@ -272,8 +272,8 @@ class TestReturnHome(unittest.IsolatedAsyncioTestCase):
         await manager.run_patrol()
         self.assertEqual(navigator.goals[-1], (0, 0))
         self.assertEqual([kind for kind, _ in adapter.events],
-                         ["point_arrived", "point_arrived", "error", "patrol_end"])
-        self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 7, "result": "aborted"}))
+                         ["point_arrived", "point_arrived", "patrol_end"])
+        self.assertEqual(adapter.events[-1], ("patrol_end", {"patrol_id": 7, "result": "stopped"}))
         self.assertEqual(manager.state, RobotState.IDLE)
 
     async def test_offline_point_report_does_not_delay_home_goal(self):

@@ -1,40 +1,34 @@
-# 로봇 시뮬레이터
+# 로봇 연결 시뮬레이터
 
-실제 로봇 없이 서버의 로봇 접속(`/ws/robots`)을 시험하는 스크립트예요. 규칙은 Confluence "로봇 - 서버" 문서를 따라요.
-지금은 **연결 단계만** 해요: 접속(토큰 인증) → hello → 3초마다 status → 끊기면 재접속.
-순찰 명령(`patrol_start` 등)이 오면 `rejected / not_supported`로 답해요.
+[줍줍 홈](../../README.md) · [문서 목록](../../docs/README.md)
 
-hurwan 브랜치 `robot/test_server/client_script/client6`의 WebSocket 구조를 참고했어요. 실제 로봇 코드로 옮길 때는 `FakeRobot` 부분만 ROS 토픽 값(위치·배터리)으로 바꾸면 돼요. 로봇(Python 3.10)에서도 돌도록 3.10 문법만 써요.
+[robot_sim.py](robot_sim.py)는 실물 없이 서버 인증과 상태 갱신, 재접속을 시험합니다. `patrol_start`와 `patrol_stop`에 `rejected / not_supported`를 반환하는 것이 정상입니다. 카메라 영상이나 팔 동작은 생성하지 않습니다.
 
 ## 실행
 
-1) 서버를 켜요 (`server/README.md` 참고).
+1. [서버](../../server/README.md)를 실행하고 테스트 전용 로봇 ID와 토큰을 준비합니다. 운영 로봇의 토큰을 재발급하면 기존 연결이 끊길 수 있습니다.
+2. 저장소 루트에서 다음 명령으로 등록된 기기를 확인합니다. 신규 발급이 필요하면 [토큰 발급 절차](../../server/ROBOT_PROTOCOL_API.md)를 따릅니다.
 
-```bash
-cd server && .venv/Scripts/uvicorn app.main:app --reload --host 0.0.0.0
+```powershell
+server/.venv/Scripts/python.exe server/scripts/robot_token.py --list
 ```
 
-2) 로봇 토큰을 발급해요. 총관리자 API `POST /admin/robots/{id}/token`을 써도 되고, 화면 없이 아래 스크립트로 해도 돼요. **공용 DB에 바로 저장되니 팀에 알리고** 해요. 토큰은 한 번만 보여줘요.
+3. 같은 터미널에서 테스트 기기의 값을 입력합니다. 기본 연결 주소는 `ws://127.0.0.1:8000/ws/robots`입니다.
 
-```bash
-cd server && .venv/Scripts/python scripts/robot_token.py --list
+```powershell
+$env:ROBOT_ID = Read-Host "테스트 로봇 ID"
+$env:ROBOT_TOKEN = [System.Net.NetworkCredential]::new("", (Read-Host "테스트 토큰" -AsSecureString)).Password
+try {
+    server/.venv/Scripts/python.exe robot/simulator/robot_sim.py
+} finally {
+    Remove-Item Env:ROBOT_TOKEN
+}
 ```
 
-```bash
-cd server && .venv/Scripts/python scripts/robot_token.py --robot-id 1
-```
+서버에서 WebSocket 연결 후 인증 응답을 확인합니다. 앱에서는 로봇 이름과 배터리 상태를 확인한 뒤 `Ctrl+C`로 종료합니다.
 
-시뮬레이터용 로봇을 따로 만들려면 `--create "시뮬레이터 1" --serial SIM-001`을 써요.
+## 연결 상태별 기대 결과
 
-3) 시뮬레이터를 켜요. `websockets` 라이브러리가 필요한데 서버 가상환경에 이미 있어요.
-
-```bash
-server/.venv/Scripts/python robot/simulator/robot_sim.py --robot-id 1 --token <발급받은 토큰>
-```
-
-다른 PC의 서버에 붙을 때는 `--server ws://<서버 PC IP>:8000/ws/robots`을 붙여요.
-
-## 확인할 수 있는 것
 
 | 상황 | 시뮬레이터 | 서버 |
 |---|---|---|

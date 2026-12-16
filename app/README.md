@@ -1,25 +1,22 @@
-# JUBJUB 관리자 앱
+# 공원 관리자 앱
 
-공원 관리자가 쓰레기 수거 로봇 한 대를 운영하는 모바일 앱이에요.
-로봇 상태 대시보드, 지도·순찰 경로 편집, 알림, 일일 보고 화면이 있어요.
+[줍줍 홈](../README.md) · [문서 목록](../docs/README.md)
 
-- 기술: Expo (SDK 58) · React Native · TypeScript
-- 코드 규칙: [CONVENTIONS.md](CONVENTIONS.md) · Claude Code 규칙: [CLAUDE.md](CLAUDE.md)
+공원 관리자가 순찰 지점을 편집하고 로봇의 카메라와 경로를 보며 수거 결과를 확인하는 Expo 앱입니다. 휴대폰과 웹에서 같은 React Native 화면을 사용합니다.
+
+[코드 규칙](CONVENTIONS.md) · [총관리자 웹](../web/README.md) · [서버 연결](../server/README.md)
 
 ## 처음 실행하기
 
 ### 1. 준비물
 
 - [Node.js](https://nodejs.org/) **22.13 이상** (LTS 24 권장). `node -v`로 확인해요.
-- [VS Code](https://code.visualstudio.com/) + 확장 **Prettier**, **ESLint** (레포를 열면 설치하라고 안내가 떠요)
+- [VS Code](https://code.visualstudio.com/) + 확장 **Prettier**, **ESLint**
 - 휴대폰에서 볼 거라면 **Expo Go** 앱 (App Store / Play 스토어)
 
-### 2. 받기와 설치
+### 2. 저장소 루트에서 설치
 
 ```bash
-git clone <레포 주소>
-cd parkkeeper-jupjup
-git checkout dev
 cd app
 npm install
 ```
@@ -58,11 +55,34 @@ npm start
 - 계정 정보와 담당 공원을 한 번에 제출하며 승인 전에는 로그인 토큰이 발급되지 않아요. 로그인 시 승인 대기·반려 안내를 확인할 수 있어요.
 - 순찰 설정은 서버 저장에 성공한 뒤에만 완료로 표시해요. 승인된 공원 변경은 총관리자에게 요청해야 해요.
 - 목업: 기존 데모 로그인은 홈으로 이동해요. 새로 가입한 계정은 담당 공원과 함께 가입 승인 대기 상태를 유지하며 자동 승인하지 않아요. 실제 승인 과정은 서버 연결 후 확인하세요.
-- 홈의 로봇 현황·알림·보고는 아직 목업이에요. 총관리자 승인·로봇 배정 API 사용법은 [server/ADMIN.md](../server/ADMIN.md)를 참고하세요.
+- [관리자 승인과 로봇 배정](../server/ADMIN.md)을 마친 계정으로 접속하면 담당 로봇을 확인할 수 있습니다.
 
-### 5. VS Code에서 열기
+## PC 분할 시연
 
-**레포 최상위 폴더(`parkkeeper-jupjup`)를 열어요.** 저장하면 자동으로 포맷되고 import가 정렬돼요 (`.vscode/settings.json`).
+`app/`에서 다음 명령을 실행한 뒤 [분할 화면](http://localhost:8090/?demo=split)을 엽니다.
+
+```bash
+npx expo start --web --port 8090
+```
+
+왼쪽에서 로그인하고 **지도 → 모니터링**을 선택합니다. 오른쪽에서 순찰 경로와 위치를 확인합니다. 두 화면이 서로 다른 로봇을 가리키지 않는지 이름부터 대조하세요. 연결이 끊긴 뒤 남아 있는 마지막 위치와 영상은 현재 상태를 보장하지 않습니다.
+
+| 증상                        | 먼저 확인할 곳                                                                          |
+| --------------------------- | --------------------------------------------------------------------------------------- |
+| 로그인되지만 로봇이 없음    | 총관리자의 공원 승인과 로봇 할당                                                        |
+| 위치는 보이지만 영상이 멈춤 | [카메라 패널](src/screens/map/RobotCameraPanel.tsx)과 서버의 `debug-frame` 연결         |
+| 단독 화면만 정상            | [분할 화면 진입 코드](src/screens/demo/DemoEntry.web.tsx), 8090에서의 로그인과 API 주소 |
+
+## Android 설치용 빌드
+
+Expo 프로젝트 권한과 EAS 로그인이 필요합니다. [빌드 프로필](eas.json)에서 `preview`는 내부 배포용 APK, `preview-arm64`는 [앱 설정](app.config.ts)에서 arm64-v8a만 선택하는 프로필입니다. 대상 기기에 맞는 명령 하나를 실행합니다.
+
+```bash
+npx eas-cli build --platform android --profile preview
+npx eas-cli build --platform android --profile preview-arm64
+```
+
+빌드 환경의 `EXPO_PUBLIC_API_URL`에는 휴대폰에서 접근할 수 있는 서버 주소를 넣습니다. 휴대폰에서 `localhost`는 휴대폰 자체를 가리킵니다.
 
 ## 자주 쓰는 명령
 

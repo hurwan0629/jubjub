@@ -10,7 +10,7 @@ ARRIVAL_TOLERANCE = 0.15
 
 
 class Grid:
-    def __init__(self, msg):
+    def __init__(self, msg, *, frame="map"):
         info = msg.info
         self.res = info.resolution
         self.x, self.y = info.origin.position.x, info.origin.position.y
@@ -18,7 +18,7 @@ class Grid:
         yaw = math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2*(q.y*q.y + q.z*q.z))
         self.c, self.s = math.cos(yaw), math.sin(yaw)
         self.cells = np.asarray(msg.data).reshape(info.height, info.width)
-        if msg.header.frame_id != "map" or self.res <= 0 or not self.cells.size:
+        if msg.header.frame_id != frame or not math.isfinite(self.res) or self.res <= 0 or not self.cells.size:
             raise ValueError("invalid patrol grid")
 
     def indices(self, x, y):

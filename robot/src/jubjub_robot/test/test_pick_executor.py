@@ -53,6 +53,15 @@ class FakeNode:
 
 
 class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
+    async def test_arm_feedback_rereads_once_without_repeating_the_command(self):
+        executor = PickExecutor(FakeNode(FakeClient()))
+        executor.read_servo_positions = AsyncMock(side_effect=[None, {1: 501}, {1: 521}, {1: 525}])
+        with patch("jubjub_robot.pick_executor.asyncio.sleep", new_callable=AsyncMock):
+            self.assertEqual(await executor._confirm_arm((1,), (500,), "lift"), {1: 501})
+            with self.assertRaisesRegex(RuntimeError, "arm_position_unconfirmed"):
+                await executor._confirm_arm((1,), (500,), "carry")
+        self.assertEqual(executor.read_servo_positions.await_count, 4)
+
     async def test_gripper_commands_only_id_10_and_returns_feedback(self):
         node = FakeNode(FakeClient())
         executor = PickExecutor(node)
@@ -302,6 +311,29 @@ class PickReadinessTest(unittest.IsolatedAsyncioTestCase):
                                 **{i: 500 for i in executor.SERVO_IDS[:-1]}, 10: pulse}
                             self.assertEqual(await executor.deposit(material), (False, failure))
                             self.assertEqual(pub.publish.call_count, 6)
+                        # A credible last pulse cannot erase lost carry evidence.
+                        # A single lost service reply may be re-read without repeating a move.
+                        for samples, expected in (
+                            ([660, 660, 530], (False, "deposit_grip_unconfirmed")),
+                            ([None, None, 530], (False, "deposit_grip_unconfirmed")),
+                            ([540, None, 545], (True, None)),
+                            ([540, 660, 660], (False, "deposit_grip_lost")),
+                        ):
+                            requests.clear()
+                            pub.reset_mock()
+                            executor.move_gripper.reset_mock()
+                            readings = iter(samples)
+                            async def read(ids):
+                                if ids == (10,):
+                                    pulse = next(readings)
+                                    return None if pulse is None else {10: pulse}
+                                return {i: 500 for i in ids}
+                            executor.read_servo_positions.side_effect = read
+                            with self.subTest(samples=samples):
+                                self.assertEqual(await executor.deposit(material), expected)
+                                self.assertEqual(pub.publish.call_count, 6)
+                                executor.move_gripper.assert_awaited_once_with(130)
+                        executor.read_servo_positions.side_effect = None
 
 
 if __name__ == "__main__":

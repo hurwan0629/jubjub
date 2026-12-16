@@ -41,12 +41,9 @@ def _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix):
                       f"second={stats[ranked[1], cv2.CC_STAT_AREA]}")
 
     yy, xx, z = yy[labels == ranked[0]], xx[labels == ranked[0]], z[labels == ranked[0]]
-    observed = measured_valid[yy, xx]
-    # Use raw IR sensor pixels when available; for calibrated model-reconstructed transparent
-    # objects where IR has holes (observed < 8), allow using the calibrated component points.
-    use_points = observed if observed.sum() >= 8 else np.ones_like(observed, dtype=bool)
-    if use_points.sum() < 20:
-        return None, f"grasp_sensor_sparse measured={observed.sum()}"
+    # Reconstructed depth is already calibrated against IR. A few measured
+    # pixels on just one edge must not redefine the width of the whole object.
+    observed = measured_valid[yy, xx].astype(bool)
     pixels = np.column_stack((xx, yy)).astype(np.float32)
     _, _, axes = np.linalg.svd(pixels - pixels.mean(axis=0), full_matrices=False)
     along, across = pixels @ axes[0], pixels @ axes[1]
@@ -57,23 +54,54 @@ def _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix):
     span = np.percentile(along, 90) - np.percentile(along, 10)
     candidates = []
     widths = []
+    mid = np.median(along)
     for center in np.linspace(*np.percentile(along, [15, 85]), 9):
-        strip = (np.abs(along - center) <= max(3, span / 18)) & use_points
+        strip = np.abs(along - center) <= max(3, span / 18)
         if strip.sum() < 8:
             continue
-        indices = np.flatnonzero(strip)
-        lo, hi = np.percentile(across[strip], [10, 90])
-        first = indices[np.argmin(np.abs(across[strip] - lo))]
-        last = indices[np.argmin(np.abs(across[strip] - hi))]
-        axis = points[last] - points[first]
+        transverse = across[strip]
+        lo, hi = np.percentile(transverse, [10, 90])
+        # Both edges must belong to a continuous section. Never bridge a
+        # background gap between two branches of a folded or U-shaped object.
+        if np.diff(np.sort(transverse)).max() > max(5., .15 * (hi - lo)):
+            continue
+        center_px = axes[0] * center + axes[1] * (.5 * (lo + hi))
+        # Project the two edges at the same longitudinal position. Using the
+        # first pixel nearest each percentile can tilt the wrist on a diagonal.
+        def edge(t):
+            uv = axes[0] * center + axes[1] * t
+            near = strip & (np.abs(across - t) <= max(2., (hi - lo) * .07))
+            if not near.any():
+                return None
+            ir = near & observed
+            depth = float(np.median(z[ir if ir.sum() >= 4 else near]))
+            return np.array([(uv[0] - cx) * depth / fx, (uv[1] - cy) * depth / fy, depth])
+
+        first, last = edge(lo), edge(hi)
+        if first is None or last is None:
+            continue
+        axis = last - first
         section_width = float(np.linalg.norm(axis))
         widths.append(section_width)
         if not .04 <= section_width <= .10:
             continue
-        center_point = np.median(points[strip], axis=0)
-        chosen = indices[np.argmin(np.linalg.norm(points[strip] - center_point, axis=1))]
-        candidates.append((abs(section_width - .09), -int(strip.sum()), points[chosen], axis / section_width,
-                           section_width))
+        indices = np.flatnonzero(strip)
+        dist = np.linalg.norm(pixels[strip] - center_px, axis=1)
+        if dist.min() > max(3., .10 * (hi - lo)):
+            continue
+        # Prefer a supported centre, away from end caps. Use the median
+        # height near the centre so a single depth spike cannot set the lift.
+        neighborhood = indices[dist <= max(4., .10 * (hi - lo))]
+        point = np.median(points[neighborhood], axis=0)
+        # Respect the same 60 mm lateral correction limit as RobotInputs.
+        # A remote end of a fork is not a supported central pinch.
+        box_center = np.array([.5 * (x1 + x2), .5 * (y1 + y2)])
+        offset = point[2] * (center_px - box_center) / [fx, fy]
+        if np.linalg.norm(offset) > .06:
+            continue
+        support = observed[strip].mean()
+        score = abs(center - mid) / max(span, 1.) + .05 * (1. - support)
+        candidates.append((score, -int(strip.sum()), point, axis / section_width, section_width))
     if not candidates:
         if not widths:
             return None, "grasp_strips_sparse measured_sections=0/9"
@@ -149,6 +177,8 @@ def _choose_grasp_from_rgb(depth_m, bgr, bbox, camera_matrix):
     if valid_ids:
         valid_ids.sort(key=lambda i: stats[i, cv2.CC_STAT_AREA], reverse=True)
         max_a = stats[valid_ids[0], cv2.CC_STAT_AREA]
+        if len(valid_ids) > 1 and stats[valid_ids[1], cv2.CC_STAT_AREA] >= .65 * max_a:
+            return None, "grasp_rgb_ambiguous_components"
         keep = [i for i in valid_ids if stats[i, cv2.CC_STAT_AREA] >= 0.08 * max_a]
         mask_clean = np.isin(labels, keep).astype(np.uint8) * 255
     else:
@@ -163,11 +193,9 @@ def _choose_grasp_from_rgb(depth_m, bgr, bbox, camera_matrix):
     (rcx, rcy), (rw, rh), _ = rect
     coverage = (rw * rh) / bbox_area
     if coverage < 0.35:
-        # Coverage guard: avoid pinching only a small rim highlight on an upright cup.
-        rcx, rcy = (ix1 + ix2) / 2.0, (iy1 + iy2) / 2.0
-        box_pts = np.array([[ix1, iy1], [ix2, iy1], [ix2, iy2], [ix1, iy2]], dtype=np.float32)
-    else:
-        box_pts = cv2.boxPoints(rect)
+        # A single highlight or floor seam does not measure two jaw edges.
+        return None, f"grasp_rgb_coverage_low ratio={coverage:.3f}"
+    box_pts = cv2.boxPoints(rect)
 
     v0 = box_pts[1] - box_pts[0]
     v1 = box_pts[2] - box_pts[1]
@@ -222,6 +250,13 @@ def choose_grasp(depth_m, measured_valid, bbox, camera_matrix, bgr=None):
     Uses depth surface geometry first, and seamlessly falls back to RGB CLAHE +
     minAreaRect inside the same call when depth on transparent objects is sparse.
     """
+    if (len(camera_matrix) < 6 or not np.isfinite(np.asarray(camera_matrix)).all()
+            or camera_matrix[0] <= 0 or camera_matrix[4] <= 0):
+        return None, "grasp_camera_intrinsics_invalid"
+    if (len(bbox) != 4 or not np.isfinite(bbox).all()
+            or not 0 <= bbox[0] < bbox[2] <= depth_m.shape[1]
+            or not 0 <= bbox[1] < bbox[3] <= depth_m.shape[0]):
+        return None, "grasp_bbox_invalid"
     result, depth_reason = _choose_grasp_from_depth(depth_m, measured_valid, bbox, camera_matrix)
     if result is not None or bgr is None:
         return result, depth_reason

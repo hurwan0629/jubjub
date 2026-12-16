@@ -81,9 +81,9 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(bin_change_visible(item, None))
         self.assertTrue(bin_change_visible(item, blank))
 
-    async def test_unconfirmed_bin_never_clears_inventory(self):
+    async def test_drop_cycle_requires_feedback_but_no_after_image(self):
         image = np.full((360, 640, 3), 95, np.uint8)
-        for pulses, reason in [(None, "gripper_feedback_unavailable"), (571, "right:drop_unconfirmed")]:
+        for pulses, reason in [(None, "gripper_feedback_unavailable"), (571, None)]:
             with self.subTest(pulses=pulses):
                 sorter = BinSorter(node=None)
                 sorter.record("general")
@@ -92,9 +92,12 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
                 sorter.scan_markers = AsyncMock(side_effect=[{}, {3: (.24, -.05, .15)}])
                 sorter._fresh_hover_frame = AsyncMock(return_value=image)
                 sorter._read_gripper_pulse = AsyncMock(return_value=pulses)
+                sorter._plan_drop = AsyncMock(return_value=(500,) * 5)
                 sorter._drop_to_side = AsyncMock(return_value=(True, None))
-                self.assertEqual(await sorter.empty_at_home(), (False, reason))
-                self.assertEqual(sorter.bins["right"], ["general"])
+                self.assertEqual(await sorter.empty_at_home(), (reason is None, reason))
+                self.assertEqual(sorter.bins["right"], ["general"] if reason else [])
+                if reason is None:
+                    self.assertEqual(sorter._fresh_hover_frame.await_count, 2)
                 self.assertEqual(sorter._drop_to_side.await_count, int(pulses is not None))
 
     async def test_no_marker_never_closes_gripper(self):
@@ -116,25 +119,31 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         sorter._move_steps = AsyncMock(return_value=True)
         sorter._calibrate_fk_offset = AsyncMock()
         sorter.scan_markers = AsyncMock(return_value={3: (.24, -.05, .15)})
-        sorter._fresh_hover_frame = AsyncMock(side_effect=[item, blank, item, blank])
+        # Before, occluded, restored after open, lifted.
+        sorter._fresh_hover_frame = AsyncMock(side_effect=[item, blank, item, item])
         sorter._read_gripper_pulse = AsyncMock(side_effect=[571, 603])
+        sorter._plan_drop = AsyncMock(return_value=(500,) * 5)
         sorter._drop_to_side = AsyncMock(return_value=(True, None))
         self.assertEqual(await sorter.empty_at_home(), (True, None))
         self.assertEqual(sorter._read_gripper_pulse.await_count, 2)
-        sorter._drop_to_side.assert_awaited_once_with("right")
+        sorter._drop_to_side.assert_awaited_once_with("right", (500,) * 5)
         self.assertFalse(sorter.has_items())
 
     async def test_hover_waits_for_a_new_sensor_timestamp(self):
-        sorter = BinSorter(node=None)
-        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=1))
-        sorter._current_bgr_frame = lambda: sorter._rgb_msg.header.stamp
+        def frame(t):
+            return SimpleNamespace(header=SimpleNamespace(stamp=SimpleNamespace(sec=0, nanosec=t)))
+        clock = SimpleNamespace(now=lambda: SimpleNamespace(nanoseconds=3))
+        sorter = BinSorter(node=SimpleNamespace(get_clock=lambda: clock))
+        sorter._rgb_msg = frame(1)
+        sorter._current_bgr_frame = lambda: sorter._rgb_msg.header.stamp.nanosec
         task = asyncio.create_task(sorter._fresh_hover_frame())
         await asyncio.sleep(.01)
-        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=1))
-        await asyncio.sleep(.06)
-        self.assertFalse(task.done())
-        sorter._rgb_msg = SimpleNamespace(header=SimpleNamespace(stamp=2))
-        self.assertEqual(await task, 2)
+        for timestamp in (1, 2):  # repeated, then a delayed image from before stop
+            sorter._rgb_msg = frame(timestamp)
+            await asyncio.sleep(.06)
+            self.assertFalse(task.done())
+        sorter._rgb_msg = frame(4)
+        self.assertEqual(await task, 4)
 
     async def test_failed_alignment_or_stop_never_starts_sorting(self):
         from test_v2_collection_pipeline import FakeAdapter, FakeInputs, FakeNavigator, FakePickExecutor
@@ -211,7 +220,7 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         ok, err = await sorter.empty_at_home()
         self.assertTrue(ok)
         self.assertIsNone(err)
-        self.assertEqual(moved[0], SCAN_PULSES)
+        self.assertEqual(moved[0], TRAVEL_PULSES)
         self.assertEqual(moved[-1], TRAVEL_PULSES)
 
     async def test_return_home_runs_bin_sorter_on_completed_and_user_return_only(self):
@@ -322,7 +331,7 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
     async def test_empty_at_home_sweeps_on_empty_gripper_and_exits_early(self):
         from jubjub_robot.bin_sorter import BIN_PICK_SWEEP_PULSES
 
-        pulses_seq = iter([655, 510, 655, 655, 655])
+        pulses_seq = iter([661, 510, 661, 665, 662])
         picked_poses = []
         drops = []
 
@@ -336,7 +345,7 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
             async def _read_gripper_pulse(self):
                 return next(pulses_seq)
 
-            async def _drop_to_side(self, side):
+            async def _drop_to_side(self, side, drop_pulses):
                 drops.append(side)
                 return True, None
 
@@ -347,8 +356,8 @@ class BinSorterTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertEqual(err, "left:grasp_unconfirmed")
         self.assertEqual(len(sorter.bins["left"]), 1)
-        # Item 1: center empty (655) -> front held (510) -> 1 drop.
-        # Item 2: center/front/rear all empty (655) -> stops early with no 2nd drop.
+        # Item 1: center empty (661) -> front held (510) -> 1 drop.
+        # Item 2: center/front/rear all empty (>660) -> stops early with no 2nd drop.
         self.assertEqual(drops, ["left"])
         self.assertEqual(len(picked_poses), 5)
         self.assertEqual(picked_poses[0], BIN_PICK_SWEEP_PULSES["left"]["center"])

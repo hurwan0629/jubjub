@@ -1,13 +1,20 @@
-# JUBJUB 서버 (FastAPI · PostgreSQL)
+# API 서버와 로봇 연결
 
-- 지난 순찰 경로 저장·조회와 배포 방법: [PATROL_PATHS.md](PATROL_PATHS.md)
+[줍줍 홈](../README.md) · [문서 목록](../docs/README.md)
 
-관리자 앱(`app/`)과 로봇·에이전트를 잇는 API 서버예요. DB는 팀이 같이 쓰는 Supabase(PostgreSQL) 프로젝트 하나를 써요. 개발할 때 도커는 필요 없어요.
+FastAPI가 공원·로봇·순찰 이력을 PostgreSQL에 저장하고, 연결된 로봇에 명령을 전달합니다. 로봇 연결을 프로세스 메모리에서 관리하므로 시연 서버는 **워커 하나**로 실행합니다.
 
-- Jira: KAN-84 백엔드 에픽 / KAN-85 기본 세팅
-- 문서: Confluence "시스템 아키텍처 설계서", "DB 설계서 (ERD)"
-- 공원 지정·분리수거장·순찰 경로·시간표 API: [PATROL.md](PATROL.md)
-- 총관리자 승인·로봇 할당 API: [ADMIN.md](ADMIN.md)
+## 어디서부터 확인할까
+
+| 확인할 내용 | 문서 또는 경로 |
+|---|---|
+| 계정 승인과 할당 | [인증](AUTH.md) · [관리자](ADMIN.md) · [로봇 배정](ROBOT_ASSIGNMENTS.md) |
+| 공원 및 순찰 정보 | [공원 경계 데이터](data/README.md) · [순찰 설정](PATROL.md) · [지난 경로](PATROL_PATHS.md) |
+| 로봇 접속과 명령 | `/ws/robots` · [메시지 규격](ROBOT_PROTOCOL_API.md) |
+| 실시간 경로 | `/ws/robots/{robot_id}/live-path` |
+| 모니터링 영상 | `/ws/robots/{robot_id}/debug-frame` |
+
+로그인이 성공해도 로봇 상태, 경로, 카메라는 각각 따로 확인해야 합니다. [라우터](app/routers/robot_protocol.py)에서 연결을, [서비스](app/services/robot_protocol.py)에서 메시지 처리와 기록을 확인합니다. 실물이 없다면 [시뮬레이터](../robot/simulator/README.md)로 접속부터 시험할 수 있습니다.
 
 ## 처음 실행하기
 
@@ -36,7 +43,7 @@ pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
-`.env`의 `DATABASE_URL`에 Supabase 연결 문자열을 넣어요. 비밀번호는 팀 채널에서 받아요. 아래 [DB 연결](#db-연결-supabase)을 참고해 주세요.
+`.env`의 `DATABASE_URL`에 Supabase 연결 문자열을 넣어요. 개인별로 허가받은 연결 정보를 사용하고 실제 값은 커밋하지 않습니다. 아래 [DB 연결](#db-연결-supabase)을 참고해 주세요.
 
 서버를 켜요.
 
@@ -154,7 +161,7 @@ VS Code에 Ruff 확장을 설치하면 저장할 때 자동으로 포맷돼요.
 ## 의존성 바꾸기
 
 `requirements.txt`는 버전을 고정해요. 패키지를 추가하면 `pip install <패키지>==<버전>` 후 파일에 한 줄 추가하고, PR에 적어 주세요.
-# R2 사진 저장 연동
+## R2 사진 저장 연동
 
 비공개 사진 업로드·임시 조회 API와 연결 확인 방법은 [R2.md](R2.md)를 참고해 주세요.
 

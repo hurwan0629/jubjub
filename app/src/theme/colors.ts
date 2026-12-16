@@ -41,6 +41,37 @@ export const colors = {
   warn: '#ffc94a', // 상태/주의 (주의 옐로: 적재율 80% 이상 등)
   error: '#ef6472', // 상태/오류 (오류 레드)
 
+  // 웹 시연 화면
+  demoOnlineText: '#226b51',
+  demoOfflineText: '#9d5826',
+  demoOnlineBg: '#e4f4ec',
+  demoWarningBg: '#fff0df',
+  demoOnlineDot: '#3d9e73',
+  demoOfflineDot: '#a2a9b0',
+  demoFocus: '#5dbf9b',
+  demoBackground: '#f2f5f3',
+  demoText: '#1e3530',
+  demoLogo: '#1e7656',
+  demoSubtitle: '#5e7067',
+  demoBorder: '#c6d7cd',
+  demoControlText: '#254e3e',
+  demoLink: '#3a6f59',
+  demoFrame: '#243a32',
+  demoShadow: '#1b403410',
+  demoVideo: '#111',
+  demoHelp: '#68776f',
+  demoDetail: '#6c7b72',
+  demoWarningText: '#84501e',
+  demoMapBorder: '#d5e2d9',
+  demoMap: '#e9eee9',
+  demoEmpty: '#78867c',
+  demoOverlay: '#ffffffed',
+  demoStale: '#786349',
+  demoMetricLabel: '#66796c',
+  demoMetricValue: '#264d3b',
+  demoMetricNote: '#7b897f',
+  demoFooter: '#7c897f',
+
   // 외부 브랜드
   kakao: '#fee500', // 카카오 브랜드 가이드
   kakaoText: '#191919',

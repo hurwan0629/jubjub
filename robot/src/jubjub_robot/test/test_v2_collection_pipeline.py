@@ -538,7 +538,7 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
 
         async def feed():
             await asyncio.sleep(0.06)
-            manager.update_candidates([{
+            candidate = {
                 "stamp": {"sec": 11, "nanosec": 0},
                 "frame_id": "depth_cam_color_optical_frame",
                 "bbox": [230, 155, 350, 265],
@@ -548,13 +548,17 @@ class V2CollectionPipelineTest(unittest.IsolatedAsyncioTestCase):
                 "depth_sample_ratio": 0.12,
                 "has_depth": False,
                 "depth_m": 0.0,
-            }])
+            }
+            manager.update_candidates([candidate])
+            await asyncio.sleep(.1)
+            self.assertEqual(picker.deposited, [])
+            manager.update_candidates([{**candidate, "stamp": {"sec": 12, "nanosec": 0}}])
 
         feeder = asyncio.create_task(feed())
         await asyncio.wait_for(manager.handle_detection(target), timeout=2.5)
         await feeder
 
-        inputs.refine_candidate.assert_awaited_once()
+        self.assertEqual(inputs.refine_candidate.await_count, 2)
         self.assertEqual(picker.deposited, ["plastic"])
 
     async def test_transparent_floor_object_refined_above_22cm_releases_gripper_and_retries(self):

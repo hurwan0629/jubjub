@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from action_msgs.msg import GoalStatus
 from builtin_interfaces.msg import Time
@@ -42,6 +42,9 @@ class PatrolActionTest(unittest.IsolatedAsyncioTestCase):
         self.node = Mock(map_grid=None, keepout_mask=None, global_costmap=None, position={"x": 0., "y": 0., "yaw": 0.})
         self.node.get_clock().now().to_msg.return_value = Time()
         self.node.motion_ready.return_value = True
+        self.node.navigation_snapshot = None
+        self.node.wait_stopped = AsyncMock(return_value=True)
+        self.node.get_clock().now().nanoseconds = 0
         with patch("jubjub_robot.navigator.ActionClient", side_effect=lambda *_: Action()):
             self.nav = Navigator(self.node)
         self.nav._resolve_patrol_goal = lambda _start, goal: goal
@@ -75,6 +78,15 @@ class PatrolActionTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(goal, NavigateToPose.Goal)
         self.assertEqual(Path(goal.behavior_tree).name, "pick_to_pose.xml")
         self.assertAlmostEqual(goal.pose.pose.orientation.z, math.sin(.35))
+        result, _ = handle(accepted)
+        result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED))
+        self.assertEqual(await task, NavigationResult.SUCCEEDED)
+
+    async def test_waypoint_mode_leaves_turn_to_path_controller(self):
+        self.node.manager.waypoint_collection = True
+        task = asyncio.create_task(self.nav.go_patrol(-1., 1.))
+        _, accepted = await asyncio.wait_for(self.nav.through.goals.get(), 1)
+        self.assertTrue(self.nav.spin.goals.empty())
         result, _ = handle(accepted)
         result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED))
         self.assertEqual(await task, NavigationResult.SUCCEEDED)

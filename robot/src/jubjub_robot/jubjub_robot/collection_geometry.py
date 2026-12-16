@@ -1,4 +1,12 @@
 """Retained camera arm presets; travel orientation and downward observation view."""
+# Same upper bounds before planning and after the final coordinate transform.
+PICK_DISTANCE_M = 0.30
+# Feedback limit, not the commanded close position (665). A pulse alone
+# cannot prove that the item was carried or left the basket.
+GRIPPER_HELD_MAX_PULSE = 660  # Basket extraction
+PICK_HELD_MAX_PULSE = 664  # Floor pickup and transfer to basket
+MAX_FK_OFFSET_M = 0.06
+
 # Higher, wider patrol view: ~6.3 cm higher tip and ~10 deg shallower pitch than 47 deg scan view.
 # FK: x=0.1402, z_tip=0.3004, z_wrist=0.3723, pitch=37.92 deg.
 TRAVEL_PULSES = (500, 688, 112, 167, 500)

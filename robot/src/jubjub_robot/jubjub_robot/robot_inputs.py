@@ -14,7 +14,7 @@ from .robot_types import DebugFrame, ImageCandidate, MapTrack, Pose, Stamp, Trac
 if TYPE_CHECKING:
     from .robot_ports import TrackReceiver
 
-from geometry_msgs.msg import PointStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import PointStamped, PoseWithCovarianceStamped, Twist
 from hurwan_robot_interfaces.msg import TrashDetectionArray, TrashTrack, TrashTrackArray
 from hurwan_robot_interfaces.srv import RefineDepth
 from message_filters import Subscriber, TimeSynchronizer
@@ -53,14 +53,22 @@ class RobotInputs(Node):
 
         self.manager = manager
         self.observation_after_ns = 0
+        self.last_grasp_failure: str | None = None
+        self._last_detection_ns = self._last_track_ns = -1
         self.stop_monitor = StopMonitor()
+        self._subscribe_drive_commands()
 
         # Latest observations
         self.position: Pose | None = None
         self.odom_position: Pose | None = None
+        self._local_odom: Pose | None = None
+        self._odom_received_at = -math.inf
         self.map_grid: OccupancyGrid | None = None
         self.keepout_mask: OccupancyGrid | None = None
         self.global_costmap: OccupancyGrid | None = None
+        self.drop_raw_costmap = None
+        self.local_raw_costmap = None
+        self._pose_stamp_ns = 0
         self.battery_voltage: float | None = None
         self.jpeg: bytes | None = None
         self.latest_plan: tuple[int, list[tuple[float, float]]] | None = None
@@ -74,6 +82,7 @@ class RobotInputs(Node):
         self.tracks_received_at = 0.0
         self.latest_candidates: list[ImageCandidate] = []
         self.candidate_frames: deque[list[ImageCandidate]] = deque(maxlen=12)
+        self._debug_detections = deque(maxlen=32)
         self.refine_client = self.create_client(RefineDepth, "/jubjub/refine_depth")
         self.initial_pose_pub = self.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
 
@@ -104,6 +113,9 @@ class RobotInputs(Node):
         self.create_subscription(OccupancyGrid, "/keepout_filter_mask", self.on_keepout,
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(OccupancyGrid, "/global_costmap/costmap", self.on_global_costmap, 1)
+        from nav2_msgs.msg import Costmap
+        self.create_subscription(Costmap, "/global_costmap/costmap_raw", self.on_raw_drop_costmap, 1)
+        self.create_subscription(Costmap, "/local_costmap/costmap_raw", self.on_local_raw_costmap, 1)
         self.create_subscription(CameraInfo, "/depth_cam/rgb/camera_info", self.on_camera_info, qos_profile_sensor_data)
 
         self.create_subscription(
@@ -159,6 +171,63 @@ class RobotInputs(Node):
     def on_keepout(self, grid: OccupancyGrid) -> None:
         self.keepout_mask = grid
 
+    def on_raw_drop_costmap(self, grid) -> None:
+        self.drop_raw_costmap = grid
+
+    def on_local_raw_costmap(self, grid) -> None:
+        self.local_raw_costmap = grid
+
+    def navigation_snapshot(self, after_ns=0):
+        """Fresh map TF, odometry and published global costmap after a turn."""
+        if not self.motion_ready() or not self.local_odom_ready():
+            return None
+        cost = self.global_costmap
+        if cost is None or cost.header.frame_id != "map":
+            return None
+        stamp = lambda t: t.sec*10**9+t.nanosec
+        now = self.get_clock().now().nanoseconds
+        if (not 0 <= now-stamp(cost.header.stamp) <= 1_500_000_000
+                or stamp(cost.header.stamp) < after_ns
+                or not 0 <= now-self._pose_stamp_ns <= 500_000_000
+                or self._pose_stamp_ns < after_ns-300_000_000):
+            return None
+        return dict(self.position)
+
+    def navigation_grids(self):
+        """Escape/alternate poses require independent local obstacle evidence."""
+        from .navigation_geometry import raw_grid
+        from .patrol_goal import Grid
+        local = getattr(self, "local_raw_costmap", None)
+        cost = self.global_costmap
+        if (local is None or cost is None or self.map_grid is None or self.keepout_mask is None
+                or not self.local_odom_ready() or not self.motion_ready()):
+            return None
+        now = self.get_clock().now().nanoseconds
+        age = lambda g: now-(g.header.stamp.sec*10**9+g.header.stamp.nanosec)
+        if not (0 <= age(local) <= 750_000_000 and 0 <= age(cost) <= 1_500_000_000
+                and 0 <= now-self._pose_stamp_ns <= 500_000_000):
+            return None
+        try:
+            return Grid(self.keepout_mask), Grid(cost), Grid(self.map_grid), raw_grid(local)
+        except (ValueError, TypeError, OverflowError):
+            return None
+
+    def raw_drop_path_clear(self, path) -> bool:
+        """#331 recorded raw Nav2 costs. Values 253..255 are inscribed, lethal or unknown."""
+        from types import SimpleNamespace
+        from .patrol_goal import Grid
+        grid = self.drop_raw_costmap
+        if grid is None or not self.is_fresh(grid.header.stamp):
+            return False
+        meta = grid.metadata
+        info = SimpleNamespace(width=meta.size_x, height=meta.size_y,
+                               origin=meta.origin, resolution=meta.resolution)
+        try:
+            raw = Grid(SimpleNamespace(header=grid.header, info=info, data=grid.data))
+            return bool(path) and all(0 <= raw.sample(x, y) < 253 for x, y in path)
+        except (ValueError, TypeError, OverflowError):
+            return False
+
     def on_global_costmap(self, grid: OccupancyGrid) -> None:
         self.global_costmap = grid
 
@@ -171,6 +240,7 @@ class RobotInputs(Node):
             self.latest_plan = (patrol_id, points)
 
     def on_camera_info(self, message: CameraInfo) -> None:
+        self._refinement_camera_info = message
         if message.width > 0 and message.height > 0:
             self.manager.image_size = (message.width, message.height)
             fx, fy = float(message.k[0]), float(message.k[4])
@@ -182,15 +252,39 @@ class RobotInputs(Node):
         if self.is_jpeg(message):
             self.jpeg = bytes(message.data)
             self.jpeg_received_at = time.monotonic()
+            frames = getattr(self, "release_frames", None)
+            if frames is not None and self.is_fresh(message.header.stamp):
+                stamp = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+                if not frames or stamp > frames[-1][0]:
+                    frames.append((stamp, self.jpeg))
 
     # ----------------------------------------
     # Trash tracks
     # ----------------------------------------
 
+    def begin_observation(self) -> None:
+        """Exclude queued frames captured before the base/arm stopped moving."""
+        self.observation_after_ns = self.get_clock().now().nanoseconds
+        self.latest_candidates = []
+        self.candidate_frames.clear()
+
     def on_detections(self, message: TrashDetectionArray) -> None:
-        if (message.header.stamp.sec*10**9 + message.header.stamp.nanosec < self.observation_after_ns
+        # Debug overlays follow the camera capture even when collection intentionally
+        # ignores frames captured before its current observation window.
+        if self.is_fresh(message.header.stamp):
+            cached = getattr(self, "_debug_detections", None)
+            if cached is not None:
+                cached.append((self.stamp_data(message.header.stamp), message.header.frame_id, [
+                    dict(class_id=int(d.class_id), class_name=d.class_name, confidence=float(d.confidence),
+                         bbox=[int(v) for v in d.bbox], has_depth=bool(d.has_depth), depth_m=float(d.depth_m))
+                    for d in message.detections]))
+        capture_ns = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+        if (capture_ns < self.observation_after_ns
+                or capture_ns <= getattr(self, "_last_detection_ns", -1)
                 or not self.is_fresh(message.header.stamp)):
             return
+        # Empty frames also count as evidence during pick verification.
+        self._last_detection_ns = capture_ns
         stamp = self.stamp_data(message.header.stamp)
         candidates: list[ImageCandidate] = [
             {"stamp": stamp, "frame_id": message.header.frame_id,
@@ -209,16 +303,73 @@ class RobotInputs(Node):
                      if c["stamp"] == track["last_seen"] and c["bbox"] == track["bbox"]
                      and c["class_id"] == track["class_id"]), None)
 
+    def candidate_matches_reference(self, candidate: ImageCandidate, reference: MapTrack,
+                                    *, tolerance_m: float = .06) -> bool:
+        """Project the stored floor point with TF at this camera capture, not its old image box."""
+        info = getattr(self, "_refinement_camera_info", None)
+        if (not math.isfinite(tolerance_m) or not .0 < tolerance_m <= .30
+                or info is None or not self.is_track_fresh(candidate["stamp"])
+                or not candidate.get("frame_id") or info.header.frame_id != candidate["frame_id"]):
+            return False
+        local = all(k in reference and math.isfinite(reference[k]) for k in ("odom_x", "odom_y", "odom_z"))
+        keys = ("odom_x", "odom_y", "odom_z") if local else ("x", "y", "z")
+        try:
+            stamp = TimeMsg(**candidate["stamp"])
+            pt = PointStamped()
+            pt.header.frame_id = "odom" if local else "map"
+            pt.header.stamp = stamp
+            pt.point.x, pt.point.y, pt.point.z = [reference[k] for k in keys]
+            tf = self.tf_buffer.lookup_transform(candidate["frame_id"], pt.header.frame_id, Time.from_msg(stamp))
+            camera = do_transform_point(pt, tf).point
+            fx, fy, cx, cy = info.k[0], info.k[4], info.k[2], info.k[5]
+            if not all(math.isfinite(v) for v in (fx, fy, cx, cy, camera.x, camera.y, camera.z)):
+                return False
+            if min(fx, fy) <= 0 or camera.z <= .05:
+                return False
+            u, v = fx*camera.x/camera.z+cx, fy*camera.y/camera.z+cy
+            x1,y1,x2,y2 = candidate["bbox"]
+            # Six centimetres allows a point on another part of the same object.
+            # Post-contact side retries already allow a displaced floor target
+            # within 30 cm. The calibrated 3D shift is checked again by the manager.
+            cap = 50. if tolerance_m <= .06 else max(info.width, info.height)
+            margin = min(cap, max(fx, fy)*tolerance_m/camera.z)
+            return (0 <= u < info.width and 0 <= v < info.height
+                    and x1-margin <= u <= x2+margin and y1-margin <= v <= y2+margin)
+        except (TransformException, ValueError, TypeError, KeyError):
+            return False
+
     async def refine_candidate(self, candidate: ImageCandidate) -> MapTrack | None:
         if not self.is_track_fresh(candidate["stamp"]) or not self.refine_client.service_is_ready():
+            return None
+        previous = getattr(self, "_pending_refine_future", None)
+        if previous is not None and not previous.done():
+            self.get_logger().info("depth_service_busy")
             return None
         from .navigator import await_ros_future
         request = RefineDepth.Request()
         request.image_header.frame_id = candidate["frame_id"]
         request.image_header.stamp = TimeMsg(**candidate["stamp"])
         request.bbox = candidate["bbox"]
+        request.plan_grasp = False
+        request.include_map = False
+        started = time.monotonic()
+        pending = {"timed_out": False}
+        key = "%s.%09d" % (request.image_header.stamp.sec, request.image_header.stamp.nanosec)
+        self.get_logger().info("depth_service_started capture=%s timeout_s=5" % key)
         try:
-            response = await asyncio.wait_for(await_ros_future(self.refine_client.call_async(request)), 5.0)
+            future = self.refine_client.call_async(request)
+            self._pending_refine_future = future
+            def completed(_future):
+                if pending["timed_out"]:
+                    self.get_logger().warning("depth_service_late capture=%s elapsed_ms=%.1f" %
+                                              (key, 1000*(time.monotonic()-started)))
+            future.add_done_callback(completed)
+            response = await asyncio.wait_for(await_ros_future(future), 5.0)
+            self.get_logger().info("depth_service_response capture=%s elapsed_ms=%.1f" %
+                                   (key, 1000*(time.monotonic()-started)))
+            if not self.is_track_fresh(candidate["stamp"]):
+                self.get_logger().info("depth_frame_stale_after_service")
+                return None
             if response is None or not response.success:
                 self.get_logger().warning(f"Depth refinement failed: {response.reason if response else 'no_response'}")
                 return None
@@ -226,12 +377,29 @@ class RobotInputs(Node):
                 "map", candidate["frame_id"], Time.from_msg(request.image_header.stamp))
             point = do_transform_point(PointStamped(header=request.image_header,
                                                     point=response.point_camera), transform).point
+        except asyncio.CancelledError:
+            pending["timed_out"] = True
+            self.get_logger().warning("depth_service_cancelled capture=%s elapsed_ms=%.1f" %
+                                      (key, 1000*(time.monotonic()-started)))
+            raise
         except Exception as error:
-            self.get_logger().warning(f"Depth refinement unavailable: {tf_error_kst(error)}")
+            pending["timed_out"] = isinstance(error, asyncio.TimeoutError)
+            self.get_logger().warning("Depth refinement unavailable: type=%s elapsed_ms=%.1f capture=%s detail=%s" %
+                (type(error).__name__, 1000*(time.monotonic()-started), key, tf_error_kst(error)))
             return None
         if not all(math.isfinite(v) for v in (point.x, point.y, point.z, response.depth_m)):
             return None
-        return {"track_id": -(candidate["stamp"]["sec"] * 10**9 + candidate["stamp"]["nanosec"]),
+        odom = {}
+        try:
+            transform = self.tf_buffer.lookup_transform(
+                "odom", candidate["frame_id"], Time.from_msg(request.image_header.stamp))
+            local = do_transform_point(PointStamped(header=request.image_header,
+                                                    point=response.point_camera), transform).point
+            if all(math.isfinite(v) for v in (local.x, local.y, local.z)):
+                odom = dict(odom_x=local.x, odom_y=local.y, odom_z=local.z)
+        except TransformException:
+            pass
+        return {**odom, "track_id": -(candidate["stamp"]["sec"] * 10**9 + candidate["stamp"]["nanosec"]),
                 "class_id": candidate["class_id"], "class_name": candidate["class_name"],
                 "material": candidate["class_name"], "confidence": candidate["confidence"],
                 "bbox": candidate["bbox"], "depth_m": float(response.depth_m),
@@ -240,25 +408,50 @@ class RobotInputs(Node):
 
     async def grasp_point(self, track: MapTrack) -> tuple[dict[str, float], float, float] | None:
         """Request one cached depth frame and return a measured grasp point and axis angle."""
+        # Requests are serialized by the collection manager. Keep a refusal
+        # distinct from a legacy adapter with no geometry service.
+        self.last_grasp_failure = None
+
+        def reject(reason):
+            self.last_grasp_failure = reason
+            self.get_logger().info(f"Grasp surface unavailable: {reason}")
+            return None
+
         candidate = self.candidate_for_track(track)
         if candidate is None:
-            self.get_logger().info(f"Grasp surface unavailable: grasp_frame_missing track={track.get('track_id')}")
-            return None
+            return reject(f"grasp_frame_missing track={track.get('track_id')}")
         if not self.refine_client.service_is_ready():
-            self.get_logger().info("Grasp surface unavailable: grasp_service_unavailable")
-            return None
+            return reject("grasp_service_unavailable")
+        previous = getattr(self, "_pending_refine_future", None)
+        if previous is not None and not previous.done():
+            return reject("grasp_service_busy")
         from .navigator import await_ros_future
         request = RefineDepth.Request()
         request.image_header.frame_id = candidate["frame_id"]
         request.image_header.stamp = TimeMsg(**candidate["stamp"])
         request.bbox = candidate["bbox"]
         request.plan_grasp = True
+        request.include_map = False
+        started = time.monotonic()
+        pending = {"timed_out": False}
+        key = "%s.%09d" % (request.image_header.stamp.sec, request.image_header.stamp.nanosec)
+        self.get_logger().info("grasp_service_started capture=%s track=%s timeout_s=5" % (key, track.get("track_id")))
         try:
-            response = await asyncio.wait_for(await_ros_future(self.refine_client.call_async(request)), 5.0)
+            future = self.refine_client.call_async(request)
+            self._pending_refine_future = future
+            def completed(_future):
+                if pending["timed_out"]:
+                    self.get_logger().warning("grasp_service_late capture=%s elapsed_ms=%.1f" %
+                                              (key, 1000*(time.monotonic()-started)))
+            future.add_done_callback(completed)
+            response = await asyncio.wait_for(await_ros_future(future), 5.0)
+            self.get_logger().info("grasp_service_response capture=%s elapsed_ms=%.1f" %
+                                   (key, 1000*(time.monotonic()-started)))
+            if not self.is_track_fresh(candidate["stamp"]):
+                return reject("grasp_frame_stale_after_service")
             if response is None or not response.success or not response.grasp_valid:
                 reason = response.reason if response and response.reason else "grasp_response_missing_reason"
-                self.get_logger().info(f"Grasp surface unavailable: {reason}")
-                return None
+                return reject(reason)
             transform = self.tf_buffer.lookup_transform(
                 "map", candidate["frame_id"], Time.from_msg(request.image_header.stamp))
             origin = PointStamped(header=request.image_header, point=response.grasp_point_camera)
@@ -271,18 +464,16 @@ class RobotInputs(Node):
             angle = math.atan2(end.y - position.y, end.x - position.x)
             values = (position.x, position.y, position.z, angle, response.grasp_width_m)
             if not all(math.isfinite(value) for value in values):
-                self.get_logger().info("Grasp surface unavailable: grasp_geometry_nonfinite")
-                return None
+                return reject("grasp_geometry_nonfinite")
+            if not .025 - 1e-6 <= response.grasp_width_m <= .105 + 1e-6:
+                return reject(f"grasp_width_out_of_range width={response.grasp_width_m:.3f}")
             if math.hypot(end.x - position.x, end.y - position.y) < .025:
-                self.get_logger().info("Grasp surface unavailable: grasp_axis_horizontal_short")
-                return None
+                return reject("grasp_axis_horizontal_short")
             shift = math.dist((position.x, position.y), (track["x"], track["y"]))
             if shift > .06:
-                self.get_logger().info(f"Grasp surface unavailable: grasp_point_shift_m={shift:.3f} limit=0.060")
-                return None
+                return reject(f"grasp_point_shift_m={shift:.3f} limit=0.060")
             if not 0 <= position.z <= .14:
-                self.get_logger().info(f"Grasp surface unavailable: grasp_height_m={position.z:.3f} limit=0-0.140")
-                return None
+                return reject(f"grasp_height_m={position.z:.3f} limit=0-0.140")
             grasp_data: dict[str, float] = {"x": position.x, "y": position.y, "z": position.z}
             try:
                 odom_tf = self.tf_buffer.lookup_transform(
@@ -298,12 +489,21 @@ class RobotInputs(Node):
             except TransformException:
                 pass
             return grasp_data, angle, response.grasp_width_m
+        except asyncio.CancelledError:
+            pending["timed_out"] = True
+            self.get_logger().warning("grasp_service_cancelled capture=%s elapsed_ms=%.1f" %
+                                      (key, 1000*(time.monotonic()-started)))
+            raise
         except Exception as error:
-            self.get_logger().warning(f"Grasp point unavailable: {tf_error_kst(error)}")
+            pending["timed_out"] = isinstance(error, asyncio.TimeoutError)
+            self.last_grasp_failure = "grasp_service_timeout" if pending["timed_out"] else "grasp_service_error"
+            self.get_logger().warning("Grasp point unavailable: type=%s elapsed_ms=%.1f capture=%s detail=%s" %
+                (type(error).__name__, 1000*(time.monotonic()-started), key, tf_error_kst(error)))
             return None
 
     def on_tracks(self, message: TrashTrackArray) -> None:
-        if message.header.stamp.sec*10**9 + message.header.stamp.nanosec < self.observation_after_ns:
+        capture_ns = message.header.stamp.sec * 10**9 + message.header.stamp.nanosec
+        if capture_ns < self.observation_after_ns or capture_ns <= getattr(self, "_last_track_ns", -1):
             return
 
         if (
@@ -313,6 +513,7 @@ class RobotInputs(Node):
             self.clear_tracks()
             return
 
+        self._last_track_ns = capture_ns
         if not message.tracks:
             self.tracks_received_at = time.monotonic()
             self.manager.update_tracks([])
@@ -411,7 +612,10 @@ class RobotInputs(Node):
         if not self.is_fresh(image.header.stamp):
             return None
 
+        matched = next((rows for stamp, frame, rows in reversed(getattr(self, "_debug_detections", ()))
+                        if stamp == self.stamp_data(image.header.stamp) and frame == image.header.frame_id), None)
         return {
+            **({"detections": matched} if matched is not None else {}),
             "stamp": self.stamp_data(image.header.stamp),
             "frame_id": tracks.header.frame_id,
             "image_frame_id": image.header.frame_id,
@@ -426,7 +630,7 @@ class RobotInputs(Node):
                         "z": track.position.z,
                     },
                 }
-                for track in tracks.tracks
+                for track in tracks.tracks if track.observed and track.last_seen == image.header.stamp
             ],
         }
 
@@ -434,8 +638,31 @@ class RobotInputs(Node):
     # Robot pose
     # ----------------------------------------
 
-    def refresh_pose(self) -> None:
+    def paired_pose(self):
+        if not self.local_odom_ready():
+            return None
+        try:
+            base = self.tf_buffer.lookup_transform("map", "base_footprint", Time())
+            stamp = base.header.stamp
+            ns = stamp.sec*10**9 + stamp.nanosec
+            if not 0 <= self.get_clock().now().nanoseconds-ns <= 350_000_000:
+                return None
+            odom = self.tf_buffer.lookup_transform("odom", "base_footprint", Time.from_msg(stamp))
+        except TransformException:
+            return None
 
+        def planar(tf):
+            p, q = tf.transform.translation, tf.transform.rotation
+            return dict(x=p.x, y=p.y, yaw=math.atan2(2*(q.w*q.z+q.x*q.y),1-2*(q.y*q.y+q.z*q.z)))
+
+        pair = ns, planar(base), planar(odom)
+        return pair if all(math.isfinite(v) for pose in pair[1:] for v in pose.values()) else None
+
+    def refresh_pose(self) -> None:
+        # Wheel odometry has its own freshness. AMCL can stop updating during
+        # a lidar reconnect without invalidating a new wheel sample.
+        independent = RobotInputs.local_odom_ready(self)
+        self.odom_position = dict(self._local_odom) if independent else None
         try:
             transform = self.tf_buffer.lookup_transform(
                 "map",
@@ -477,9 +704,10 @@ class RobotInputs(Node):
             "y": translation.y,
             "yaw": yaw,
         }
+        self._pose_stamp_ns = transform.header.stamp.sec*10**9 + transform.header.stamp.nanosec
         try:
             odom_tf = self.tf_buffer.lookup_transform("odom", "base_footprint", Time())
-            if self.is_fresh(odom_tf.header.stamp):
+            if not independent and self.is_fresh(odom_tf.header.stamp):
                 ot = odom_tf.transform.translation
                 oq = odom_tf.transform.rotation
                 oyaw = math.atan2(2 * (oq.w * oq.z + oq.x * oq.y),
@@ -500,6 +728,27 @@ class RobotInputs(Node):
             and 0 < self.battery_voltage <= 100
         )
 
+    def local_odom_ready(self) -> bool:
+        return (getattr(self, "_local_odom", None) is not None
+                and 0 <= time.monotonic() - getattr(self, "_odom_received_at", -math.inf) <= .3)
+
+    def lidar_block_reason(self) -> str | None:
+        if time.monotonic() - self.lidar_received_at > 3.0:
+            return "lidar_heartbeat_missing"
+        if not self.lidar_healthy:
+            return "lidar_unhealthy"
+        return None
+
+    def sort_local_block_reason(self) -> str | None:
+        if (self.battery_voltage is None or not 0 < self.battery_voltage <= 100
+                or time.monotonic() - self.battery_received_at > self.MAX_AGE_SEC):
+            return "battery_feedback_unavailable"
+        if self.battery_voltage < self.MIN_MOTION_VOLTAGE:
+            return "low_battery"
+        if not self.local_odom_ready():
+            return "odometry_unavailable"
+        return None
+
     def motion_ready(self) -> bool:
         return self.motion_block_reason() is None
 
@@ -508,11 +757,7 @@ class RobotInputs(Node):
             return "pose_or_battery_unavailable"
         if self.battery_voltage < self.MIN_MOTION_VOLTAGE:
             return "low_battery"
-        if time.monotonic() - self.lidar_received_at > 3.0:
-            return "lidar_heartbeat_missing"
-        if not self.lidar_healthy:
-            return "lidar_unhealthy"
-        return None
+        return RobotInputs.lidar_block_reason(self)
 
     # ----------------------------------------
     # Utility methods
@@ -572,6 +817,14 @@ class RobotInputs(Node):
             "last_seen": self.stamp_data(track.last_seen),
         }
 
+    def _subscribe_drive_commands(self) -> None:
+        # The chassis controller accepts both ROS entry points.
+        for topic in ("/cmd_vel", "/controller/cmd_vel"):
+            self.create_subscription(Twist, topic, self.on_velocity, qos_profile_sensor_data)
+
+    def on_velocity(self, message: Twist) -> None:
+        self.stop_monitor.command(time.monotonic(), message.linear.x, message.linear.y, message.angular.z)
+
     def on_odom(self, message: Odometry) -> None:
         stamp = message.header.stamp.sec*10**9 + message.header.stamp.nanosec
         age = (self.get_clock().now().nanoseconds-stamp)/1e9
@@ -579,10 +832,17 @@ class RobotInputs(Node):
             return
         p, q, v = message.pose.pose.position, message.pose.pose.orientation, message.twist.twist
         yaw = math.atan2(2*(q.w*q.z+q.x*q.y), 1-2*(q.y*q.y+q.z*q.z))
-        if all(math.isfinite(val) for val in (p.x, p.y, yaw)):
-            self.odom_position = {"x": float(p.x), "y": float(p.y), "yaw": float(yaw)}
-        self.stop_monitor.update(stamp, time.monotonic(), p.x, p.y, yaw,
-                                 v.linear.x, v.linear.y, v.angular.z)
+        if not .95 <= math.hypot(q.x, q.y, q.z, q.w) <= 1.05:
+            self.odom_position = None
+            self._local_odom = None
+            self._odom_received_at = -math.inf
+            self.stop_monitor.invalidate()
+            return
+        if self.stop_monitor.update(stamp, time.monotonic(), p.x, p.y, yaw,
+                                    v.linear.x, v.linear.y, v.angular.z):
+            self._local_odom = {"x": float(p.x), "y": float(p.y), "yaw": float(yaw)}
+            self._odom_received_at = time.monotonic()
+            self.odom_position = dict(self._local_odom)
 
 
     async def wait_stopped(self, timeout: float = 3.0) -> bool:

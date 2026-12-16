@@ -79,7 +79,17 @@ class DebugTrack(TrackMetadata):
     position: XYZ
 
 
+class DebugDetection(TypedDict):
+    class_id: int
+    class_name: str
+    confidence: float
+    bbox: list[int]
+    has_depth: bool
+    depth_m: float
+
+
 class _DebugFrameOptional(TypedDict, total=False):
+    detections: list[DebugDetection]
     image_width: int
     image_height: int
 

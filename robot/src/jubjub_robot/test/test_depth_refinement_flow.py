@@ -56,7 +56,10 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
         initial = {"track_id": 7, "material": "general", "confidence": .8,
                    "observed": True, "last_seen": {"sec": 100, "nanosec": 1},
                    "x": .31, "y": 0, "z": .03}
-        task = asyncio.create_task(manager._confirm_track(initial))
+        manager._prepare_view = AsyncMock()
+        manager._approach_target = AsyncMock(return_value=True)
+        task = asyncio.create_task(manager._confirm_for_pick(initial, 0))
+        await asyncio.sleep(.01)  # enter observation before publishing the first frame
         for stamp in (2, 3):
             manager.latest_tracks = [{**initial, "last_seen": {"sec": 100, "nanosec": stamp}}]
             await asyncio.sleep(.06)
@@ -67,6 +70,7 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.06)
         confirmed = await asyncio.wait_for(task, .5)
         self.assertEqual(confirmed["last_seen"]["nanosec"], 5)
+        manager._approach_target.assert_awaited_once()
 
     def test_model_is_scaled_to_sensor_and_holes_are_filled(self):
         prediction = np.tile(np.linspace(.2, .8, 448), (252, 1)).astype(np.float32)
@@ -84,7 +88,7 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
         inputs.is_track_fresh.return_value = True
         picker = Mock()
         picker.ready.return_value = True
-        manager = JubjubManager(object(), pick_executor=picker, inputs=inputs)
+        manager = JubjubManager(object(), pick_executor=picker, inputs=inputs, enable_2d_candidate=True)
         manager.image_size = (640, 360)
         manager.update_candidates([candidate(1)])
         self.assertIsNone(manager._select_image_candidate())
@@ -106,8 +110,10 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
                 return {"x": .31, "y": .0, "z": .01, "depth_m": .32}
 
         inputs = Inputs()
-        manager = JubjubManager(object(), inputs=inputs)
+        manager = JubjubManager(object(), inputs=inputs, enable_depth_refinement=True)
+        track.update(odom_x=.28, odom_y=.02, odom_z=.04)
         refined = await manager.refine_target(track)
+        self.assertNotIn("odom_x", refined)
         self.assertAlmostEqual(refined["x"], .31)
         self.assertAlmostEqual(refined["depth_m"], .32)
         inputs.refine_candidate = lambda _candidate: far_point()
@@ -171,7 +177,9 @@ class TestDepthRefinement(unittest.IsolatedAsyncioTestCase):
         manager.update_candidates([])
         await asyncio.sleep(.1)
         manager.update_candidates([])
-        await asyncio.wait_for(task, 1.0)
+        with self.assertRaisesRegex(RuntimeError, "deposit_unreachable"):
+            await asyncio.wait_for(task, 1.0)
+        self.assertTrue(manager.stop_requested)
         result = adapter.send_event.await_args_list[-1].args[1]
         self.assertEqual(result["result"], "failed")
         self.assertEqual(result["reason"], "deposit_unreachable")

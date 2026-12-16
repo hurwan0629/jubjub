@@ -1,4 +1,9 @@
-# 서울 공원 경계 스냅샷
+# 서울 공원 경계 데이터
+
+[줍줍 홈](../../README.md) · [문서 목록](../../docs/README.md)
+
+[서버로 돌아가기](../README.md) · [공원 검색 API](../PARKS.md)
+
 
 `seoul_parks.json`은 OpenStreetMap의 서울 공원·자치구 경계를 정제한 데이터예요.
 데이터 출처: © OpenStreetMap contributors.

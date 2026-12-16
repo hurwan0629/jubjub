@@ -214,7 +214,36 @@ class TrashDetector(Node):
                 rgb_msg.header,
             )
 
+    def _refinement_stage(self, name, action):
+        started = time.monotonic()
+        status = "ok"
+        try:
+            return action()
+        except Exception as error:
+            status = type(error).__name__
+            raise
+        finally:
+            self.get_logger().info("refine_stage name=%s elapsed_ms=%.1f status=%s" %
+                                   (name, 1000*(time.monotonic()-started), status))
+
     def refine_depth(self, request, response):
+        started = time.monotonic()
+        stamp = request.image_header.stamp
+        key = "%s.%09d" % (stamp.sec, stamp.nanosec)
+        self.get_logger().info("refine_started capture=%s plan_grasp=%s include_map=%s" %
+                               (key, request.plan_grasp, request.include_map))
+        try:
+            return self._refine_depth(request, response)
+        except Exception as error:
+            self.get_logger().error("refine_error capture=%s type=%s detail=%s" %
+                                    (key, type(error).__name__, str(error)[:120]))
+            raise
+        finally:
+            self.get_logger().info("refine_finished capture=%s elapsed_ms=%.1f success=%s grasp_valid=%s reason=%s" %
+                (key, 1000*(time.monotonic()-started), response.success,
+                 response.grasp_valid, response.reason))
+
+    def _refine_depth(self, request, response):
         """Refine one cached detection frame only when explicitly requested."""
         frame = next((item for item in reversed(self.frame_cache)
                       if item[0].stamp == request.image_header.stamp
@@ -245,6 +274,26 @@ class TrashDetector(Node):
         response.sensor_ratio = ratio
         response.sensor_depth_m = sensor or 0.0
         measured_valid = np.isfinite(measured) & (measured > 0)
+        if request.plan_grasp and not request.include_map:
+            # This is the same measured/RGB planner already used after model
+            # exceptions. Its internal geometry/coverage/width guards still apply.
+            try:
+                grasp, measured_reason = self._refinement_stage(
+                    "measured_grasp", lambda: choose_grasp(measured, measured_valid, bbox, info.k, bgr=bgr))
+            except Exception as error:
+                grasp, measured_reason = None, "%s: %s" % (type(error).__name__, str(error)[:100])
+            if grasp is not None:
+                position, axis, width = grasp
+                response.success = True
+                response.depth_m = float(position[2])
+                response.point_camera = Point(x=position[0], y=position[1], z=position[2])
+                response.grasp_point_camera = Point(x=position[0], y=position[1], z=position[2])
+                response.grasp_axis_camera.x, response.grasp_axis_camera.y, response.grasp_axis_camera.z = axis
+                response.grasp_width_m = width
+                response.grasp_valid = True
+                self.get_logger().info("grasp_source measured_rgb")
+                return response
+            self.get_logger().info("grasp_measured_rejected reason=%s" % measured_reason)
         try:
             if self.depth_model is None:
                 import onnxruntime as ort
@@ -252,18 +301,18 @@ class TrashDetector(Node):
                 options.intra_op_num_threads = 2
                 options.inter_op_num_threads = 1
                 options.enable_cpu_mem_arena = False
-                self.depth_model = ort.InferenceSession(
+                self.depth_model = self._refinement_stage("onnx_init", lambda: ort.InferenceSession(
                     str(Path(self.get_parameter("depth_model_path").value).expanduser()),
-                    options, providers=["CPUExecutionProvider"])
+                    options, providers=["CPUExecutionProvider"]))
             rgb = cv2.cvtColor(cv2.resize(bgr, (448, 252), interpolation=cv2.INTER_CUBIC), cv2.COLOR_BGR2RGB)
             image = rgb.astype(np.float32) / 255.0
             image = (image - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
-            prediction = self.depth_model.run(
-                ["depth"], {"image": np.ascontiguousarray(image.transpose(2, 0, 1)[None])})[0]
+            prediction = self._refinement_stage("onnx_run", lambda: self.depth_model.run(
+                ["depth"], {"image": np.ascontiguousarray(image.transpose(2, 0, 1)[None])}))[0]
             if prediction.shape != (1, 252, 448):
                 raise ValueError("model_output_invalid")
             prediction = cv2.resize(prediction[0], (depth.shape[1], depth.shape[0]))
-            aligned, stats = calibrate_depth(measured, prediction)
+            aligned, stats = self._refinement_stage("calibration", lambda: calibrate_depth(measured, prediction))
             merged = np.where(measured_valid, measured, aligned)
             corrected, valid_ratio = self.sample_depth(merged, bbox, "32FC1")
             if corrected is None or valid_ratio < .95:
@@ -273,7 +322,7 @@ class TrashDetector(Node):
             if point is None:
                 raise ValueError("camera_projection_failed")
             if request.plan_grasp:
-                grasp, reason = choose_grasp(merged, measured_valid, bbox, info.k, bgr=bgr)
+                grasp, reason = self._refinement_stage("merged_grasp", lambda: choose_grasp(merged, measured_valid, bbox, info.k, bgr=bgr))
                 if grasp is not None:
                     position, axis, width = grasp
                     response.grasp_point_camera = Point(x=position[0], y=position[1], z=position[2])
@@ -288,7 +337,8 @@ class TrashDetector(Node):
                 response.aligned_depth.header = header
         except Exception as error:
             if request.plan_grasp and not request.include_map:
-                grasp, grasp_reason = choose_grasp(measured, measured_valid, bbox, info.k, bgr=bgr)
+                grasp, grasp_reason = self._refinement_stage(
+                    "fallback_grasp", lambda: choose_grasp(measured, measured_valid, bbox, info.k, bgr=bgr))
                 if grasp is not None:
                     position, axis, width = grasp
                     response.success = True
@@ -306,7 +356,7 @@ class TrashDetector(Node):
                 response.reason = f"{str(error)[:60]}; {grasp_reason}"[:120]
             else:
                 response.reason = str(error)[:120]
-            self.get_logger().warning(f"Depth refinement skipped: {error}", throttle_duration_sec=10.0)
+            self.get_logger().warning(f"Depth refinement skipped: {type(error).__name__}: {error}", throttle_duration_sec=10.0)
             return response
         response.success = True
         response.depth_m = corrected

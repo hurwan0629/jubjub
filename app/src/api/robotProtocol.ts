@@ -94,7 +94,17 @@ export const resetPose = (id: string) => live<RobotCommandResult>(`${robotPath(i
 export const getDetectionPhoto = (id: string) =>
   live<{ url: string; expiresIn: number }>(`/detections/${encodeURIComponent(id)}/photo`);
 
+export type DebugDetection = {
+  class_id: number;
+  class_name: string;
+  confidence: number;
+  bbox: [number, number, number, number];
+  has_depth: boolean;
+  depth_m: number;
+};
+
 export type DebugTrack = {
+  last_seen?: { sec: number; nanosec: number };
   track_id: number;
   class_id: number;
   class_name: string;
@@ -123,6 +133,7 @@ export type DebugFrame = {
   jpeg: string;
   active_track_id?: number | null;
   tracks: DebugTrack[];
+  detections?: DebugDetection[] | null;
   robot_state?: string | null;
   phase?: string | null;
   phase_detail?: string | null;

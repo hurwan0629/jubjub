@@ -33,3 +33,29 @@ class StopTest(unittest.TestCase):
         monitor = self.samples()
         monitor.update(8,10.61,0.,0.,0.,float('nan'),0.,0.)
         self.assertFalse(monitor.stopped(10.,10.62))
+
+    def test_recent_braking_sample_cannot_clear_view_precheck_early(self):
+        monitor = StopMonitor()
+        monitor.update(1,9.98,0.,0.,0.,.05,0.,0.)
+        for i in range(31):
+            monitor.update(i+2,10+i/50,0.,0.,0.,0.,0.,0.)
+        self.assertFalse(monitor.stopped(0.,10.60))
+        self.assertFalse(monitor.stopped(10.,10.60))
+        for i in range(31,35):
+            monitor.update(i+2,10+i/50,0.,0.,0.,0.,0.,0.)
+        self.assertTrue(monitor.stopped(10.,10.68))
+        self.assertTrue(monitor.stopped(0.,10.68))
+
+    def test_history_does_not_replace_fresh_evidence_after_request(self):
+        monitor = self.samples()
+        self.assertTrue(monitor.stopped(0.,10.61))
+        self.assertFalse(monitor.stopped(10.25,10.61))
+        monitor.command(10.59,.02,0.,0.)
+        self.assertFalse(monitor.stopped(10.,10.61))
+
+    def test_request_window_still_rejects_drift_inside_history_envelope(self):
+        monitor = StopMonitor()
+        for i,x in enumerate([0.,-.009,0.,0.,0.,0.,.009]):
+            monitor.update(i+1,10+i*.1,x,0.,0.,0.,0.,0.)
+        self.assertTrue(monitor.stopped(0.,10.61))
+        self.assertFalse(monitor.stopped(10.1,10.61))

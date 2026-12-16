@@ -13,6 +13,11 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class RecoveryHeartbeat(Input):
+    """Connection liveness only. Carries no inferred pose or operating state."""
+    pass
+
+
 class Position(Input):
     x: Finite
     y: Finite
@@ -132,7 +137,17 @@ class DebugTelemetryInput(Input):
     motion_block_reason: str | None = Field(default=None, max_length=128)
 
 
+class DebugDetectionInput(Input):
+    class_id: int
+    class_name: str = Field(max_length=128)
+    confidence: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+    bbox: list[int] = Field(min_length=4, max_length=4)
+    has_depth: bool
+    depth_m: Finite
+
+
 class DebugFrameInput(Input):
+    detections: list[DebugDetectionInput] | None = Field(default=None, max_length=256)
     stamp: StampInput
     frame_id: str = Field(max_length=128)
     image_frame_id: str = Field(max_length=128)
@@ -150,6 +165,7 @@ class DebugFrameInput(Input):
 DATA_TYPES = {
     "hello": Hello,
     "status": Status,
+    "recovery_heartbeat": RecoveryHeartbeat,
     "point_arrived": PointArrived,
     "patrol_end": PatrolEnd,
     "detection": DetectionInput,
@@ -167,6 +183,7 @@ class RobotMessage(Input):
     type: Literal[
         "hello",
         "status",
+        "recovery_heartbeat",
         "point_arrived",
         "patrol_end",
         "detection",

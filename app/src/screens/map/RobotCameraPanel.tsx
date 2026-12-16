@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Image, ScrollView, StyleSheet, View } from 'react-native';
 
 import type { DebugFrame } from '@/api/robotProtocol';
@@ -7,6 +7,9 @@ import { icons } from '@/icons';
 import type { Tone } from '@/theme';
 import { colors, radius, softShadow, space, tones } from '@/theme';
 import { formatTime } from '@/utils/date';
+
+import { cameraBoxes, containRect } from './cameraBoxes';
+import { canPresentImage, loadedImageUri } from './cameraImageLoad';
 
 const PHASE_META: Record<string, { label: string; tone: Tone }> = {
   patrolling: { label: '순찰 주행 중', tone: 'done' },
@@ -45,12 +48,13 @@ type BufferState = {
 };
 
 /** 4Hz Base64 프레임 교체 시 Android fade/디코딩 깜빡임을 막는 더블버퍼 이미지 뷰. */
-function LiveCameraImage({ uri }: { uri: string }) {
+function LiveCameraImage({ uri, onPresented }: { uri: string; onPresented: () => void }) {
   const [buf, setBuf] = useState<BufferState>(() => ({
     front: 0,
     slots: [uri, null],
     latest: uri,
   }));
+  const currentBuffer = useRef(buf);
 
   let state = buf;
   if (uri !== buf.latest) {
@@ -59,10 +63,16 @@ function LiveCameraImage({ uri }: { uri: string }) {
     state = { front: buf.front, slots: nextSlots, latest: uri };
     setBuf(state);
   }
+  useLayoutEffect(() => {
+    currentBuffer.current = state;
+  }, [state]);
 
-  const handleLoad = (slotIndex: 0 | 1) => {
+  const handleLoad = (slotIndex: 0 | 1, requestedUri: string | null, event: unknown) => {
+    if (!canPresentImage(currentBuffer.current, slotIndex, requestedUri, loadedImageUri(event))) return;
+    onPresented();
     setBuf((prev) => {
-      if (prev.front === slotIndex || prev.slots[slotIndex] !== prev.latest) return prev;
+      if (prev.front === slotIndex || !canPresentImage(prev, slotIndex, requestedUri, loadedImageUri(event)))
+        return prev;
       return { ...prev, front: slotIndex };
     });
   };
@@ -71,20 +81,22 @@ function LiveCameraImage({ uri }: { uri: string }) {
     <>
       {state.slots[0] ? (
         <Image
+          key={`0-${state.slots[0]}`}
           source={{ uri: state.slots[0] }}
           style={[StyleSheet.absoluteFill, s.camImage, { zIndex: state.front === 0 ? 2 : 1 }]}
-          resizeMode="stretch"
+          resizeMode="contain"
           fadeDuration={0}
-          onLoad={() => handleLoad(0)}
+          onLoad={(event) => handleLoad(0, state.slots[0], event)}
         />
       ) : null}
       {state.slots[1] ? (
         <Image
+          key={`1-${state.slots[1]}`}
           source={{ uri: state.slots[1] }}
           style={[StyleSheet.absoluteFill, s.camImage, { zIndex: state.front === 1 ? 2 : 1 }]}
-          resizeMode="stretch"
+          resizeMode="contain"
           fadeDuration={0}
-          onLoad={() => handleLoad(1)}
+          onLoad={(event) => handleLoad(1, state.slots[1], event)}
         />
       ) : null}
     </>
@@ -96,10 +108,14 @@ export function RobotCameraPanel({ robotName, robotStatus, batteryFallback, fram
   const meta = PHASE_META[phaseKey] ?? PHASE_META.idle;
   const tone = tones[meta.tone];
 
-  const imgW = frame?.image_width || 640;
-  const imgH = frame?.image_height || 360;
-  const tracks = frame?.tracks ?? [];
-  const activeId = frame?.active_track_id ?? null;
+  const [presentedFrame, setPresentedFrame] = useState<DebugFrame | null>(null);
+  const [cameraSize, setCameraSize] = useState({ width: 0, height: 0 });
+  const shown = presentedFrame?.jpeg === frame?.jpeg ? frame : presentedFrame;
+  const imgW = shown?.image_width || 640;
+  const imgH = shown?.image_height || 360;
+  const tracks = cameraBoxes(shown);
+  const imageRect = containRect(cameraSize.width, cameraSize.height, imgW, imgH);
+  const activeId = shown?.active_track_id ?? null;
 
   const telemetry = frame?.telemetry;
   const voltage = telemetry?.battery_voltage ?? batteryFallback ?? null;
@@ -120,9 +136,12 @@ export function RobotCameraPanel({ robotName, robotStatus, batteryFallback, fram
     <ScrollView style={s.scroll} contentContainerStyle={s.content}>
       {/* 1. 상단: 실시간 카메라 + YOLO bbox 오버레이 */}
       <View style={s.card}>
-        <View style={s.camWrap}>
+        <View style={s.camWrap} onLayout={(event) => setCameraSize(event.nativeEvent.layout)}>
           {frame?.jpeg ? (
-            <LiveCameraImage uri={`data:image/jpeg;base64,${frame.jpeg}`} />
+            <LiveCameraImage
+              uri={`data:image/jpeg;base64,${frame.jpeg}`}
+              onPresented={() => setPresentedFrame(frame)}
+            />
           ) : (
             <View style={s.camEmpty}>
               <Icon source={icons.radio} size={24} />
@@ -153,31 +172,43 @@ export function RobotCameraPanel({ robotName, robotStatus, batteryFallback, fram
           {frame?.jpeg
             ? tracks.map((t) => {
                 const [x1, y1, x2, y2] = t.bbox;
-                const left = Math.max(0, Math.min(100, (x1 / imgW) * 100));
-                const top = Math.max(0, Math.min(100, (y1 / imgH) * 100));
-                const width = Math.max(2, Math.min(100 - left, ((x2 - x1) / imgW) * 100));
-                const height = Math.max(2, Math.min(100 - top, ((y2 - y1) / imgH) * 100));
+                if (!imageRect) return null;
+                const left = imageRect.left + x1 * imageRect.scale;
+                const top = imageRect.top + y1 * imageRect.scale;
+                const width = (x2 - x1) * imageRect.scale;
+                const height = (y2 - y1) * imageRect.scale;
                 const isActive = activeId !== null && t.track_id === activeId;
                 const matLabel = MATERIAL_LABEL[t.class_name] ?? t.class_name;
                 return (
                   <View
-                    key={t.track_id}
+                    key={`${t.track_id ?? 'raw'}-${x1}-${y1}`}
                     pointerEvents="none"
                     style={[
                       s.bbox,
                       {
-                        left: `${left}%`,
-                        top: `${top}%`,
-                        width: `${width}%`,
-                        height: `${height}%`,
+                        left,
+                        top,
+                        width,
+                        height,
                         borderColor: isActive ? colors.brand : colors.done,
                       },
                     ]}
                   >
-                    <View style={[s.bboxTag, { backgroundColor: isActive ? colors.brand : colors.done }]}>
+                    <View
+                      style={[
+                        s.bboxTag,
+                        {
+                          backgroundColor: isActive ? colors.brand : colors.done,
+                          top: top < 20 ? 0 : -18,
+                          maxWidth: Math.max(1, cameraSize.width - left - 2),
+                        },
+                      ]}
+                    >
                       <Text variant="10-bold" color="card" numberOfLines={1}>
-                        {isActive ? '★ ' : ''}ID {t.track_id} · {matLabel} {Math.round(t.confidence * 100)}%
-                        {t.depth_m > 0 ? ` · ${t.depth_m.toFixed(2)}m` : ''}
+                        {isActive ? '★ ' : ''}
+                        {t.track_id !== null ? `ID ${t.track_id} · ` : ''}
+                        {matLabel} {Math.round(t.confidence * 100)}%
+                        {t.depth_m > 0 ? ` · ${t.depth_m.toFixed(2)}m` : ' · 깊이 없음'}
                       </Text>
                     </View>
                   </View>

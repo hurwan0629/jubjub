@@ -21,6 +21,7 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         self.fault = None
         self.inputs = SimpleNamespace(
             position={"x": 0., "y": 0., "yaw": 0.}, battery_voltage=12.,
+            wait_stopped=AsyncMock(return_value=True),
             ready=lambda: self.inputs.position is not None,
             motion_ready=lambda: self.fault is None, motion_block_reason=lambda: self.fault,
         )
@@ -37,6 +38,7 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         self.manager = JubjubManager(SimpleNamespace(send_event=self.events),
             SimpleNamespace(go_patrol=go_to, plan=list, home_distance=math.dist, cancel=cancel, ready=lambda: True),
             inputs=self.inputs, policy=PatrolPolicy(recovery_timeout_s=.16))
+        self.manager.waypoint_collection = False  # exercise the moving-collection profile
         self.point = {"seq": 1, "x": 2., "y": 0.}
         accepted, reason = await self.manager.accept_start({
             "patrol_id": 84, "home": {"x": 0., "y": 0.}, "points": [self.point]})
@@ -56,18 +58,21 @@ class TestPatrolPolicy(unittest.IsolatedAsyncioTestCase):
         self.inputs.jpeg_received_at = self.inputs.tracks_received_at = time.monotonic()
         self.inputs.is_track_fresh = lambda stamp: True
         self.inputs.grasp_point = AsyncMock(return_value=None)
-        picker = SimpleNamespace(ready=lambda: True, pick=AsyncMock(return_value=(True, None)),
+        picker = SimpleNamespace(ready=lambda: True, prepare_view=AsyncMock(return_value=True),
+                                 pick=AsyncMock(return_value=(True, None)),
                                  deposit=AsyncMock(return_value=(True, None)))
         manager.pick_executor = picker
         track = {"track_id": 7, "material": "plastic", "bbox": [80, 80, 140, 160],
-                 "x": .60, "y": 0., "z": .04, "depth_sample_ratio": .9,
+                 "x": .95, "y": 0., "z": .04, "depth_sample_ratio": .9,
                  "observed": True, "confidence": .9, "last_seen": {"sec": 2, "nanosec": 0}}
-        manager._confirm_track = AsyncMock(return_value=track)
         manager._pick_visual_status = AsyncMock(return_value="absent")
 
         async def approach(x, y, yaw=None):
             self.assertEqual(self.terminal.result(), NavigationResult.CANCELED)
             self.inputs.position = {"x": x, "y": y, "yaw": 0.}
+            for i in (3, 4):
+                asyncio.get_running_loop().call_later(.04 * (i-2), manager.update_tracks,
+                    [{**track, "last_seen": {"sec": i, "nanosec": 0}}])
             return NavigationResult.SUCCEEDED
 
         manager.navigator.go_to = AsyncMock(side_effect=approach)

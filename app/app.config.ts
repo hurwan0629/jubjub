@@ -20,13 +20,20 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       if (
         Array.isArray(plugin) &&
         plugin[0] === 'expo-build-properties' &&
-        process.env.EAS_BUILD_PROFILE === 'preview'
+        (process.env.EAS_BUILD_PROFILE === 'preview' || process.env.EAS_BUILD_PROFILE === 'preview-arm64')
       ) {
         const options = plugin[1] ?? {};
-        return [plugin[0], { ...options, android: { ...options.android, usesCleartextTraffic: true } }] as [
-          string,
-          Record<string, unknown>,
-        ];
+        return [
+          plugin[0],
+          {
+            ...options,
+            android: {
+              ...options.android,
+              usesCleartextTraffic: true,
+              ...(process.env.EAS_BUILD_PROFILE === 'preview-arm64' ? { buildArchs: ['arm64-v8a'] } : {}),
+            },
+          },
+        ] as [string, Record<string, unknown>];
       }
       return plugin;
     }),

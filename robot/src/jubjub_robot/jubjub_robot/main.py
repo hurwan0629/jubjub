@@ -72,8 +72,12 @@ async def status_loop(adapter: ServerAdapter, manager: JubjubManager, inputs: Ro
 
 async def recovery_heartbeat_loop(adapter: ServerAdapter, manager: JubjubManager) -> None:
     while True:
-        if (adapter.ready and manager.pause_event.is_set()
-            and (time.monotonic() < manager.pause_deadline or manager.state == RobotState.ERROR)):
+        now = time.monotonic()
+        sorter = getattr(manager, "bin_sorter", None)
+        sorting_recovery = now < getattr(sorter, "_recovery_deadline", 0.)
+        driving_recovery = (manager.pause_event.is_set()
+                            and (now < manager.pause_deadline or manager.state == RobotState.ERROR))
+        if adapter.ready and (driving_recovery or sorting_recovery):
             try:
                 await adapter.send_recovery_heartbeat()
             except Exception:
